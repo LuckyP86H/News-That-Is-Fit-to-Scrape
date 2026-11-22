@@ -3,7 +3,7 @@
 **Updated:** 2026-11-22.
 **Where it's heading:** an AI-first news site that works well in English and Mandarin, grown out of this repo's 2019 news app.
 **How it gets there:** by learning Temporal hands-on, one verified step at a time.
-**Where it stands:** Phase One, the TypeScript foundation (Steps 0–3), is built, committed and passes CI. It's in review as pull request #14 and not merged yet. Section 0 has the exact state and the next actions.
+**Where it stands:** Phase One, the TypeScript foundation (Steps 0–3), is built, committed and its GitHub Actions checks pass. It's in review as pull request #14 and not merged yet. One deployment check is failing — the Cloudflare Workers Builds check, for reasons recorded in Section 0.2; it is not a code failure. Section 0 has the exact state and the next actions. The state was independently re-verified in the takeover review of 2026-11-22 (Section 0.2, last rows).
 **Cost rule:** $0 by default. On 2026-11-22 the owner relaxed the old zero-cost constraint: paid experiments are allowed, but only after the owner approves each one. Nothing paid has been started (Sections 6 and 7).
 
 A fact is stated plainly only where it was checked, and each results table says how. Assumptions and unverified items are marked **(verify in Step N)** or listed in Section 6.
@@ -36,19 +36,37 @@ Why pause here and not after Step 4:
 - This pull request is already large, mostly deletions.
 - Merging it removes the broken 2019 app from `master`. GitHub reported 119 open Dependabot alerts on the repo on 2026-11-22; they should clear once the old lockfile is gone **(verify after merging)**.
 
+**Takeover review, 2026-11-22: the verdict stands**, with two qualifications that the rest of Section 0 now records:
+
+- The pull request shows one failing check, from Cloudflare Workers Builds. That check is failing because the hand-created dashboard Worker has no deployable code in this repo yet (Section 0.2) — it is a deployment placeholder, not a Phase One code failure, and it does not block the merge. It must be understood before merging, so the red check isn't mistaken for broken code.
+- This review verified the state read-only — repository tree, commits, pull request and check runs through the GitHub API, plus static inspection of the code — and did **not** re-run `pnpm check` in the review environment. The pass evidence for the final commit is the GitHub Actions runs on that exact commit, together with the Mac runs recorded in Section 0.2.
+
 ### 0.2 Exact state
 
 | Item | State | How it was checked (2026-11-22) |
 |---|---|---|
 | Steps 0–2 | Done, committed as `28c72ba`, pushed | CI run 44996640844 passed on that commit |
 | Step 3 code | Done, committed as `4ec2ce1`, pushed | `git log` on branch `rebuild/typescript` |
-| Checks on the whole tree | Pass locally | `pnpm check` exits 0: type check, Biome, and 35 tests with 1 skipped (the opt-in live test) |
+| Checks on the whole tree | Pass locally | On the owner's Mac (Phase One build session): `pnpm check` exits 0: type check, Biome, and 35 tests with 1 skipped (the opt-in live test) |
 | Live check: real feeds and the local model | Pass, 4 runs in a row | The run read in full showed 7 of 7 feeds fetched, 20 stories formed, and 2 summaries written in about 5.5 s each |
 | Worker | Starts with every activity; `ping` returns `pong` | The README quick-start |
 | Clean install, as CI does it | Exits 0 locally | `pnpm install --frozen-lockfile` |
 | CI on the Step 3 code | Passed | CI run 44999189380 on `4ec2ce1`: install, type check, lint and tests on GitHub's Linux runner |
-| Pull request | **Open:** [LuckyP86H/News-That-Is-Fit-to-Scrape#14](https://github.com/LuckyP86H/News-That-Is-Fit-to-Scrape/pull/14), `rebuild/typescript` into `master` | Opened 2026-11-22. The desktop app watches it, with Auto-fix on and auto-merge off. |
+| Pull request | **Open:** [LuckyP86H/News-That-Is-Fit-to-Scrape#14](https://github.com/LuckyP86H/News-That-Is-Fit-to-Scrape/pull/14), `rebuild/typescript` into `master` | Opened 2026-11-22. The desktop app watches it, with Auto-fix on and auto-merge off. GitHub reports the pull request mergeable; its state reads "unstable" only because of the failing Workers Builds check below. |
+| Diagrams commit | Done: `4f9ad66` is the remote head of `rebuild/typescript` | GitHub API, 2026-11-22: the commit adds `docs/plan/step-00.svg` … `step-11.svg`, `scripts/plan-diagrams.ts` and `docs/plan.zip`, embeds the diagrams in this file, and touches `tsconfig.json`. The owner's push of the diagram work **did** complete; nothing exists only on his Mac or only in the zip. The zip's SVGs are byte-identical to the ones in `docs/plan/`. |
+| CI on the final commit | GitHub Actions: **pass** on `4f9ad66` | GitHub API check runs on the head commit: two `check` runs, both completed successfully (install, type check, lint, tests). |
+| Cloudflare Workers Builds check | **Failing** on `4f9ad66` (build `6458aad0`) | GitHub API check runs. The failure detail lives in the owner's Cloudflare dashboard, which this review could not open. Repository-side explanation: the repo contains **no** wrangler config, no Worker entry point and no web app, so the connected Worker has nothing deployable yet. The owner-linked earlier build (`c292b03d`) is not the latest build. |
+| Cloudflare Worker `news-that-is-fit-to-scrape` | Exists as a dashboard service; **role not yet decided** | Created by hand by the owner and connected to this repo through Workers Builds (that is why its check runs on the pull request). It is **not** the Temporal worker: Temporal workers need real Node.js and cannot run on Cloudflare Workers. Its plausible future job is serving the published edition (compare Step 10). Until it has a job, treat it as a placeholder; its failing builds are expected, not a defect in this codebase. |
+| Independent re-verification (takeover review) | Done, read-only, 2026-11-22 | Repository tree (88 entries, zero `.js` files), commit list, pull request and check runs read through the GitHub API; the branch's `plan.md` is byte-identical to the copy this review started from (sha256 `ce60ca5d…`). Code inspected statically. `pnpm check` was **not** re-run in the review environment, and the opt-in live test was not re-run (it needs Ollama on the owner's Mac); both rest on the Mac records above and, for the test suite, on the CI runs on the exact head commit. |
 | Merge into `master` | **Not done** | — |
+
+**The same state, in the five categories the takeover review (2026-11-22) used:**
+
+- **Implemented and verified.** The repository state itself: branch `rebuild/typescript` at `4f9ad66` with the four commits above; the pnpm workspace layout; zero `.js` files in the tree; every Phase One file the steps describe is present. GitHub Actions executed the suite on the final commit and passed (install, type check, lint, tests), and a static count of the test files reconciles with the recorded tally: 35 runnable cases, plus the 1 opt-in live test that skips itself. Pull request #14 is open and mergeable. The 12 step diagrams are present, valid XML, and their statuses match this section; the Step 9 diagram's corrected flow (deleting the namespace and account applies to options A and B only) is in the committed version.
+- **Present but not verified as working.** The activities' runtime behavior as re-checked by this review: the code was inspected statically and matches the design in Sections 4–5 (canonicalization, Jaccard grouping at 0.5, the bilingual summary schema, publish-at-most-once per date), but `pnpm check` was not re-run in the review environment, the opt-in live test was not re-run (it needs Ollama on the owner's Mac), and the worker quick-start (`ping` returns `pong`) rests on the README and the Mac records in the table above.
+- **Partially implemented.** The product: every edition building block exists as a tested activity, but there is no edition workflow, schedule, approval step, console or audio — the only workflow is the `ping` placeholder. The Step 1 playground exists only on the owner's Mac. The Cloudflare Worker exists as a connected dashboard service with nothing to deploy.
+- **Missing or blocked.** A working Cloudflare deployment (builds failing; no deployable Worker code in the repo — and no job for one yet). A license (owner decision, W6). The v1 vocabulary feature (Step 4).
+- **Inaccessible and therefore unknown.** The Cloudflare dashboard and the Workers Builds logs, which need the owner's own login: the exact build failure reason, and whether the Worker serves anything today, are unknown. The owner-linked build (`c292b03d`) is not the latest; the latest check run references build `6458aad0`.
 
 ### 0.3 What Phase One still needs
 
@@ -62,7 +80,7 @@ Why pause here and not after Step 4:
 | M4 | The activities work against the real world, not only fixtures | **Done.** `apps/worker/test/live.test.ts`, opt-in. |
 | M5 | This plan matches reality | **Done** in this update. |
 | M6 | Step 3 work is committed | **Done:** `4ec2ce1` |
-| M7 | CI passes on the final commit | **Done** for `4ec2ce1` (run 44999189380). Re-check it on any later commit. |
+| M7 | CI passes on the final commit | **Done** for `4ec2ce1` (run 44999189380), and re-verified for the final commit `4f9ad66` in the takeover review: both GitHub Actions `check` runs on that commit succeeded. The separate Cloudflare Workers Builds check on the same commit fails — a deployment placeholder issue (0.2), not a Phase One code failure. |
 | M8 | Pull request opened, reviewed and merged | **Opened** as #14. Review and merge are **open** (W4). |
 
 **Safe to move to a later phase:**
@@ -76,6 +94,8 @@ Why pause here and not after Step 4:
 | The repo has no license | `gh repo view` | Owner decision (W6) |
 | Two stale Dependabot branches on GitHub | `git ls-remote` | Cleanup after merging (W5) |
 | No demo GIFs yet | Nothing worth filming until Step 4 | Step 4 onward |
+| The Cloudflare Worker has no job yet, and its Workers Builds check fails | Section 0.2: no wrangler config, Worker entry point or web app exists in the repo | Decide its role when a public surface is chosen (Step 10 / Section 8). Until then its failing builds are expected; pausing the Workers Builds connection is the owner's dashboard call. |
+| `docs/plan.zip` duplicates the 12 SVGs stored beside it in `docs/plan/` | Tree listing, 2026-11-22 (byte-identical, verified in the takeover review) | Any later cleanup commit |
 
 ### 0.4 Known limits, with evidence
 
@@ -152,6 +172,15 @@ headlines only; one Chinese source. Details in plan.md, Section 0.4.
 
 **W4. Owner reviews and merges.**
 
+Merge prerequisites — all checked in the takeover review, 2026-11-22:
+
+- Review the commits separately (`28c72ba`, `4ec2ce1`, `b008b86`, `4f9ad66`): most changed files are the old app's committed `node_modules` being deleted.
+- GitHub Actions checks are green on the head commit `4f9ad66`.
+- The one failing check (Cloudflare Workers Builds) is understood: the dashboard Worker has no deployable code in this repo yet (0.2). It does not block this merge.
+- Merging is the owner's call. Nothing in this plan merges it for him.
+
+Then:
+
 - Use a merge commit, not a squash. It keeps the Step 2 and Step 3 commits as a record of how the project was built.
 - Then delete the `rebuild/typescript` branch.
 
@@ -206,7 +235,7 @@ nvm use && pnpm install && pnpm check
 - **Finish a step before starting the next:** do it, run its checks, and record the results under that step. Never mark something done that you didn't run.
 - **Don't widen the scope.** New ideas go into Section 8 as candidates, not into the steps.
 - **Keep the toolchain:** Node 24, pnpm, Biome, and no tool that needs TypeScript's compiler API (Section 2.1).
-- **Workflow files may not import Node APIs, the database or LLM libraries.** Biome enforces it.
+- **Workflow files may not import the banned list** — key `node:` modules (`node:fs`, `node:crypto`, `node:child_process`), the database, or the LLM and feed libraries. Biome's `noRestrictedImports` enforces exactly that list for `apps/worker/src/workflows/**` (verified in the takeover review). It is a lint rule, not a runtime sandbox, so the discipline still matters.
 
 **Where to continue:** W1–W3 are done. Continue from W4 in Section 0.5: the owner reviews and merges pull request #14.
 
@@ -243,7 +272,7 @@ Every step runs inside Temporal workflows. A small Next.js console on your Mac s
 | Phase | Steps | What it delivers | State |
 |---|---|---|---|
 | **One: foundation** | 0–3 | Toolchain, TypeScript workspace, data model, tested newsroom activities | Built; wrap-up in Section 0.5 |
-| **Two: the Temporal core, local** (proposed) | 4–6 | The edition workflow, approval through a small console, a daily schedule | Not started |
+| **Two: the Temporal core, local** (proposed) | 4–6 | The edition workflow, approval through a small console, a daily schedule — v1's first usable version (Section 7.1) | Not started |
 | **Three: running live** (proposed) | 7–9 | Temporal Cloud, changing code safely, and the decision to leave or stay | Not started. Step 7 needs your go-ahead, because sign-up puts a card on file. |
 | **Later** | 10–11, plus Section 8 | Stretch goals, the retrospective, and goals not yet defined | Not committed |
 
@@ -275,6 +304,7 @@ One recommendation per area. "Health" means the project is maintained, used, and
 | Observability | **Temporal Web UI** + an `llm_calls` table | Built in, $0 | Add Langfuse Cloud Hobby (free, no card) only if you start iterating on prompts (Step 10). |
 | CI | **GitHub Actions** | The repo is public, and standard GitHub-hosted runners are free for public repos | Public repo: never commit API keys. |
 | Public edition (optional) | **GitHub Pages** | Free for public repos | Publish short summaries and links only (copyright). |
+| Worker placeholder | **Cloudflare Worker `news-that-is-fit-to-scrape`** (created by hand in the dashboard, connected to this repo through Workers Builds) | It reserves the service name and the repo connection for a possible future public surface, if GitHub Pages isn't the choice. | It is **not** the Temporal worker, and never can be: Temporal workers need real Node.js and cannot run on Cloudflare Workers. With no Worker code or wrangler config in the repo, its builds fail (Section 0.2) — expected until it has a job, at Step 10 at the earliest. Don't debug the builds before then. |
 | README demo GIFs | **VHS** (terminal recordings) + **Playwright + ffmpeg** (browser recordings), driven by one `pnpm gifs` script | Recorded from the real running system, so they can't drift from reality. Re-run after each feature step. VHS is MIT-licensed and scripts recordings as text "tapes". Playwright + ffmpeg is the pattern Burger-Logger already uses. All free. | ffmpeg and VHS aren't installed yet (Homebrew). Playwright downloads a browser on first run. The GIFs go into a public repo (see the README GIFs section). |
 
 **Deliberately left out** (chosen under the original zero-cost rule; Section 7 revisits the cost-based exclusions now that the rule is relaxed):
@@ -329,6 +359,7 @@ Each check is either already done here or done in the step named.
    - `.env*` and `.data/` are gitignored.
 9. **Sign up for Temporal Cloud only after Step 6 works locally.** The 90-day clock starts at sign-up.
 10. **Decide what happens when nobody approves:** auto-publish after a timeout (recommended: 2 hours), or leave the edition as a draft.
+11. **V1 is the bilingual edition plus one learning feature** (decided 2026-11-22, Section 7.1): every story carries a short key-vocabulary list. Summaries in two languages alone would only be a translated digest. The podcast and the other learning features stay in Section 8 until v1 is in daily use.
 
 ---
 
@@ -514,7 +545,7 @@ const llmWorker = await Worker.create({ connection, namespace: config.namespace,
 await Promise.all([newsroom.run(), llmWorker.run()]);
 ```
 
-`StorySummary` is a zod schema: `headlineEn`, `summaryEn` (at most 80 words), `headlineZh`, `summaryZh`, and `sourceUrls`. The Step 0 smoke test confirmed this streaming pattern with `ollama-ai-provider-v2`.
+`StorySummary` is a zod schema: `headlineEn` (at most 12 words), `summaryEn` (at most 80 words), `headlineZh`, and `summaryZh` (at most 120 characters). An earlier draft of this section also listed a `sourceUrls` field; the built schema doesn't have one — source links come from the story's articles at render time. Step 4 extends the schema with the v1 `vocabulary` list (Section 7.1). The Step 0 smoke test confirmed this streaming pattern with `ollama-ai-provider-v2`.
 
 ---
 
@@ -848,12 +879,18 @@ What the build changed, compared with the plan above:
       - each completed story has exactly one summary and one successful `llm_calls` row;
       - no `fetchFeed` ran after the restart;
       - the edition is published exactly once.
+6. **Add the v1 learning feature: a key-vocabulary list per story** (the Section 7.1 decision).
+   - Extend the `StorySummary` schema with `vocabulary`: 3–5 items per story, each with the English term, a short English definition, and a Chinese gloss. Bump `PROMPT_VERSION` when you do — summaries are keyed on (story, prompt version), so existing summaries stay valid and new ones are generated under the new version.
+   - `summarizeStory` produces the list in the same structured-output call. No extra activity, no extra model call.
+   - `renderEdition` prints the vocabulary under each story, in the Markdown and JSON editions.
+   - Tests follow the Step 3 pattern: the mock model returns a vocabulary list, and tests assert the schema accepts it and the renderer prints it.
 
 **Verify before moving on:**
 
 - [ ] Today's edition exists in `.data/published/`, generated by the workflow. The Web UI shows the full history, including one deliberately broken feed and its retries.
 - [ ] Workflow tests (a)–(c) and the replay test pass locally and in CI.
 - [ ] `pnpm kill-test` passes.
+- [ ] A real edition shows 3–5 vocabulary items per story, each with an English definition and a Chinese gloss, and every term actually appears in that story's sources (spot-check two stories by hand).
 - [ ] `docs/crash-and-resume.gif` and `docs/edition-history.gif` are recorded with `pnpm gifs` and shown in the README's "See it work" section. This step also installs ffmpeg and VHS and adds Playwright.
 
 **You learn:** activity options, retries, non-retryable errors, heartbeats, task queues and worker concurrency, fan-out with partial failure, and replay testing. This is the heart of Temporal.
@@ -1131,14 +1168,25 @@ Temporal Cloud has no budget alerts in the docs checked, so these checks are you
 | Will summaries of longer source texts stay fast? Excerpts so far were about 110 tokens. | Step 4, measured from the `llm_calls` table on the first full edition |
 | Is local-model faithfulness good enough for a public site? | Step 8's self-check, or the optional experiment in Section 7.2 |
 | Will the Chinese feed's connection timeouts keep happening? | Step 4, from the retry history in the Temporal UI |
+| What is the Cloudflare Worker for, and what exactly fails in its builds? | The build logs are in the owner's Cloudflare dashboard, which the takeover review could not access. The role decision lands with the public-surface question (Sections 0.3 and 8); the build detail only matters once the Worker has a job. |
+| Does adding the v1 vocabulary field hurt summary faithfulness or speed? | Step 4: compare `llm_calls` timings before and after, and spot-check that each term appears in its story's sources. |
 
 ---
 
 ## 7. Direction after Phase One (cost constraint relaxed)
 
-### 7.1 Recommendation
+### 7.1 Recommendation: what the first usable version (v1) is
 
-**Keep Phase Two exactly as planned, and keep it at $0.**
+**V1 = the daily bilingual edition from Steps 4–6, plus exactly one learning feature: a key-vocabulary list per story.**
+
+- Each story already gets an English summary and a Chinese summary from the Step 3 activities. On its own, that is a translated digest — useful, but not yet the English-learning experience the owner wants from this project.
+- The vocabulary list is the one addition (Step 4, item 6): 3–5 key terms per story, each with a short English definition and a Chinese gloss, produced by the same `summarizeStory` call. It is the smallest feature that turns every story into a small English lesson, it needs no new infrastructure, and the collected lists are exactly the raw material a later spaced-repetition feature would need (Section 8) — without building that feature now.
+- Everything else on the learning side — listening, guided exploration, fuller translation help, and the podcast/audio edition — is deliberately **not** in v1. Each needs a surface or a pipeline that doesn't exist yet. They are recorded as exploratory goals in Section 8.
+- A reference point: DailyBit (dailybit.cc, checked 2026-11-22) already publishes a daily digest over 92 blogs drawn from the same Karpathy list, with Chinese summaries and tags. A bilingual summary alone would duplicate that. The learning layer is this project's difference — and the Temporal system underneath it is its purpose.
+- Sources for v1 stay the current seven AI feeds. The Karpathy OPML (about 100 Hacker News-popular blogs) is the expansion pool for later, not for v1: most of it is general tech writing rather than AI news, so adopting it needs the relevance curation recorded in Section 8.
+- The v1 web surface is Next.js (the Step 5 console). NestJS stays out: the console's server actions are the only Temporal client the product needs, so a second server framework would have no job. It remains a sample worth reading (Section 2.1), not a component.
+
+**And keep Phase Two exactly as planned, at $0.**
 
 - Steps 4–6 are where the Temporal learning happens: the edition workflow, crash recovery, approval, schedules.
 - Paying for anything would not make that learning faster or deeper.
@@ -1174,6 +1222,8 @@ Temporal Cloud has no budget alerts in the docs checked, so these checks are you
 | 2026-11-22 | Zero-cost constraint relaxed. Paid experiments are allowed only with per-item approval. Nothing approved yet. | Owner |
 | 2026-11-22 | Phase One = Steps 0–3. It closes once actions W1–W4 in Section 0.5 are done. | Owner (proposed in this plan) |
 | 2026-11-22 | Pull request #14 opened for Phase One. Merge is the owner's call. | Owner |
+| 2026-11-22 | V1 defined: the bilingual edition plus one learning feature — a per-story key-vocabulary list, added in Step 4. Podcast/audio and the other learning features are deferred to Section 8 as exploratory goals. | Owner's direction, recorded in the takeover review |
+| 2026-11-22 | The Cloudflare Worker is a placeholder for a possible future public surface, not the Temporal worker. Its failing Workers Builds check is recorded in Section 0.2 and does not block pull request #14. | Takeover review |
 
 ---
 
@@ -1185,6 +1235,7 @@ The owner may widen the app's goals after Phase One. They aren't defined yet, so
 
 - A polished, modern, AI-first news site that works well in Mandarin and English.
 - The repo began as a news-and-podcast app, so audio is a likely goal.
+- An English-learning adventure built on the daily edition. V1 starts it with per-story vocabulary (Section 7.1); everything below in this section is the exploratory continuation, not committed scope.
 
 **Candidates already noticed**, not committed:
 
@@ -1192,6 +1243,10 @@ The owner may widen the app's goals after Phase One. They aren't defined yet, so
 - Better story grouping: local embeddings or LLM judgments instead of headline words.
 - A public site.
 - An audio edition (Step 10).
+- A **podcast edition**: the audio edition produced as a real listenable episode series (an episode feed, possibly a two-host format), beyond Step 10's single-voice stretch experiment. Needs a text-to-speech decision and a long, heartbeating activity design.
+- **Deeper English learning** on top of the vocabulary v1 collects: spaced repetition of past stories' terms, listening drills built from the summaries and headlines, and guided exploration that walks through one story's language in depth.
+- The **full Karpathy OPML corpus** (about 100 Hacker News-popular blogs — the list DailyBit draws its 92 blogs from) as a source pool. Most of it is general tech writing, not AI news, so adopting it changes the edition's character from "AI news" to "tech reading", and needs an AI-relevance filter or a curation pass first. That is an editorial decision for the owner, not just a longer source list.
+- A NestJS service, if a real API boundary ever appears (for example, a public API for the editions). Deliberately left out today (Section 2.1).
 - Bringing back the 2019 app's "save" and "notes" features.
 - Hacker News as a source.
 
@@ -1203,6 +1258,7 @@ The owner may widen the app's goals after Phase One. They aren't defined yet, so
 | Mandarin as a first-class language | The source list; Chinese-specific checks on summaries; how to avoid translating brand names (seen in 0.4) |
 | Many users, or accounts | SQLite on one machine versus a hosted database; authentication |
 | Audio | A text-to-speech choice; long-running activities with heartbeats |
+| Spaced repetition or listening drills | The vocabulary data collected from v1 onward; a text-to-speech choice; console pages to practise in |
 | Real-time or breaking news | A daily schedule versus continuous ingestion; cost per Action on Cloud |
 
 **How to add a goal:**
