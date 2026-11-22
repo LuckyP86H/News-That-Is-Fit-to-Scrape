@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { loadClientConnectConfig } from '@temporalio/envconfig';
 import { NativeConnection, Worker } from '@temporalio/worker';
-import * as activities from './activities/index.ts';
+import { createActivities, defaultDeps } from './activities/index.ts';
 
 export const TASK_QUEUE = 'newsroom';
 
@@ -14,7 +14,7 @@ try {
     namespace: config.namespace ?? 'default',
     taskQueue: TASK_QUEUE,
     workflowsPath: fileURLToPath(new URL('./workflows/index.ts', import.meta.url)),
-    activities,
+    activities: createActivities(defaultDeps()),
   });
   await worker.run();
 } finally {

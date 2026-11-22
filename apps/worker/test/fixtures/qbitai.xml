@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"
+	xmlns:content="http://purl.org/rss/1.0/modules/content/"
+	xmlns:wfw="http://wellformedweb.org/CommentAPI/"
+	xmlns:dc="http://purl.org/dc/elements/1.1/"
+	xmlns:atom="http://www.w3.org/2005/Atom"
+	xmlns:sy="http://purl.org/rss/1.0/modules/syndication/"
+	xmlns:slash="http://purl.org/rss/1.0/modules/slash/"
+	>
+
+<channel>
+	<title>量子位</title>
+	<atom:link href="https://www.qbitai.com/feed" rel="self" type="application/rss+xml" />
+	<link>https://www.qbitai.com</link>
+	<description>追踪人工智能新趋势，报道科技行业新突破</description>
+	<lastBuildDate>Sat, 21 Nov 2026 06:37:24 +0000</lastBuildDate>
+	<language>zh-Hans</language>
+	<sy:updatePeriod>
+	hourly	</sy:updatePeriod>
+	<sy:updateFrequency>
+	1	</sy:updateFrequency>
+	<generator>https://wordpress.org/?v=7.1</generator>
+	<item>
+		<title>GPT-6.2 Astra再次暴击具身模型：16项任务成功率较GPT-6 Astra翻倍</title>
+		<link>https://www.qbitai.com/2026/11/511779.html</link>
+		
+		<dc:creator><![CDATA[衡宇]]></dc:creator>
+		<pubDate>Sat, 21 Nov 2026 06:35:59 +0000</pubDate>
+				<category><![CDATA[资讯]]></category>
+		<category><![CDATA[GPT-6.2 Astra]]></category>
+		<category><![CDATA[具身智能]]></category>
+		<guid isPermaLink="false">https://www.qbitai.com/?p=511779</guid>
+
+					<description><![CDATA[还实现可变形物体操控全球首通]]></description>
+		
+		
+		
+			</item>
+<item>
+		<title>刚刚，DeepSeek V1作者创业项目曝光：开源Agent</title>
+		<link>https://www.qbitai.com/2026/11/511570.html</link>
+		
+		<dc:creator><![CDATA[Jay]]></dc:creator>
+		<pubDate>Sat, 21 Nov 2026 06:32:31 +0000</pubDate>
+				<category><![CDATA[资讯]]></category>
+		<category><![CDATA[Deepseek]]></category>
+		<guid isPermaLink="false">https://www.qbitai.com/?p=511570</guid>
+
+					<description><![CDATA[专为本地部署而生]]></description>
+		
+		
+		
+			</item>
+<item>
+		<title>姚顺雨和混元团队上Reddit答网友，Hy小模型已进路线图</title>
+		<link>https://www.qbitai.com/2026/11/511757.html</link>
+		
+		<dc:creator><![CDATA[衡宇]]></dc:creator>
+		<pubDate>Sat, 21 Nov 2026 06:30:55 +0000</pubDate>
+				<category><![CDATA[资讯]]></category>
+		<category><![CDATA[首页轮播]]></category>
+		<category><![CDATA[姚顺雨]]></category>
+		<category><![CDATA[腾讯混元]]></category>
+		<guid isPermaLink="false">https://www.qbitai.com/?p=511757</guid>
+
+					<description><![CDATA[还透露了不少训练背后的秘诀]]></description>
+		
+		
+		
+			</item>
+	</channel>
+</rss>

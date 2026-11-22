@@ -14,8 +14,17 @@ catalog:
   "@temporalio/testing": 1.26.0
   "@temporalio/worker": 1.26.0
   "@temporalio/workflow": 1.26.0
+  ai: ^7.0.179
+  ollama-ai-provider-v2: ^4.1.0
+  zod: ^4.6.7
+  feedsmith: ^3.1.0
+  drizzle-orm: ^0.45.4
+  drizzle-kit: ^0.31.11
+  better-sqlite3: ^13.2.0
+  "@types/better-sqlite3": ^9.6.0
 
 # pnpm 12 blocks dependency build scripts unless listed here (proven in plan Step 1).
 allowBuilds:
   "@swc/core": true
   protobufjs: false
+  esbuild: true # needed by drizzle-kit (migrations), added in Step 3

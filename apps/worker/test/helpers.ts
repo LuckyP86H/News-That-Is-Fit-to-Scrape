@@ -1,0 +1,73 @@
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SOURCES } from '@newsroom/core';
+import { openDb } from '@newsroom/core/db';
+import { simulateReadableStream } from 'ai';
+import { MockLanguageModelV4 } from 'ai/test';
+import type { ActivityDeps } from '../src/activities/index.ts';
+
+export const NOW = new Date('2026-11-22T12:00:00Z');
+const FIXTURES = new URL('./fixtures/', import.meta.url);
+
+/** fetch() that serves the trimmed feed fixtures, with per-URL overrides for error cases. */
+export function fixtureFetch(overrides: Record<string, () => Response> = {}): typeof fetch {
+  return (async (input: string | URL | Request) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (overrides[url]) return overrides[url]();
+    const source = SOURCES.find((s) => s.feedUrl === url);
+    if (!source) return new Response('not found', { status: 404 });
+    return new Response(readFileSync(new URL(`${source.id}.xml`, FIXTURES)), {
+      status: 200,
+      headers: { 'content-type': 'application/xml', etag: `"${source.id}-v1"` },
+    });
+  }) as typeof fetch;
+}
+
+/** A mock LLM that streams the given JSON text in small chunks, like a real model. */
+export function mockModel(json: string): MockLanguageModelV4 {
+  const deltas = json.match(/.{1,12}/gs) ?? [];
+  return new MockLanguageModelV4({
+    modelId: 'mock-model',
+    doStream: async () => ({
+      stream: simulateReadableStream({
+        chunks: [
+          { type: 'stream-start', warnings: [] },
+          { type: 'text-start', id: 't1' },
+          ...deltas.map((delta) => ({ type: 'text-delta' as const, id: 't1', delta })),
+          { type: 'text-end', id: 't1' },
+          {
+            type: 'finish',
+            finishReason: { unified: 'stop', raw: undefined },
+            usage: {
+              inputTokens: { total: 120, noCache: 120, cacheRead: undefined, cacheWrite: undefined },
+              outputTokens: { total: 60, text: 60, reasoning: undefined },
+            },
+          },
+        ],
+      }),
+    }),
+  });
+}
+
+export const GOOD_SUMMARY = JSON.stringify({
+  headlineEn: 'Nvidia posts record revenue',
+  summaryEn: 'Nvidia reported record quarterly revenue driven by demand for AI chips.',
+  headlineZh: '英伟达营收创纪录',
+  summaryZh: '英伟达公布创纪录的季度营收，主要受 AI 芯片需求推动。',
+});
+
+export function testDeps(overrides: Partial<ActivityDeps> = {}): ActivityDeps {
+  return {
+    db: openDb(':memory:'),
+    model: mockModel(GOOD_SUMMARY),
+    modelName: 'mock-model',
+    fetch: fixtureFetch(),
+    now: () => NOW,
+    dataDir: mkdtempSync(join(tmpdir(), 'newsroom-test-')),
+    editionTimeZone: 'America/Toronto',
+    maxItemAgeHours: 24 * 365 * 10, // fixtures keep their real publish dates
+    maxItemsPerFeed: 30,
+    ...overrides,
+  };
+}

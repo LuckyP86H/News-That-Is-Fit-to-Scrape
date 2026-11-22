@@ -2,8 +2,9 @@ import { fileURLToPath } from 'node:url';
 import { TestWorkflowEnvironment } from '@temporalio/testing';
 import { Worker } from '@temporalio/worker';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import * as activities from '../src/activities/index.ts';
+import { createActivities } from '../src/activities/index.ts';
 import { ping } from '../src/workflows/index.ts';
+import { testDeps } from './helpers.ts';
 
 let env: TestWorkflowEnvironment;
 beforeAll(async () => {
@@ -18,7 +19,7 @@ test('ping workflow runs its activity through a real worker', async () => {
     connection: env.nativeConnection,
     taskQueue: 'test',
     workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)),
-    activities,
+    activities: createActivities(testDeps()),
   });
   const result = await worker.runUntil(
     env.client.workflow.execute(ping, { taskQueue: 'test', workflowId: 'ping-test', args: ['hello'] }),

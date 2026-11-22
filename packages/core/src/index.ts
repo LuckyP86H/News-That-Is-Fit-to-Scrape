@@ -1,3 +1,8 @@
-// Shared contracts between the worker and (later) the Next.js console.
+// Shared contracts and pure helpers for the worker and (later) the Next.js console.
 // Workflow code imports from here, so this module must stay free of Node APIs and I/O.
+// Database access is the separate '@newsroom/core/db' entry point.
 export * from './edition.ts';
+export * from './news.ts';
+export * from './render.ts';
+export * from './sources.ts';
+export * from './summary.ts';

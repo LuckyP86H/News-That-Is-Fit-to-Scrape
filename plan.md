@@ -1,10 +1,214 @@
-# News-That-Is-Fit-to-Scrape: learn Temporal by building a daily AI newsroom
+# News-That-Is-Fit-to-Scrape: plan and handoff
 
-**Status:** revised plan, 2026-11-22. Nothing has been built yet. This replaces the earlier version that compared orchestrators.
-**Goal:** learn Temporal quickly through one fun, hands-on project.
-**Hard constraint:** the project costs $0, now and after any free period. Temporal Cloud is used only inside its free 90-day credit window, and Step 9 leaves Cloud before the credits run out.
+**Updated:** 2026-11-22.
+**Where it's heading:** an AI-first news site that works well in English and Mandarin, grown out of this repo's 2019 news app.
+**How it gets there:** by learning Temporal hands-on, one verified step at a time.
+**Where it stands:** Phase One, the TypeScript foundation (Steps 0–3), is built and passes its checks on the owner's Mac. Part of it isn't committed yet, and nothing is merged. Section 0 has the exact state and the next actions.
+**Cost rule:** $0 by default. On 2026-11-22 the owner relaxed the old zero-cost constraint: paid experiments are allowed, but only after the owner approves each one. Nothing paid has been started (Sections 6 and 7).
 
-Facts checked on 2026-11-22 are stated plainly. Assumptions and unverified items are marked **(verify in Step N)** or listed in Section 6.
+A fact is stated plainly only where it was checked, and each results table says how. Assumptions and unverified items are marked **(verify in Step N)** or listed in Section 6.
+
+**Contents:** 0. Status and handoff · 1. The project in one page · 2. Decisions · 3. Starting point · 4. Architecture · 5. Steps · 6. Cost rules and open questions · 7. Direction after Phase One · 8. Future goals · Appendices
+
+---
+
+## 0. Status and handoff: read this first
+
+### 0.1 Is Phase One a good place to pause?
+
+**Yes, as a foundation.** Steps 0–3 are a complete, reviewable unit, and Step 4 is a clean place to start again.
+
+What Phase One demonstrates:
+
+- **A sound modern TypeScript build:** TypeScript 7, Node 24, a pnpm workspace, lint, tests and CI.
+- **Every building block of the newsroom,** tested, and run against live feeds and the local model: fetch, store, group, summarize in two languages, render, publish.
+- **Temporal fits this toolchain.** Step 1 proved the SDK works with it, and the worker hosts all the activities.
+
+What it does not demonstrate, and the pull request must say so:
+
+- **Temporal doesn't orchestrate anything real yet.** The only workflow is a placeholder called `ping`. The workflow that runs an edition is Step 4.
+- **There is no product to use yet:** no schedule, approval step, web page or audio.
+- **Summary quality isn't ready for readers** (Section 0.4).
+
+Why pause here and not after Step 4:
+
+- Step 4 is where the Temporal learning starts in earnest, so it deserves its own branch and pull request.
+- This pull request is already large, mostly deletions.
+- Merging it removes the broken 2019 app from `master`. GitHub reported 119 open Dependabot alerts on the repo on 2026-11-22; they should clear once the old lockfile is gone **(verify after merging)**.
+
+### 0.2 Exact state
+
+| Item | State | How it was checked (2026-11-22) |
+|---|---|---|
+| Steps 0–2 | Done, committed as `28c72ba`, pushed | CI run 44996640844 passed on that commit |
+| Step 3 code | Built, **not committed** | `git status` on branch `rebuild/typescript` shows it as uncommitted |
+| Checks on the whole tree | Pass locally | `pnpm check` exits 0: type check, Biome, and 35 tests with 1 skipped (the opt-in live test) |
+| Live check: real feeds and the local model | Pass, 4 runs in a row | The run read in full showed 7 of 7 feeds fetched, 20 stories formed, and 2 summaries written in about 5.5 s each |
+| Worker | Starts with every activity; `ping` returns `pong` | The README quick-start |
+| Clean install, as CI does it | Exits 0 locally | `pnpm install --frozen-lockfile` |
+| CI on the Step 3 code | **Not run** | Needs a push |
+| Pull request | **Not opened** | `gh pr list` shows none |
+| Merge into `master` | **Not done** | — |
+
+### 0.3 What Phase One still needs
+
+**Must-haves:**
+
+| # | Must-have | State |
+|---|---|---|
+| M1 | Every test passes | **Done.** One grouping test was failing because of bad test data; fixed. |
+| M2 | Tests never touch real data | **Done.** The `ping` test was opening the real database; fixed and re-checked. |
+| M3 | The README says only what is true | **Done.** It used to describe the finished product in the present tense. |
+| M4 | The activities work against the real world, not only fixtures | **Done.** `apps/worker/test/live.test.ts`, opt-in. |
+| M5 | This plan matches reality | **Done** in this update. |
+| M6 | Step 3 work is committed | **Open** (action W1) |
+| M7 | CI passes on the final commit | **Open** (W2). CI has never run the SQLite or feed code on Linux. |
+| M8 | Pull request opened, reviewed and merged | **Open** (W3–W4) |
+
+**Safe to move to a later phase:**
+
+| Item | Evidence | Where it goes |
+|---|---|---|
+| The local model sometimes states things the source doesn't say | See 0.4 | Step 8's self-check; the optional quality experiment in Section 7 |
+| Story grouping misses the same event under different headlines | See 0.4 | A later phase (Section 8) |
+| The Chinese feed is sometimes unreachable from Node | See 0.4 | Step 4's retry policy |
+| Only 1 of 7 sources is Chinese | The source list | A later phase; it matters for the Mandarin goal |
+| The repo has no license | `gh repo view` | Owner decision (W6) |
+| Two stale Dependabot branches on GitHub | `git ls-remote` | Cleanup after merging (W5) |
+| No demo GIFs yet | Nothing worth filming until Step 4 | Step 4 onward |
+
+### 0.4 Known limits, with evidence
+
+- **Summary accuracy.**
+  - In the first live run, the source said "the tech executives loudly calling for Jensen Huang's return", and the summary said "Nvidia executives have publicly called for CEO Jensen Huang to return". That changes who is speaking.
+  - In Step 0, one of three summaries added a claim its excerpt didn't contain.
+  - The model also translated the brand name Signal into Chinese (信号).
+  - Nothing is published to readers in Phase One, so this doesn't block it.
+- **Story grouping.** Tested on the day's real feeds (48 articles from the last 72 hours):
+  - It merged one true pair ("Meta's Muse Charm might cost $300" from two outlets) and made no wrong merges.
+  - It missed two same-event pairs with different wording: similarity 0.36 and 0.14, against a threshold of 0.5.
+  - Very short headlines that share half their words do merge. A test documents this.
+  - The threshold stays at 0.5. A wrong merge gives a summary that mixes two events, which is worse than a duplicate story.
+- **The Chinese feed (量子位).** With default settings, Node's `fetch` timed out connecting to it twice, then succeeded in the next 5 attempts that were observed, taking 3–6 s each. `curl` never failed.
+  - If it keeps failing in Step 4, raising Node's per-address connection attempt time helped in a small test: `net.setDefaultAutoSelectFamilyAttemptTimeout(2500)`.
+- **Feed quirks handled in the code:**
+  - TechCrunch returns 403 without a User-Agent header.
+  - OpenAI's feed holds 1,421 items and Hugging Face's 915, so `fetchFeed` keeps only items from the last 48 hours, at most 30 per feed.
+
+### 0.5 Next actions, in order
+
+**W1. Commit the Step 3 work** on branch `rebuild/typescript`. One commit is fine. An example message:
+
+```text
+Add the newsroom activities, database and tests (plan Step 3)
+
+- packages/core: source list, URL canonicalizer, title-based story grouping,
+  edition renderer, summary schema, SQLite schema and migration (Drizzle)
+- apps/worker: activities for feeds, stories, summaries and editions, built by
+  a createActivities(deps) factory so tests can replace the database, the
+  model, fetch and the clock
+- 35 tests on trimmed real feed fixtures and a mock model, plus an opt-in
+  live test (NEWSROOM_LIVE=1) against real feeds and the local model
+- README and plan.md updated to describe Phase One as it actually stands
+```
+
+**W2. Push, then watch CI.** Do not call Phase One complete until the run is green.
+
+- The most likely failure is the SQLite library on Linux. It ships a Linux binary, so this should work, but it has never run there.
+- If CI fails, fix it on the branch and push again.
+
+**W3. Open the pull request** from `rebuild/typescript` into `master`. Suggested title: `Phase One: replace the 2019 app with a TypeScript 7 + Temporal foundation`. A description to adapt:
+
+```markdown
+## What this does
+Replaces the 2019 Express/MongoDB bootcamp app with the foundation of a
+bilingual (English and Mandarin) AI newsroom built on Temporal.
+The old code is preserved at the tag `legacy-2019`.
+
+## What's in it
+- A pnpm workspace on TypeScript 7 and Node 24, with Biome, Vitest and CI
+- `packages/core`: source list, pure helpers, SQLite schema
+- `apps/worker`: Temporal activities (fetch feeds, group stories, summarize
+  with a local LLM, render and publish an edition) and a worker
+- 35 tests, plus an opt-in live test against real feeds and the local model
+
+## What's not in it
+No edition workflow, schedule, approval step, web UI or audio yet. The only
+workflow is a placeholder `ping`. See plan.md, Step 4 onward.
+
+## How to review
+About 3,350 of the changed files are the old app's committed `node_modules`
+being deleted. Review commit by commit: the new code is about 1,500 lines
+under `apps/` and `packages/`.
+
+## How to verify
+nvm use && pnpm install && pnpm check
+Optional, needs Ollama: see "Run it" in the README.
+
+## Known limits
+Local-model summaries can misstate the source; story grouping compares
+headlines only; one Chinese source. Details in plan.md, Section 0.4.
+```
+
+**W4. Owner reviews and merges.**
+
+- Use a merge commit, not a squash. It keeps the Step 2 and Step 3 commits as a record of how the project was built.
+- Then delete the `rebuild/typescript` branch.
+
+**W5. After merging:**
+
+- Check that the Dependabot alert count dropped.
+- Delete the two stale remote branches, `dependabot/npm_and_yarn/ajv-6.12.6` and `dependabot/npm_and_yarn/lodash-4.17.21`. They patch the old app.
+- Update the state table in Section 0.2.
+
+**W6. Owner decisions before Phase Two:**
+
+- Start Phase Two (Steps 4–6) as planned?
+- Approve any paid experiment in Section 7? The default is none.
+- Add a license? Without one, a public repo is "all rights reserved".
+- Any new goals for Section 8?
+
+**W7. Start Phase Two at Step 4** on a new branch, for example `feature/edition-workflow`.
+
+### 0.6 Handoff brief for the next agent
+
+**What you receive:**
+
+- **The repo:** `github.com/LuckyP86H/News-That-Is-Fit-to-Scrape`, branch `rebuild/typescript`, or `master` once W4 is done.
+- **This file.** Read Section 0, then Section 2.3 (decisions that prevent rework), then the step you are working on.
+- **The README,** for how to run things.
+
+**What is on the owner's Mac but not in the repo:**
+
+| Thing | State on the Mac | To recreate it elsewhere |
+|---|---|---|
+| Node 24 | Installed with nvm (24.22.3). The default is still Node 26. | `nvm install 24`, then `nvm use` in the repo |
+| pnpm 12 | Installed | Install pnpm 12 |
+| Temporal CLI 1.10.1 | Installed with Homebrew | `brew install temporal` |
+| Temporal dev server | **Not running permanently.** It was started by hand, in memory. | `temporal server start-dev` |
+| Temporal `local` profile | In Temporal's own config file, in the owner's home folder | `temporal config set --profile local --prop address --value localhost:7233` |
+| Ollama and the `newsroom-qwen` model | Installed. Cloud models are blocked until the next reboot. | `ollama pull qwen3.5:9b`, then `ollama create newsroom-qwen -f ops/ollama/Modelfile` |
+| Step 1 playground | `~/Downloads/projects/temporal-playground/` | Reference only; not needed |
+| Earlier research files | `~/Downloads/` (four Markdown files) | Background only; Appendix B lists their corrections |
+
+**Check your starting point** before changing anything:
+
+```sh
+nvm use && pnpm install && pnpm check
+# expect: exit 0, 35 tests passed, 1 skipped
+```
+
+**Rules:**
+
+- **Spend nothing.** Don't sign up for anything, add a card, or start paid work without the owner's explicit approval for that item (Section 6).
+- **The repo is public.** Commit no secrets, no personal paths and no full article text.
+- **Commit, push and open pull requests only when the owner asks.**
+- **Finish a step before starting the next:** do it, run its checks, and record the results under that step. Never mark something done that you didn't run.
+- **Don't widen the scope.** New ideas go into Section 8 as candidates, not into the steps.
+- **Keep the toolchain:** Node 24, pnpm, Biome, and no tool that needs TypeScript's compiler API (Section 2.1).
+- **Workflow files may not import Node APIs, the database or LLM libraries.** Biome enforces it.
+
+**Where to continue:** actions W1–W7 in Section 0.5, in order.
 
 ---
 
@@ -32,21 +236,18 @@ Every step runs inside Temporal workflows. A small Next.js console on your Mac s
 | Move from your Mac to Temporal Cloud and back | Namespaces, API keys, environment profiles, cutover |
 | Stretch: an on-demand "deep dive" research agent | Durable AI agents with Temporal's AI SDK integration |
 
-**What it costs: $0.** Everything runs on your Mac: an Apple M3 with 24 GB of RAM and 195 GB free. The LLM runs locally in Ollama. Temporal runs on its free local dev server, except for at most 90 days on Temporal Cloud's $150 sign-up credit.
+**What it costs: $0 as built.** Everything runs on your Mac: an Apple M3 with 24 GB of RAM and 195 GB free. The LLM runs locally in Ollama, and Temporal runs on its free local dev server. Anything paid is optional and needs your approval first (Sections 6 and 7).
 
-**Rough timeline (an estimate, with evenings as the unit):**
+**Phases.** Only Phase One is committed scope. The later phases are the current best roadmap, and can change when new goals are defined (Section 8).
 
-| When | Steps |
-|---|---|
-| Week 1 | Step 0 (prepare), Step 1 (Temporal basics + proving the toolchain works) |
-| Week 2 | Step 2 (TypeScript workspace), Step 3 (newsroom activities) |
-| Weeks 3–4 | Step 4 (workflow), Step 5 (approval + console), Step 6 (daily schedule) |
-| Cloud day 0 (~week 5) | Step 7: sign up for Temporal Cloud and move the newsroom there |
-| Cloud days 0–75 | Step 8 (change code safely on a live system); stretch goals if you like |
-| By Cloud day 80 | Step 9: leave Cloud, back to the local dev server (or shut down) |
-| After that | Step 10 (stretch, optional), Step 11 (retrospective) |
+| Phase | Steps | What it delivers | State |
+|---|---|---|---|
+| **One: foundation** | 0–3 | Toolchain, TypeScript workspace, data model, tested newsroom activities | Built; wrap-up in Section 0.5 |
+| **Two: the Temporal core, local** (proposed) | 4–6 | The edition workflow, approval through a small console, a daily schedule | Not started |
+| **Three: running live** (proposed) | 7–9 | Temporal Cloud, changing code safely, and the decision to leave or stay | Not started. Step 7 needs your go-ahead, because sign-up puts a card on file. |
+| **Later** | 10–11, plus Section 8 | Stretch goals, the retrospective, and goals not yet defined | Not committed |
 
-The core Temporal skills (Steps 1, 4–8) fit in about four weeks. The Cloud window then gives you two more months of running a live system before you leave.
+Effort is an estimate: Phase Two is about two weeks of evenings, and the core Temporal skills (Steps 1 and 4–8) about four.
 
 ---
 
@@ -76,7 +277,7 @@ One recommendation per area. "Health" means the project is maintained, used, and
 | Public edition (optional) | **GitHub Pages** | Free for public repos | Publish short summaries and links only (copyright). |
 | README demo GIFs | **VHS** (terminal recordings) + **Playwright + ffmpeg** (browser recordings), driven by one `pnpm gifs` script | Recorded from the real running system, so they can't drift from reality. Re-run after each feature step. VHS is MIT-licensed and scripts recordings as text "tapes". Playwright + ffmpeg is the pattern Burger-Logger already uses. All free. | ffmpeg and VHS aren't installed yet (Homebrew). Playwright downloads a browser on first run. The GIFs go into a public repo (see the README GIFs section). |
 
-**Deliberately left out:**
+**Deliberately left out** (chosen under the original zero-cost rule; Section 7 revisits the cost-based exclusions now that the rule is relaxed):
 
 - **Trigger.dev, BullMQ, Cloudflare Workflows:** Temporal is the decision.
 - **NestJS:** Next.js server actions already act as the Temporal client. If you want NestJS practice later, Temporal's `nestjs-exchange-rates` sample shows the pattern.
@@ -132,6 +333,8 @@ Each check is either already done here or done in the step named.
 ---
 
 ## 3. Where things start (checked 2026-11-22)
+
+This is the state before Step 0, kept for context. Section 0 has the current state.
 
 **The repo.** It's the 2019 bootcamp app: Express 4, Mongoose 5 on MongoDB, Cheerio, Handlebars and jQuery, all JavaScript. It's broken in several ways:
 
@@ -319,6 +522,13 @@ await Promise.all([newsroom.run(), llmWorker.run()]);
 
 Each step has a goal, what to do, what to check before moving on, and what you learn. Work on a branch, in small commits.
 
+**Phases:**
+
+- **Phase One:** Steps 0–3. Built, with results recorded under each step.
+- **Phase Two (proposed):** Steps 4–6.
+- **Phase Three (proposed):** Steps 7–9.
+- **Later:** Steps 10–11.
+
 ### README demo GIFs
 
 A first-time visitor should *see* each major feature working. Each GIF is recorded from the real system in the step that builds its feature, never mocked up ahead of time. They live in `docs/` and are embedded in a "See it work" section of the README.
@@ -499,7 +709,7 @@ No fallback was needed: keep Node type stripping and Vitest. Lessons for later s
 - [ ] `pnpm typecheck && pnpm lint && pnpm test` passes locally, with at least one placeholder test.
 - [ ] CI is green on the branch.
 
-**Step 2 results (run 2026-11-22, on branch `rebuild/typescript`, not yet committed):**
+**Step 2 results (run 2026-11-22; committed as `28c72ba` and pushed):**
 
 | Check | Result |
 |---|---|
@@ -509,7 +719,7 @@ No fallback was needed: keep Node type stripping and Vitest. Lessons for later s
 | `pnpm check` | Exits 0: typecheck, Biome, and Vitest (2 test files, 3 tests, including a real time-skipping workflow test) |
 | Worker | The README quick-start runs the `ping` workflow against the local dev server and returns `pong: hello` |
 | Workflow import guard | Biome's `noRestrictedImports` fails `node:fs`, `node:crypto`, database and worker imports inside `apps/worker/src/workflows/` |
-| CI | `.github/workflows/ci.yml` is written. **Still open:** it can only go green after you commit and push the branch. |
+| CI | Green on `28c72ba` (run 44996640844): install, typecheck, lint and test, on GitHub's Linux runner |
 
 Three adjustments, now in the repo:
 
@@ -570,6 +780,30 @@ Three adjustments, now in the repo:
 
 - [ ] `pnpm test` is green: parsing, grouping, idempotency (running `publishEdition` twice changes nothing), and `summarizeStory` skipping work that already exists.
 - [ ] One real `summarizeStory` call against `newsroom-qwen`, run from a test marked manual, writes a summary and an `llm_calls` row.
+
+**Step 3 results (run 2026-11-22; built, not yet committed — see action W1):**
+
+| Check | Result |
+|---|---|
+| `pnpm check` | Exits 0: type check, Biome, and Vitest with 35 tests passed and 1 skipped (the opt-in live test) |
+| Parsing | All 7 fixtures parse into 3 items each: 6 RSS and 1 Atom. Atom `{ value }` fields are unwrapped, and Chinese titles stay intact. |
+| `fetchFeed` | Each item is stored once, and a second fetch inserts nothing. The ETag is stored and sent back, and a 304 means nothing new. Old items are ignored. 404 throws non-retryable `FeedNotFound`, unparseable content throws `FeedParseError`, and 503 throws an ordinary, retryable error. Other 4xx responses throw non-retryable `FeedRejected`. |
+| `clusterStories` | Groups a same-event pair from two sources, ignores week-old articles, and returns the same IDs when rerun |
+| `summarizeStory` | Streams a schema-valid summary through a mock model and sends heartbeats (checked with `MockActivityEnvironment`). Writes an `llm_calls` row, and skips the model on a second run. Output that fails the schema throws and is logged as a failed call. |
+| `renderEdition` / `publishEdition` | Write Markdown, JSON and RSS. Publishing twice changes nothing, and rendering after publishing is refused. Publishing an edition that was never rendered fails non-retryably. |
+| `resolveEditionDate` | Uses the edition time zone: at 03:00 UTC it is still the previous day in Toronto |
+| Live run (`NEWSROOM_LIVE=1`) | Passed 4 runs in a row. 7 of 7 feeds were fetched, 20 stories formed, and 2 summaries were written in 4–7 s each, then rendered and published to a temporary folder. |
+| Worker | Starts with every activity, and `ping` returns `pong: phase one` |
+
+What the build changed, compared with the plan above:
+
+- **`skipLibCheck` is on.** Drizzle 0.45's own type files don't type-check under TypeScript 7: they reference optional database drivers that aren't installed, and some of their declarations are stricter than TS 7 allows. Your own code is still fully checked.
+- **pnpm now allows `esbuild` builds.** It's needed by `drizzle-kit`, the migration generator.
+- **Activities come from a factory, `createActivities(deps)`.** Tests replace the database, model, `fetch` and clock through it. The real database is opened only when the caller doesn't supply one, so no test writes to `.data/`.
+- **The database code is a separate entry point, `@newsroom/core/db`,** and Biome's workflow guard now also blocks that, `ai`, `ollama-ai-provider-v2` and `feedsmith`.
+- **`ctx.info.workflowExecution` can be undefined in SDK 1.26,** because activities can now run outside a workflow.
+- **Biome's "unsafe" auto-fix introduced a bug.** `useMathMinMax` rewrote a string comparison of ISO timestamps as `Math.max`. It was reverted, and the line is annotated so the rule leaves it alone.
+- **Feeds behave as Section 0.4 describes:** whole archives, a User-Agent requirement, and a flaky Chinese feed.
 
 **You learn:** how to design activities: small, idempotent, with typed errors that decide what retries. This is the Celery task discipline, applied to Temporal.
 
@@ -691,7 +925,10 @@ Three adjustments, now in the repo:
 **Goal:** the same newsroom running against a real Temporal Cloud namespace, with a fixed end date.
 **Uses:** Temporal Cloud (Developer plan), `temporal cloud` CLI commands, a `cloud` profile in `@temporalio/envconfig`. **Needs:** Step 6.
 
-**Before you start:** Step 6 has run unattended for at least two mornings. The 90-day credit clock starts when you sign up.
+**Before you start:**
+
+- Step 6 has run unattended for at least two mornings. The 90-day credit clock starts when you sign up.
+- The owner has explicitly approved signing up, because it puts a card on file (Section 6, rule 4).
 
 **Do, on day 0:**
 
@@ -762,7 +999,10 @@ Temporal Cloud has no budget alerts in the docs checked, so these checks are you
 
 ### Step 9: Leave Cloud by day 80, or shut down
 
-**Goal:** $0 after the trial, with no surprise charges.
+**Goal:** a deliberate choice before the credit runs out, with no surprise charges.
+
+- **Option A or B (below)** keeps the project at $0.
+- **Option C, staying on Cloud,** is allowed only if the owner approves the monthly cost measured in Step 7 (Section 7.2).
 **Uses:** Temporal Cloud's Billing Center, `temporal cloud namespace delete`, the local setup from Step 6. **Needs:** Step 7. **Deadline:** Cloud day 80.
 
 **Day 60, decide:**
@@ -783,6 +1023,12 @@ Temporal Cloud has no budget alerts in the docs checked, so these checks are you
 9. After day 90, check your card statement.
 
 **Option B:** do items 1, 2, 4–9 above. Then unload the LaunchAgents and add a README note that the project is archived.
+
+**Option C, stay on Cloud (paid, needs approval):** keep the namespace on the Developer plan after the credit ends.
+
+- Before day 80, show the owner the measured cost per month from Billing → Usage.
+- If approved, record the decision in Section 7.3 and keep the weekly usage check.
+- If not approved, do Option A.
 
 **Not options, and why:**
 
@@ -818,40 +1064,127 @@ Temporal Cloud has no budget alerts in the docs checked, so these checks are you
 
 ---
 
-## 6. Zero-cost rules, assumptions and open questions
+## 6. Cost rules, assumptions and open questions
 
-**Zero-cost rules:**
+**Cost rules:**
 
-1. Use only local LLMs: no `:cloud` Ollama models, and `OLLAMA_NO_CLOUD=1` set.
-2. No paid APIs. If you ever fall back to OpenRouter, use only `:free` models without buying credits. That's capped at 50 requests a day, so editions would need to be under about 20 stories.
-3. Temporal Cloud only after Step 6, with:
-   - calendar reminders set on day 0;
-   - an API key that expires by day 85;
-   - short retention;
-   - the account deleted by day 80;
-   - written confirmation from support.
-4. Never commit secrets to the public repo. Temporal's profile file lives outside it, `.env*` is gitignored, and CI needs no secrets.
-5. GitHub Actions standard runners only: larger runners are billed even on public repos.
-6. No new accounts that need a card, other than the Temporal Cloud trial.
+1. **$0 is the default.** Everything in Phases One and Two runs at no cost.
+2. **Paid work needs approval first,** one item at a time. On 2026-11-22 the owner relaxed the zero-cost constraint, so credits may now be used, but nothing is approved yet.
+   - Before any paid step, get the owner's explicit "yes" for: what the item is, the spending cap, and how long it runs.
+   - Record that in the decision log (Section 7.3).
+   - Set the provider's own spending limit or budget alert, where it offers one.
+   - Record the actual cost in that step's results.
+3. **Local models only, unless an approved experiment says otherwise:** no `:cloud` Ollama models, and `OLLAMA_NO_CLOUD=1` set.
+4. **Temporal Cloud (Step 7) needs approval,** because sign-up puts a card on file.
+   - The guardrails from Step 7 still apply: calendar reminders set on day 0, an API key that expires by day 85, short retention.
+   - Step 9 becomes a choice: leave by day 80 at $0, or stay at a measured, approved monthly cost.
+5. **Never commit secrets to the public repo.** Temporal's profile file lives outside it, `.env*` is gitignored, and CI needs no secrets.
+6. **GitHub Actions standard runners only:** larger runners are billed even on public repos.
 
 **Assumptions:**
 
 - Your Mac is on most mornings. If it isn't, catch-up runs the edition when it wakes, within 12 hours.
-- A card on file for the 90-day Temporal Cloud trial is acceptable. You said it was.
-- A daily edition of up to about 20 stories at local-LLM speed finishes in under an hour. The Step 0 measurement confirms or changes this.
+- A card on file for the 90-day Temporal Cloud trial is acceptable. You said so earlier, but Step 7 still needs a fresh go-ahead.
+- A daily edition of up to about 20 stories finishes well within an hour. **Supported by evidence:** live summaries took 4–7 s each, which suggests roughly 2–3 minutes for 20 stories, although the excerpts were short (about 110 input tokens).
 
 **Open questions, and where they get answered:**
 
-| Question | Answered in |
+| Question                                                                                                            | Answered in                                                                                                  |
+| ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Does `ollama-ai-provider-v2` support structured output, with thinking turned off?                                   | **Answered in Step 0: yes**, for both `generateText` and `streamText`                                        |
+| Do TS 7, Node type stripping and the Temporal bundler work together? Can Vitest host Temporal's test environment?   | **Answered in Step 1: yes to both.** No fallback needed.                                                     |
+| What is the AI SDK 7 accessor for the final streamed object?                                                        | **Answered in Step 0:** `await result.output`                                                                |
+| How should Next.js 16 externalize better-sqlite3 and the Temporal client?                                           | Step 5, following Temporal's Next.js sample                                                                  |
+| What exactly is the schedule search attribute that gives the edition date, and how does the TypeScript SDK read it? | Step 6                                                                                                       |
+| Are there more Chinese AI sources with working RSS feeds?                                                           | Still open. Not done in Step 3; moved to Section 8 (Mandarin quality).                                       |
+| How do you remove the payment method? (Only the button name is documented.)                                         | Step 9: the Billing Center, plus the support ticket                                                          |
+| Does a future Temporal CLI upgrade keep the local SQLite file readable?                                             | Before upgrading: let editions finish and back up `.data/temporal.db`. Schedules can be recreated by script. |
+| Will summaries of longer source texts stay fast? Excerpts so far were about 110 tokens. | Step 4, measured from the `llm_calls` table on the first full edition |
+| Is local-model faithfulness good enough for a public site? | Step 8's self-check, or the optional experiment in Section 7.2 |
+| Will the Chinese feed's connection timeouts keep happening? | Step 4, from the retry history in the Temporal UI |
+
+---
+
+## 7. Direction after Phase One (cost constraint relaxed)
+
+### 7.1 Recommendation
+
+**Keep Phase Two exactly as planned, and keep it at $0.**
+
+- Steps 4–6 are where the Temporal learning happens: the edition workflow, crash recovery, approval, schedules.
+- Paying for anything would not make that learning faster or deeper.
+- Credits become useful in two specific places, both optional and both needing approval (7.2). Neither should start before the work it depends on.
+
+### 7.2 Paid options worth considering, ranked
+
+| Rank | Option | Why it's worth it | Temporal lessons | Depends on | Cost |
+|---|---|---|---|---|---|
+| 1 | **Summary-quality experiment:** add a hosted frontier model as a second provider behind the existing `model` dependency, and compare it with the local model on a fixed set of about 20 stories | It addresses the biggest known weakness (0.4). An AI-first, bilingual site depends on faithful summaries and good Chinese. | Routing activities to different task queues; a fallback activity (local first, hosted on failure); handling rate limits with retry policies | Step 4, because it needs real editions to compare | **Unknown. Check the provider's current price before asking for approval.** The volume is small (about 20 stories at a few hundred tokens each), and a cap is set at the provider. |
+| 2 | **Temporal Cloud beyond the trial:** Step 9 becomes "stay or leave" | You keep operating a live system instead of shutting down at day 80 | Running a namespace, the cost of Actions, operations | Step 7, and then a real usage measurement | The Developer plan bills per Action, with no base fee (pricing checked 2026-11-22). The monthly cost for this workload is an **estimate** until measured in Step 7. |
+| 3 | **An always-on host for the worker,** so editions don't depend on the Mac being awake | It only matters if the site goes public and readers expect it on time | Deploying workers, versioning | A decision in Section 8 to go public | Unknown; price it if and when chosen |
+
+**Not recommended now:**
+
+- **Paid tracing:** Langfuse's free tier is enough.
+- **Paid text-to-speech:** audio is a later goal.
+- **Hosting a web UI:** none exists yet.
+- **A paid API for story grouping:** try local embeddings through Ollama first, which is free (Section 8).
+
+**How to run the rank-1 experiment once it's approved:**
+
+1. Add the second provider as another value for `ActivityDeps.model`. The activity code doesn't change.
+2. Pick 20 stories from real editions, and freeze their articles as fixtures.
+3. Summarize each with both models.
+4. For each summary, check faithfulness: every claim must be in the source. Also check Chinese fluency and the cost per story.
+5. Record the result as a table in a new results block. Then decide: keep local, go hosted, or use the hosted model as a fallback.
+
+### 7.3 Decision log
+
+| Date | Decision | By |
+|---|---|---|
+| 2026-11-22 | Zero-cost constraint relaxed. Paid experiments are allowed only with per-item approval. Nothing approved yet. | Owner |
+| 2026-11-22 | Phase One = Steps 0–3. It closes once actions W1–W4 in Section 0.5 are done. | Owner (proposed in this plan) |
+
+---
+
+## 8. Future goals (not committed scope)
+
+The owner may widen the app's goals after Phase One. They aren't defined yet, so nothing here is planned work. This section exists so new goals have a place to land, without quietly changing the current phases.
+
+**Known direction:**
+
+- A polished, modern, AI-first news site that works well in Mandarin and English.
+- The repo began as a news-and-podcast app, so audio is a likely goal.
+
+**Candidates already noticed**, not committed:
+
+- More Chinese sources. Only 1 of the 7 is Chinese today.
+- Better story grouping: local embeddings or LLM judgments instead of headline words.
+- A public site.
+- An audio edition (Step 10).
+- Bringing back the 2019 app's "save" and "notes" features.
+- Hacker News as a source.
+
+**Decisions to revisit when goals are defined:**
+
+| If the goal involves… | Revisit |
 |---|---|
-| Does `ollama-ai-provider-v2` support structured output, with thinking turned off? | **Answered in Step 0: yes**, for both `generateText` and `streamText` |
-| Do TS 7, Node type stripping and the Temporal bundler work together? Can Vitest host Temporal's test environment? | **Answered in Step 1: yes to both.** No fallback needed. |
-| What is the AI SDK 7 accessor for the final streamed object? | **Answered in Step 0:** `await result.output` |
-| How should Next.js 16 externalize better-sqlite3 and the Temporal client? | Step 5, following Temporal's Next.js sample |
-| What exactly is the schedule search attribute that gives the edition date, and how does the TypeScript SDK read it? | Step 6 |
-| Are there more Chinese AI sources with working RSS feeds? | Step 3 |
-| How do you remove the payment method? (Only the button name is documented.) | Step 9: the Billing Center, plus the support ticket |
-| Does a future Temporal CLI upgrade keep the local SQLite file readable? | Before upgrading: let editions finish and back up `.data/temporal.db`. Schedules can be recreated by script. |
+| A public site with readers | Hosting for Next.js; copyright policy for published summaries; the license; uptime (the Mac's dev server versus Cloud or a host); local versus hosted LLM quality |
+| Mandarin as a first-class language | The source list; Chinese-specific checks on summaries; how to avoid translating brand names (seen in 0.4) |
+| Many users, or accounts | SQLite on one machine versus a hosted database; authentication |
+| Audio | A text-to-speech choice; long-running activities with heartbeats |
+| Real-time or breaking news | A daily schedule versus continuous ingestion; cost per Action on Cloud |
+
+**How to add a goal:**
+
+1. Write it in one sentence in the table below.
+2. List which rows of the "revisit" table it touches.
+3. Draft it as a new phase, with steps in the same Do / Verify / results format.
+4. Get the owner's approval before any implementation. A goal is committed only when it appears as an approved phase in Section 1.
+
+| Goal (proposed) | Touches | State |
+|---|---|---|
+| *(none yet)* | | |
 
 ---
 

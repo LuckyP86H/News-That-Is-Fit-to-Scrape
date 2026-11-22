@@ -22,6 +22,10 @@
                   "node:crypto": "Use uuid4() from @temporalio/workflow instead.",
                   "better-sqlite3": "Database access belongs in activities.",
                   "drizzle-orm": "Database access belongs in activities.",
+                  "@newsroom/core/db": "Database access belongs in activities.",
+                  "ai": "LLM calls are non-deterministic: run them in an activity.",
+                  "ollama-ai-provider-v2": "LLM calls are non-deterministic: run them in an activity.",
+                  "feedsmith": "Feed parsing belongs in activities.",
                   "@temporalio/activity": "Workflows call activities through proxyActivities, not directly.",
                   "@temporalio/worker": "Workflow code must not import the worker."
                 }
