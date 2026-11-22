@@ -3,7 +3,7 @@
 **Updated:** 2026-11-22.
 **Where it's heading:** an AI-first news site that works well in English and Mandarin, grown out of this repo's 2019 news app.
 **How it gets there:** by learning Temporal hands-on, one verified step at a time.
-**Where it stands:** Phase One, the TypeScript foundation (Steps 0–3), is built and passes its checks on the owner's Mac. Part of it isn't committed yet, and nothing is merged. Section 0 has the exact state and the next actions.
+**Where it stands:** Phase One, the TypeScript foundation (Steps 0–3), is built, committed and passes CI. It's in review as pull request #14 and not merged yet. Section 0 has the exact state and the next actions.
 **Cost rule:** $0 by default. On 2026-11-22 the owner relaxed the old zero-cost constraint: paid experiments are allowed, but only after the owner approves each one. Nothing paid has been started (Sections 6 and 7).
 
 A fact is stated plainly only where it was checked, and each results table says how. Assumptions and unverified items are marked **(verify in Step N)** or listed in Section 6.
@@ -41,13 +41,13 @@ Why pause here and not after Step 4:
 | Item | State | How it was checked (2026-11-22) |
 |---|---|---|
 | Steps 0–2 | Done, committed as `28c72ba`, pushed | CI run 44996640844 passed on that commit |
-| Step 3 code | Built, **not committed** | `git status` on branch `rebuild/typescript` shows it as uncommitted |
+| Step 3 code | Done, committed as `4ec2ce1`, pushed | `git log` on branch `rebuild/typescript` |
 | Checks on the whole tree | Pass locally | `pnpm check` exits 0: type check, Biome, and 35 tests with 1 skipped (the opt-in live test) |
 | Live check: real feeds and the local model | Pass, 4 runs in a row | The run read in full showed 7 of 7 feeds fetched, 20 stories formed, and 2 summaries written in about 5.5 s each |
 | Worker | Starts with every activity; `ping` returns `pong` | The README quick-start |
 | Clean install, as CI does it | Exits 0 locally | `pnpm install --frozen-lockfile` |
-| CI on the Step 3 code | **Not run** | Needs a push |
-| Pull request | **Not opened** | `gh pr list` shows none |
+| CI on the Step 3 code | Passed | CI run 44999189380 on `4ec2ce1`: install, type check, lint and tests on GitHub's Linux runner |
+| Pull request | **Open:** [LuckyP86H/News-That-Is-Fit-to-Scrape#14](https://github.com/LuckyP86H/News-That-Is-Fit-to-Scrape/pull/14), `rebuild/typescript` into `master` | Opened 2026-11-22. The desktop app watches it, with Auto-fix on and auto-merge off. |
 | Merge into `master` | **Not done** | — |
 
 ### 0.3 What Phase One still needs
@@ -61,9 +61,9 @@ Why pause here and not after Step 4:
 | M3 | The README says only what is true | **Done.** It used to describe the finished product in the present tense. |
 | M4 | The activities work against the real world, not only fixtures | **Done.** `apps/worker/test/live.test.ts`, opt-in. |
 | M5 | This plan matches reality | **Done** in this update. |
-| M6 | Step 3 work is committed | **Open** (action W1) |
-| M7 | CI passes on the final commit | **Open** (W2). CI has never run the SQLite or feed code on Linux. |
-| M8 | Pull request opened, reviewed and merged | **Open** (W3–W4) |
+| M6 | Step 3 work is committed | **Done:** `4ec2ce1` |
+| M7 | CI passes on the final commit | **Done** for `4ec2ce1` (run 44999189380). Re-check it on any later commit. |
+| M8 | Pull request opened, reviewed and merged | **Opened** as #14. Review and merge are **open** (W4). |
 
 **Safe to move to a later phase:**
 
@@ -97,7 +97,7 @@ Why pause here and not after Step 4:
 
 ### 0.5 Next actions, in order
 
-**W1. Commit the Step 3 work** on branch `rebuild/typescript`. One commit is fine. An example message:
+**W1. Commit the Step 3 work** (done: `4ec2ce1`) on branch `rebuild/typescript`. One commit is fine. An example message:
 
 ```text
 Add the newsroom activities, database and tests (plan Step 3)
@@ -112,12 +112,12 @@ Add the newsroom activities, database and tests (plan Step 3)
 - README and plan.md updated to describe Phase One as it actually stands
 ```
 
-**W2. Push, then watch CI.** Do not call Phase One complete until the run is green.
+**W2. Push, then watch CI** (done: CI passed on `4ec2ce1`, run 44999189380). Do not call Phase One complete until the run is green.
 
 - The most likely failure is the SQLite library on Linux. It ships a Linux binary, so this should work, but it has never run there.
 - If CI fails, fix it on the branch and push again.
 
-**W3. Open the pull request** from `rebuild/typescript` into `master`. Suggested title: `Phase One: replace the 2019 app with a TypeScript 7 + Temporal foundation`. A description to adapt:
+**W3. Open the pull request** (done: [#14](https://github.com/LuckyP86H/News-That-Is-Fit-to-Scrape/pull/14)) from `rebuild/typescript` into `master`. Suggested title: `Phase One: replace the 2019 app with a TypeScript 7 + Temporal foundation`. A description to adapt:
 
 ```markdown
 ## What this does
@@ -208,7 +208,7 @@ nvm use && pnpm install && pnpm check
 - **Keep the toolchain:** Node 24, pnpm, Biome, and no tool that needs TypeScript's compiler API (Section 2.1).
 - **Workflow files may not import Node APIs, the database or LLM libraries.** Biome enforces it.
 
-**Where to continue:** actions W1–W7 in Section 0.5, in order.
+**Where to continue:** W1–W3 are done. Continue from W4 in Section 0.5: the owner reviews and merges pull request #14.
 
 ---
 
@@ -781,7 +781,7 @@ Three adjustments, now in the repo:
 - [ ] `pnpm test` is green: parsing, grouping, idempotency (running `publishEdition` twice changes nothing), and `summarizeStory` skipping work that already exists.
 - [ ] One real `summarizeStory` call against `newsroom-qwen`, run from a test marked manual, writes a summary and an `llm_calls` row.
 
-**Step 3 results (run 2026-11-22; built, not yet committed — see action W1):**
+**Step 3 results (run 2026-11-22; committed as `4ec2ce1`, CI passed):**
 
 | Check | Result |
 |---|---|
@@ -1144,6 +1144,7 @@ Temporal Cloud has no budget alerts in the docs checked, so these checks are you
 |---|---|---|
 | 2026-11-22 | Zero-cost constraint relaxed. Paid experiments are allowed only with per-item approval. Nothing approved yet. | Owner |
 | 2026-11-22 | Phase One = Steps 0–3. It closes once actions W1–W4 in Section 0.5 are done. | Owner (proposed in this plan) |
+| 2026-11-22 | Pull request #14 opened for Phase One. Merge is the owner's call. | Owner |
 
 ---
 
