@@ -1,0 +1,35 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": { "includes": ["**", "!**/node_modules", "!.data", "!**/*.md"] },
+  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 120 },
+  "javascript": { "formatter": { "quoteStyle": "single" } },
+  "linter": { "enabled": true, "rules": { "preset": "recommended" } },
+  "assist": { "actions": { "source": { "organizeImports": "on" } } },
+  "overrides": [
+    {
+      "includes": ["apps/worker/src/workflows/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "node:fs": "Workflow code is replayed: do I/O in an activity.",
+                  "node:fs/promises": "Workflow code is replayed: do I/O in an activity.",
+                  "node:child_process": "Workflow code is replayed: do I/O in an activity.",
+                  "node:crypto": "Use uuid4() from @temporalio/workflow instead.",
+                  "better-sqlite3": "Database access belongs in activities.",
+                  "drizzle-orm": "Database access belongs in activities.",
+                  "@temporalio/activity": "Workflows call activities through proxyActivities, not directly.",
+                  "@temporalio/worker": "Workflow code must not import the worker."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

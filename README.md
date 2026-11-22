@@ -1,57 +1,39 @@
-# All the News That's Fit to Scrape
+# News That Is Fit to Scrape
 
-## Overview
+A daily AI newsroom, rebuilt in 2026 to learn [Temporal](https://temporal.io) hands-on.
 
-In this assignment, you'll create a web app that lets users view and leave comments on the latest news. But you're not going to actually write any articles; instead, you'll flex your Mongoose and Cheerio muscles to scrape news from another site.
+Every morning it collects AI news from RSS feeds, merges duplicate articles into stories, has a **local** LLM write a short English and Chinese summary of each story, waits for approval, and publishes the edition. Every step runs as a durable Temporal workflow, so a crashed worker picks up exactly where it stopped.
 
+> Originally a 2019 bootcamp assignment (Express, MongoDB, Cheerio, Handlebars). The old code is preserved at the git tag `legacy-2019`.
 
-**NOTES:**
-* If you want to earn complete credit for your work, you must use all five of these packages in your assignment.
+## What this project is for
 
-* In order to deploy the project to Heroku, you must set up an mLab provision. mLab is remote MongoDB database that Heroku supports natively. Follow these steps to get it running:
-- Create a Heroku app in your project directory.
-- Run this command in your Terminal/Bash window:
+Learning Temporal by building something real: activities and retries, heartbeats for slow LLM calls, Schedules, Queries and Updates for an approval step, replay testing, patching, and moving between a local Temporal server and Temporal Cloud. The whole project runs at **zero cost**: local LLM (Ollama), local Temporal dev server, SQLite.
 
-`heroku addons:create mongolab`
+The full step-by-step plan is in [`plan.md`](plan.md).
 
-- This command will add the free mLab provision to your project.
-* When you go to connect your mongo database to mongoose, do so the following way:
+## Stack
 
-```js
-// If deployed, use the deployed database. Otherwise use the local mongoHeadlines database
-var MONGODB_URI = process.env.MONGODB_URI || "mongodb://localhost/mongoHeadlines";
+TypeScript 7 · Node.js 24 (runs `.ts` directly) · pnpm 12 workspaces · Temporal TypeScript SDK 1.26 · Biome · Vitest · Ollama (`qwen3.5:9b`) · Vercel AI SDK 7 · SQLite · Next.js 16 (console, coming in Step 5)
 
-mongoose.connect(MONGODB_URI);
+| Package | Purpose |
+| --- | --- |
+| `packages/core` | Shared types and contracts (safe to import from workflow code) |
+| `apps/worker` | Temporal workflows, activities and the worker process |
+
+## Run it
+
+Prerequisites: Node 24 (`nvm use`), pnpm 12, the [Temporal CLI](https://docs.temporal.io/cli), and [Ollama](https://ollama.com).
+
+```sh
+nvm use
+pnpm install
+pnpm check                     # typecheck + lint + tests
+
+temporal server start-dev      # another terminal; Web UI at http://localhost:8233
+temporal config set --profile local --prop address --value localhost:7233
+pnpm --filter @newsroom/worker start
+temporal workflow execute --type ping --task-queue newsroom --input '"hello"'
 ```
 
-* This code should connect mongoose to your remote mongolab database if deployed, but otherwise will connect to the local mongoHeadlines database on your computer.
-
-## Instructions
-
-* Create an app that accomplishes the following:
-
-1. Whenever a user visits your site, the app should scrape stories from a news outlet of your choice and display them for the user. Each scraped article should be saved to your application database. At a minimum, the app should scrape and display the following information for each article:
-
-* Headline - the title of the article
-
-* Summary - a short summary of the article
-
-* URL - the url to the original article
-
-* Feel free to add more content to your database (photos, bylines, and so on).
-
-2. Users should also be able to leave comments on the articles displayed and revisit them later. The comments should be saved to the database as well and associated with their articles. Users should also be able to delete comments left on articles. All stored comments should be visible to every user.
-
-* Beyond these requirements, be creative and have fun with this!
-
-### Helpful Links
-
-* [MongoDB Documentation](https://docs.mongodb.com/manual/)
-* [Mongoose Documentation](http://mongoosejs.com/docs/api.html)
-* [Cheerio Documentation](https://github.com/cheeriojs/cheerio)
-
-
----
-<sub> &copy; Paul Xu at UofT Coding Boot Camp June 2019 </sub>
-
-
+The local LLM model is built once with `ollama create newsroom-qwen -f ops/ollama/Modelfile`.

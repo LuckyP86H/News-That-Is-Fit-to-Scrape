@@ -1,2 +1,18 @@
-# hiding dependency
+# Dependencies and build output
 node_modules/
+dist/
+.next/
+*.tsbuildinfo
+
+# Local data: SQLite databases, Temporal dev server state, logs, generated editions
+.data/
+*.db
+*.db-*
+
+# Secrets (Temporal Cloud API keys live in Temporal's own profile file, never here)
+.env*
+
+# OS / editor
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
