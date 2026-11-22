@@ -14,6 +14,8 @@ A fact is stated plainly only where it was checked, and each results table says 
 
 ## 0. Status and handoff: read this first
 
+**Visual summary:** the [Phase One architecture overview](docs/architecture-overview.svg) shows what is built and what is not on one page; it is embedded, together with an animated tour (`docs/phase-one-tour.gif`), in the README's "Phase One at a glance" section.
+
 ### 0.1 Is Phase One a good place to pause?
 
 **Yes, as a foundation.** Steps 0–3 are a complete, reviewable unit, and Step 4 is a clean place to start again.

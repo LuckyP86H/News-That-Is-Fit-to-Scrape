@@ -4,6 +4,16 @@ The foundation of an AI-first news site in English and Mandarin, built to learn 
 
 > Originally a 2019 bootcamp assignment (Express, MongoDB, Cheerio, Handlebars). That code is preserved at the git tag `legacy-2019`.
 
+## Phase One at a glance
+
+![Phase One architecture overview: seven feeds flow into the tested Temporal activities and SQLite; the edition workflow, schedule, approval step, web UI and audio are not built yet](docs/architecture-overview.svg)
+
+*What Phase One built (green) and what it deliberately did not (dashed grey). The Cloudflare Worker is a placeholder — it is not the Temporal worker.*
+
+![Animated tour: the architecture, the twelve plan steps with their statuses, and where PR #14 stands](docs/phase-one-tour.gif)
+
+*A short tour of the same ground: the architecture, the status of all twelve steps, and the PR #14 check state. Per-step diagrams live in [docs/plan/](docs/plan/).*
+
 ## Status: Phase One (foundation)
 
 **Where it's heading:** every morning, collect AI news from RSS feeds, merge duplicate articles into stories, have an LLM write a short English and Chinese summary of each story, wait for approval, and publish the edition. Each step will run inside a durable Temporal workflow, so a crashed worker picks up where it stopped.
