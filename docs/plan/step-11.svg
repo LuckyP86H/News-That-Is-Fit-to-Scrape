@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="210" viewBox="0 0 880 210" role="img" aria-label="Step 11: Retrospective (Planned)" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Noto Sans SC', Helvetica, Arial, sans-serif">
+  <title>Step 11: Retrospective (Planned)</title>
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#57606a"/></marker></defs>
+  <rect width="880" height="210" rx="14" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="24" y="40" font-size="20" font-weight="600" fill="#1f2328">Step 11 · Retrospective</text>
+  <text x="24" y="60" font-size="13" fill="#57606a">Later</text>
+  <rect x="790.2" y="22" width="65.80000000000001" height="26" rx="13" fill="#6e7781"/>
+  <text x="823.1" y="35" text-anchor="middle" dominant-baseline="middle" font-size="13" font-weight="600" fill="#ffffff">Planned</text>
+  <rect x="24" y="74" width="254.66666666666666" height="70" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text text-anchor="middle" dominant-baseline="middle" font-size="14" fill="#1f2328"><tspan x="151.33333333333331" y="100">LEARNING.md</tspan><tspan x="151.33333333333331" y="118">Celery → Temporal</tspan></text>
+  <path d="M284.66666666666663 109 h20" stroke="#57606a" stroke-width="2" marker-end="url(#arrow)"/>
+  <rect x="312.66666666666663" y="74" width="254.66666666666666" height="70" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text text-anchor="middle" dominant-baseline="middle" font-size="14" fill="#1f2328"><tspan x="439.99999999999994" y="100">Patterns that</tspan><tspan x="439.99999999999994" y="118">transfer to work</tspan></text>
+  <path d="M573.3333333333333 109 h20" stroke="#57606a" stroke-width="2" marker-end="url(#arrow)"/>
+  <rect x="601.3333333333333" y="74" width="254.66666666666666" height="70" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text text-anchor="middle" dominant-baseline="middle" font-size="14" fill="#1f2328"><tspan x="728.6666666666666" y="100">Annotate the</tspan><tspan x="728.6666666666666" y="118">research files</tspan></text>
+  
+  <text x="24" y="184" font-size="14" fill="#1f2328">Check: explain each mechanism you used through a failure it prevents</text>
+</svg>

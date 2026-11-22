@@ -529,6 +529,11 @@ Each step has a goal, what to do, what to check before moving on, and what you l
 - **Phase Three (proposed):** Steps 7–9.
 - **Later:** Steps 10–11.
 
+**Step diagrams.** Each step opens with an overview diagram: its status, its main actions in order, and the check that finishes it. The diagrams are generated from `scripts/plan-diagrams.ts` into `docs/plan/`.
+
+- When a step's status or content changes, edit its entry in that script.
+- Then run `node scripts/plan-diagrams.ts` and commit the regenerated SVGs, so the diagrams never contradict the text.
+
 ### README demo GIFs
 
 A first-time visitor should *see* each major feature working. Each GIF is recorded from the real system in the step that builds its feature, never mocked up ahead of time. They live in `docs/` and are embedded in a "See it work" section of the README.
@@ -556,6 +561,8 @@ A first-time visitor should *see* each major feature working. Each GIF is record
 Each feature step's checklist includes its GIF. A step isn't done until its GIF is recorded and the README shows it.
 
 ### Step 0: Prepare (one sitting)
+
+![Step 0 overview: Prepare the machine](docs/plan/step-00.svg)
 
 **Goal:** a machine where every tool in Section 2 works, and a measured LLM speed.
 **Uses:** nvm + Node 24, pnpm 12, Temporal CLI 1.10.1, Ollama + `qwen3.5:9b`, AI SDK 7 + `ollama-ai-provider-v2`. **Needs:** nothing.
@@ -602,6 +609,8 @@ The smoke test also surfaced two findings for later steps:
 - **One of the three summaries added a claim the excerpt didn't contain.** Step 8's faithfulness self-check is worth building.
 
 ### Step 1: Temporal basics with the official sample (1–2 evenings)
+
+![Step 1 overview: Temporal basics](docs/plan/step-01.svg)
 
 **Goal:** see Temporal's core loop with your own eyes, and prove the whole toolchain works together before touching the repo.
 **Uses:** Temporal SDK 1.26 (`@temporalio/create`, `@temporalio/testing`, `@temporalio/envconfig`), TS 7, Node 24, Biome, Vitest. **Needs:** Step 0.
@@ -663,6 +672,8 @@ No fallback was needed: keep Node type stripping and Vitest. Lessons for later s
 **You learn:** the four roles (workflow, activity, worker, client); event history; replay; heartbeats; the TypeScript sandbox rules. In workflows, `Date.now()` and `Math.random()` are deterministic replacements, I/O and Node APIs are forbidden, and `uuid4()` replaces `crypto.randomUUID`.
 
 ### Step 2: Replace the JavaScript app with a TypeScript workspace (1–2 evenings)
+
+![Step 2 overview: TypeScript workspace](docs/plan/step-02.svg)
 
 **Goal:** a repo with zero JavaScript, where type checks, lint and tests pass locally and in CI.
 **Uses:** pnpm workspace, TS 7, Biome, Vitest, GitHub Actions. **Needs:** Step 1's toolchain decisions, including any fallback you chose.
@@ -730,6 +741,8 @@ Three adjustments, now in the repo:
 **You learn:** TypeScript 7's new defaults, and Node's native TypeScript support. Mostly this step sets up a clean base.
 
 ### Step 3: Build the newsroom activities (2–3 evenings)
+
+![Step 3 overview: Newsroom activities](docs/plan/step-03.svg)
 
 **Goal:** every building block as a tested, idempotent Temporal activity. They aren't wired into a workflow yet.
 **Uses:** Drizzle + better-sqlite3, feedsmith, built-in `fetch`, AI SDK 7 + Ollama, `@temporalio/activity`, `MockActivityEnvironment`. **Needs:** Step 2.
@@ -809,6 +822,8 @@ What the build changed, compared with the plan above:
 
 ### Step 4: The daily edition workflow, locally (2 evenings)
 
+![Step 4 overview: Edition workflow](docs/plan/step-04.svg)
+
 **Goal:** a real edition for today, produced by a Temporal workflow that survives a crash.
 **Uses:** `@temporalio/workflow`, worker, client and testing packages, `@temporalio/envconfig`. **Needs:** Step 3, and the in-memory dev server still running.
 
@@ -844,6 +859,8 @@ What the build changed, compared with the plan above:
 **You learn:** activity options, retries, non-retryable errors, heartbeats, task queues and worker concurrency, fan-out with partial failure, and replay testing. This is the heart of Temporal.
 
 ### Step 5: Talk to running workflows: progress, approval, console (2 evenings)
+
+![Step 5 overview: Progress, approval and console](docs/plan/step-05.svg)
 
 **Goal:** you approve today's edition from a web page while the workflow waits.
 **Uses:** Temporal Queries and Updates, Next.js 16. **Needs:** Step 4.
@@ -883,6 +900,8 @@ What the build changed, compared with the plan above:
 
 ### Step 6: Run it every morning, unattended and locally (1 evening, then 2 mornings)
 
+![Step 6 overview: Daily schedule](docs/plan/step-06.svg)
+
 **Goal:** editions appear by themselves, even if the Mac was asleep at 06:30.
 **Uses:** Temporal Schedules, the dev server with `--db-filename`, macOS launchd. **Needs:** Step 5.
 
@@ -921,6 +940,8 @@ What the build changed, compared with the plan above:
 **You learn:** Schedules (overlap, catch-up, backfill); that server availability and worker availability are different things; persistence.
 
 ### Step 7: Move to Temporal Cloud (Cloud day 0 of 90)
+
+![Step 7 overview: Move to Temporal Cloud](docs/plan/step-07.svg)
 
 **Goal:** the same newsroom running against a real Temporal Cloud namespace, with a fixed end date.
 **Uses:** Temporal Cloud (Developer plan), `temporal cloud` CLI commands, a `cloud` profile in `@temporalio/envconfig`. **Needs:** Step 6.
@@ -975,6 +996,8 @@ Temporal Cloud has no budget alerts in the docs checked, so these checks are you
 
 ### Step 8: Change code safely on a live system (during the Cloud window, 1–2 evenings)
 
+![Step 8 overview: Safe code changes](docs/plan/step-08.svg)
+
 **Goal:** deploy changes without breaking editions that are in flight.
 **Uses:** `patched` / `deprecatePatch`, replay tests, child workflows. **Needs:** Step 7. It works the same on the local dev server if you skip Cloud.
 
@@ -997,7 +1020,9 @@ Temporal Cloud has no budget alerts in the docs checked, so these checks are you
 
 **You learn:** the deepest Temporal lesson. Replay is the source of every rule, and versioning is how you change code without breaking replay.
 
-### Step 9: Leave Cloud by day 80, or shut down
+### Step 9: Leave Cloud by day 80, shut down, or stay (staying needs approval)
+
+![Step 9 overview: Leave Cloud or stay](docs/plan/step-09.svg)
 
 **Goal:** a deliberate choice before the credit runs out, with no surprise charges.
 
@@ -1049,6 +1074,8 @@ Temporal Cloud has no budget alerts in the docs checked, so these checks are you
 
 ### Step 10: Stretch goals (optional, any order, all $0)
 
+![Step 10 overview: Stretch goals](docs/plan/step-10.svg)
+
 - **On-demand "deep dive" agent.** A console button starts a `deepDiveWorkflow` built with Temporal's AI SDK plugin (`@temporalio/vercel-ai-sdk` 2.0, generally available). The model's calls automatically become activities, and its tools (fetch the article page, find related stories in SQLite) are activities too. Stream progress back with Queries or Updates. Teaches the durable-agent pattern Temporal is pushing in 2026.
 - **Public edition.** `publishEdition` also pushes `editions/<date>.md` and the RSS feed to a `gh-pages` branch, served free by GitHub Pages. Short summaries plus links only.
 - **Hacker News source.** Add a yes/no "is this about AI?" check as a cheap local LLM activity, for continuity with the 2019 scraper.
@@ -1057,6 +1084,8 @@ Temporal Cloud has no budget alerts in the docs checked, so these checks are you
 - **LLM traces.** Langfuse Cloud Hobby (free, no card) while you iterate on prompts.
 
 ### Step 11: Retrospective (one sitting)
+
+![Step 11 overview: Retrospective](docs/plan/step-11.svg)
 
 - Write `LEARNING.md`: each mechanism you used, mapped to its Celery/RabbitMQ equivalent (Appendix A), plus one failure it would have prevented in your old Celery systems.
 - List what transfers to Temporal use at work: patterns and judgment only. No code, data or accounts cross between the projects.
