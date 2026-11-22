@@ -1,4 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="684" viewBox="0 0 1180 684">
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="684" viewBox="0 0 1180 684" role="img" aria-labelledby="arch-title">
+<title id="arch-title">Phase One architecture overview: seven feeds flow into the tested Temporal activities and SQLite; the edition workflow, schedule, approval step, web UI and audio are not built yet</title>
 <style>@media (prefers-color-scheme: dark) {
 .ink { fill: #e6edf3; } .grey { fill: #9ea7b3; } .green { fill: #3fb950; } .blue { fill: #58a6ff; } .boxB { fill: #161b22; stroke: #3fb950; } .boxN { fill: #161b22; stroke: #8b949e; } .boxX { fill: #161b22; stroke: #58a6ff; } .row { fill: #21262d; } .pill { fill: #033a16; stroke: #3fb950; } .chipB { fill: #161b22; stroke: #3fb950; } .arr { stroke: #9ea7b3; } .arrf { fill: #9ea7b3; }
 }</style>
