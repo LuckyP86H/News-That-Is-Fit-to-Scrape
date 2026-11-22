@@ -6,15 +6,15 @@ The foundation of an AI-first news site in English and Mandarin, built to learn 
 
 ## Phase One at a glance
 
-![Phase One architecture overview: seven feeds flow into the tested Temporal activities and SQLite; the edition workflow, schedule, approval step, web UI and audio are not built yet](https://raw.githubusercontent.com/LuckyP86H/News-That-Is-Fit-to-Scrape/rebuild/typescript/docs/architecture-overview.svg)
+![Phase One architecture overview: seven feeds flow into the tested Temporal activities and SQLite; the edition workflow, schedule, approval step, web UI and audio are not built yet](docs/architecture-overview.svg)
 
 *What Phase One built (green) and what it deliberately did not (dashed grey). The Cloudflare Worker is a placeholder — it is not the Temporal worker.*
 
-![Animated tour: the architecture, the twelve plan steps with their statuses, and where PR #14 stands](https://raw.githubusercontent.com/LuckyP86H/News-That-Is-Fit-to-Scrape/rebuild/typescript/docs/phase-one-tour.gif)
+![Animated tour: the architecture, the twelve plan steps with their statuses, and where PR #14 stands](docs/phase-one-tour.gif)
 
 *A short tour of the same ground: the architecture, the status of all twelve steps, and the PR #14 check state. Per-step diagrams live in [docs/plan/](docs/plan/).*
 
-![Reader view: a sample daily edition — one story in English and Chinese, as a reader sees it](https://raw.githubusercontent.com/LuckyP86H/News-That-Is-Fit-to-Scrape/rebuild/typescript/docs/reader-view.gif)
+![Reader view: a sample daily edition — one story in English and Chinese, as a reader sees it](docs/reader-view.gif)
 
 *Reader view — sample edition assembled from the repo's real feed fixtures + mock-model summaries; the Web UI itself is not built yet (Step 4 / Phase Two).*
 

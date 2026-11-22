@@ -49,7 +49,7 @@ Why pause here and not after Step 4:
 |---|---|---|
 | Steps 0–2 | Done, committed as `28c72ba`, pushed | CI run 44996640844 passed on that commit |
 | Step 3 code | Done, committed as `4ec2ce1`, pushed | `git log` on branch `rebuild/typescript` |
-| Checks on the whole tree | Pass locally | On the owner's Mac (Phase One build session): `pnpm check` exits 0: type check, Biome, and 35 tests with 1 skipped (the opt-in live test) |
+| Checks on the whole tree | Pass locally | On the owner's Mac (Phase One build session): `pnpm check` exits 0: type check, Biome, and 35 tests with 1 skipped (the opt-in live test). After the review round 1 fixes: 37 tests, 1 skipped |
 | Live check: real feeds and the local model | Pass, 4 runs in a row | The run read in full showed 7 of 7 feeds fetched, 20 stories formed, and 2 summaries written in about 5.5 s each |
 | Worker | Starts with every activity; `ping` returns `pong` | The README quick-start |
 | Clean install, as CI does it | Exits 0 locally | `pnpm install --frozen-lockfile` |
@@ -60,6 +60,7 @@ Why pause here and not after Step 4:
 | Cloudflare Workers Builds check | **Failing** on `4f9ad66` (build `6458aad0`) | GitHub API check runs. The failure detail lives in the owner's Cloudflare dashboard, which this review could not open. Repository-side explanation: the repo contains **no** wrangler config, no Worker entry point and no web app, so the connected Worker has nothing deployable yet. The owner-linked earlier build (`c292b03d`) is not the latest build. |
 | Cloudflare Worker `news-that-is-fit-to-scrape` | Exists as a dashboard service; **role not yet decided** | Created by hand by the owner and connected to this repo through Workers Builds (that is why its check runs on the pull request). It is **not** the Temporal worker: Temporal workers need real Node.js and cannot run on Cloudflare Workers. Its plausible future job is serving the published edition (compare Step 10). Until it has a job, treat it as a placeholder; its failing builds are expected, not a defect in this codebase. |
 | Independent re-verification (takeover review) | Done, read-only, 2026-11-22 | Repository tree (88 entries, zero `.js` files), commit list, pull request and check runs read through the GitHub API; the branch's `plan.md` is byte-identical to the copy this review started from (sha256 `ce60ca5d…`). Code inspected statically. `pnpm check` was **not** re-run in the review environment, and the opt-in live test was not re-run (it needs Ollama on the owner's Mac); both rest on the Mac records above and, for the test suite, on the CI runs on the exact head commit. |
+| Review round 1 (lil-b-luv-coding, changes requested) | Fixes pushed | README images use relative paths; `listSources` deactivates sources dropped from the code list; `summarizeStory` saves the summary before reading token usage; feed text decodes numeric entities; unused `@temporalio/client` and `zod` removed from the worker. Two new tests (37 in all). Deferred nits: `docs/plan.zip` cleanup, a non-retryable error for a missing edition draft, Markdown escaping of model output |
 | Merge into `master` | **Not done** | — |
 
 **The same state, in the five categories the takeover review (2026-11-22) used:**
@@ -176,10 +177,10 @@ headlines only; one Chinese source. Details in plan.md, Section 0.4.
 
 Merge prerequisites — all checked in the takeover review, 2026-11-22:
 
-- Review the commits separately (`28c72ba`, `4ec2ce1`, `b008b86`, `4f9ad66`): most changed files are the old app's committed `node_modules` being deleted.
-- GitHub Actions checks are green on the head commit `4f9ad66`.
+- Review the commits by group: 2 code (`28c72ba`, `4ec2ce1`), plan record and revision (`b008b86`, `6d506db`), diagrams (`4f9ad66`), LICENSE (`f8f0b3d`), visuals (`3e049b5` … `e0864fd`), and the review round 1 fixes. Most changed files are the old app's committed `node_modules` being deleted.
+- GitHub Actions checks must be green on the branch head (they were on every head up to `e0864fd`).
 - The one failing check (Cloudflare Workers Builds) is understood: the dashboard Worker has no deployable code in this repo yet (0.2). It does not block this merge.
-- Merging is the owner's call. Nothing in this plan merges it for him.
+- Merging is the owner's call. Nothing in this plan merges it for them.
 
 Then:
 
@@ -226,7 +227,7 @@ Then:
 
 ```sh
 nvm use && pnpm install && pnpm check
-# expect: exit 0, 35 tests passed, 1 skipped
+# expect: exit 0, 37 tests passed, 1 skipped
 ```
 
 **Rules:**

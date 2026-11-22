@@ -1,7 +1,7 @@
 import { canonicalizeUrl, SOURCES } from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
 import { ApplicationFailure } from '@temporalio/activity';
-import { eq } from 'drizzle-orm';
+import { eq, notInArray } from 'drizzle-orm';
 import { parseFeed } from 'feedsmith';
 import { type ActivityDeps, USER_AGENT } from './deps.ts';
 
@@ -30,9 +30,16 @@ function textOf(v: unknown): string {
   return '';
 }
 
+/** Decodes numeric character references (&#8212; and &#x2014;); invalid code points are left as they are. */
+function decodeNumeric(text: string): string {
+  return text.replace(/&#(?:x([0-9a-f]+)|(\d+));/gi, (match, hex: string | undefined, dec: string | undefined) => {
+    const code = hex ? Number.parseInt(hex, 16) : Number(dec);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+  });
+}
+
 function plainText(html: string, max: number): string {
-  const text = html
-    .replace(/<[^>]+>/g, ' ')
+  const text = decodeNumeric(html.replace(/<[^>]+>/g, ' '))
     .replace(/&nbsp;/g, ' ')
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
@@ -99,17 +106,29 @@ export function feedActivities(deps: ActivityDeps) {
   const { db } = deps;
 
   return {
-    /** Syncs the code-defined source list into the database and returns the active source IDs. */
+    /**
+     * Syncs the code-defined source list into the database and returns the active source IDs.
+     * The code list is the source of truth: listed sources are (re)activated, sources dropped from it are deactivated.
+     */
     async listSources(): Promise<string[]> {
       for (const s of SOURCES) {
         db.insert(schema.sources)
-          .values({ id: s.id, name: s.name, feedUrl: s.feedUrl, language: s.language })
+          .values({ id: s.id, name: s.name, feedUrl: s.feedUrl, language: s.language, active: true })
           .onConflictDoUpdate({
             target: schema.sources.id,
-            set: { name: s.name, feedUrl: s.feedUrl, language: s.language },
+            set: { name: s.name, feedUrl: s.feedUrl, language: s.language, active: true },
           })
           .run();
       }
+      db.update(schema.sources)
+        .set({ active: false })
+        .where(
+          notInArray(
+            schema.sources.id,
+            SOURCES.map((s) => s.id),
+          ),
+        )
+        .run();
       return db
         .select({ id: schema.sources.id })
         .from(schema.sources)

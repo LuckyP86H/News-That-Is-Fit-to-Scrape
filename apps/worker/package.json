@@ -9,15 +9,13 @@
   "dependencies": {
     "@newsroom/core": "workspace:*",
     "@temporalio/activity": "catalog:",
-    "@temporalio/client": "catalog:",
     "@temporalio/envconfig": "catalog:",
     "@temporalio/worker": "catalog:",
     "@temporalio/workflow": "catalog:",
     "ai": "catalog:",
     "drizzle-orm": "catalog:",
     "feedsmith": "catalog:",
-    "ollama-ai-provider-v2": "catalog:",
-    "zod": "catalog:"
+    "ollama-ai-provider-v2": "catalog:"
   },
   "devDependencies": {
     "@temporalio/testing": "catalog:",

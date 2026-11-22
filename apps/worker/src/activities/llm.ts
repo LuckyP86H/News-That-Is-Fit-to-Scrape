@@ -72,13 +72,18 @@ export function llmActivities(deps: ActivityDeps) {
           ctx.heartbeat({ partials }); // the SDK throttles these; they prove the activity is alive
         }
         const summary = StorySummary.parse(await result.output);
-        const u = await result.usage;
-        usage = { inputTokens: u.inputTokens, outputTokens: u.outputTokens };
         db.insert(schema.summaries)
           .values({ storyId, promptVersion, model: deps.modelName, ...summary })
           .onConflictDoNothing()
           .run();
         ok = true;
+        // Usage is bookkeeping: if the provider can't report it, keep the saved summary and log null tokens.
+        try {
+          const u = await result.usage;
+          usage = { inputTokens: u.inputTokens, outputTokens: u.outputTokens };
+        } catch {
+          usage = {};
+        }
         return { storyId, skipped: false };
       } finally {
         db.insert(schema.llmCalls)
