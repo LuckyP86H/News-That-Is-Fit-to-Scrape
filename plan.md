@@ -3,7 +3,7 @@
 **Updated:** 2026-11-22.
 **Where it's heading:** an AI-first news site that works well in English and Mandarin, grown out of this repo's 2019 news app.
 **How it gets there:** by learning Temporal hands-on, one verified step at a time.
-**Where it stands:** Phase One, the TypeScript foundation (Steps 0–3), is built, committed and its GitHub Actions checks pass. It's in review as pull request #14 and not merged yet. One deployment check is failing — the Cloudflare Workers Builds check, for reasons recorded in Section 0.2; it is not a code failure. Section 0 has the exact state and the next actions. The state was independently re-verified in the takeover review of 2026-11-22 (Section 0.2, last rows).
+**Where it stands:** Phase One, the TypeScript foundation (Steps 0–3), is built, committed and its GitHub Actions checks pass. Pull request #14 had its Round 1 review on 2026-11-22 (changes requested, all of them small); the fixes are on the branch and it awaits re-review and the owner's merge. One deployment check is failing — the Cloudflare Workers Builds check, for reasons recorded in Section 0.2; it is not a code failure. Section 0 has the exact state and the next actions. The state was independently re-verified in the takeover review of 2026-11-22 (Section 0.2, last rows).
 **Cost rule:** $0 by default. On 2026-11-22 the owner relaxed the old zero-cost constraint: paid experiments are allowed, but only after the owner approves each one. Nothing paid has been started (Sections 6 and 7).
 
 A fact is stated plainly only where it was checked, and each results table says how. Assumptions and unverified items are marked **(verify in Step N)** or listed in Section 6.
@@ -55,20 +55,20 @@ Why pause here and not after Step 4:
 | Clean install, as CI does it | Exits 0 locally | `pnpm install --frozen-lockfile` |
 | CI on the Step 3 code | Passed | CI run 44999189380 on `4ec2ce1`: install, type check, lint and tests on GitHub's Linux runner |
 | Pull request | **Open:** [LuckyP86H/News-That-Is-Fit-to-Scrape#14](https://github.com/LuckyP86H/News-That-Is-Fit-to-Scrape/pull/14), `rebuild/typescript` into `master` | Opened 2026-11-22. The desktop app watches it, with Auto-fix on and auto-merge off. GitHub reports the pull request mergeable; its state reads "unstable" only because of the failing Workers Builds check below. |
-| Diagrams commit | Done: `4f9ad66` is the remote head of `rebuild/typescript` | GitHub API, 2026-11-22: the commit adds `docs/plan/step-00.svg` … `step-11.svg`, `scripts/plan-diagrams.ts` and `docs/plan.zip`, embeds the diagrams in this file, and touches `tsconfig.json`. The owner's push of the diagram work **did** complete; nothing exists only on his Mac or only in the zip. The zip's SVGs are byte-identical to the ones in `docs/plan/`. |
-| CI on the final commit | GitHub Actions: **pass** on `4f9ad66` | GitHub API check runs on the head commit: two `check` runs, both completed successfully (install, type check, lint, tests). |
+| Diagrams commit | Done, committed as `4f9ad66` (no longer the head: the plan revision, LICENSE, review visuals and review-round commits followed it) | GitHub API, 2026-11-22: the commit adds `docs/plan/step-00.svg` … `step-11.svg`, `scripts/plan-diagrams.ts` and `docs/plan.zip`, embeds the diagrams in this file, and touches `tsconfig.json`. The owner's push of the diagram work **did** complete; nothing exists only on his Mac or only in the zip. The zip's SVGs are byte-identical to the ones in `docs/plan/`. |
+| CI on the branch head | GitHub Actions: **pass** on `4f9ad66` and on every later commit through `4dfd0be` | GitHub API check runs on each head commit, read 2026-11-22: two `check` runs, both completed successfully (install, type check, lint, tests). The follow-up fix commit's own check runs are stated in the pull request. |
 | Cloudflare Workers Builds check | **Failing** on `4f9ad66` (build `6458aad0`) | GitHub API check runs. The failure detail lives in the owner's Cloudflare dashboard, which this review could not open. Repository-side explanation: the repo contains **no** wrangler config, no Worker entry point and no web app, so the connected Worker has nothing deployable yet. The owner-linked earlier build (`c292b03d`) is not the latest build. |
 | Cloudflare Worker `news-that-is-fit-to-scrape` | Exists as a dashboard service; **role not yet decided** | Created by hand by the owner and connected to this repo through Workers Builds (that is why its check runs on the pull request). It is **not** the Temporal worker: Temporal workers need real Node.js and cannot run on Cloudflare Workers. Its plausible future job is serving the published edition (compare Step 10). Until it has a job, treat it as a placeholder; its failing builds are expected, not a defect in this codebase. |
-| Independent re-verification (takeover review) | Done, read-only, 2026-11-22 | Repository tree (88 entries, zero `.js` files), commit list, pull request and check runs read through the GitHub API; the branch's `plan.md` is byte-identical to the copy this review started from (sha256 `ce60ca5d…`). Code inspected statically. `pnpm check` was **not** re-run in the review environment, and the opt-in live test was not re-run (it needs Ollama on the owner's Mac); both rest on the Mac records above and, for the test suite, on the CI runs on the exact head commit. |
-| Review round 1 (lil-b-luv-coding, changes requested) | Fixes pushed | README images use relative paths; `listSources` deactivates sources dropped from the code list; `summarizeStory` saves the summary before reading token usage; feed text decodes numeric entities; unused `@temporalio/client` and `zod` removed from the worker. Two new tests (37 in all). Deferred nits: `docs/plan.zip` cleanup, a non-retryable error for a missing edition draft, Markdown escaping of model output |
+| Independent re-verification (takeover review) | Done, read-only, 2026-11-22 | Repository tree (88 entries, zero `.js` files), commit list, pull request and check runs read through the GitHub API; the branch's `plan.md` was byte-identical to the copy this review started from (sha256 `ce60ca5d…`) at review time; it has since been revised (`6d506db`, review round 1 and its follow-up). Code inspected statically. `pnpm check` was **not** re-run in the review environment, and the opt-in live test was not re-run (it needs Ollama on the owner's Mac); both rest on the Mac records above and, for the test suite, on the CI runs on the exact head commit. |
+| Review round 1 (lil-b-luv-coding, changes requested) | Fixes pushed | README images use relative paths; `listSources` deactivates sources dropped from the code list; `summarizeStory` saves the summary before reading token usage; feed text decodes numeric entities; unused `@temporalio/client` and `zod` removed from the worker. Two new tests (37 in all). A follow-up commit the same day deleted `docs/plan.zip` and made a missing edition draft fail non-retryably (`EditionNotRendered`); Markdown escaping of model output is recorded in 0.4 and deferred to Step 4 |
 | Merge into `master` | **Not done** | — |
 
 **The same state, in the five categories the takeover review (2026-11-22) used:**
 
-- **Implemented and verified.** The repository state itself: branch `rebuild/typescript` at `4f9ad66` with the four commits above; the pnpm workspace layout; zero `.js` files in the tree; every Phase One file the steps describe is present. GitHub Actions executed the suite on the final commit and passed (install, type check, lint, tests), and a static count of the test files reconciles with the recorded tally: 35 runnable cases, plus the 1 opt-in live test that skips itself. Pull request #14 is open and mergeable. The 12 step diagrams are present, valid XML, and their statuses match this section; the Step 9 diagram's corrected flow (deleting the namespace and account applies to options A and B only) is in the committed version.
+- **Implemented and verified.** The repository state itself: branch `rebuild/typescript` with the commits above (the Phase One code commits, the plan record and diagrams, the takeover-review plan revision, the MIT LICENSE, the review visuals and the review-round fixes); the pnpm workspace layout; zero `.js` files in the tree; every Phase One file the steps describe is present. GitHub Actions executed the suite on the final commit and passed (install, type check, lint, tests), and a static count of the test files reconciles with the recorded tally: 35 runnable cases, plus the 1 opt-in live test that skips itself (37 runnable cases after review round 1 added two tests). Pull request #14 is open and mergeable. The 12 step diagrams are present, valid XML, and their statuses match this section; the Step 9 diagram's corrected flow (deleting the namespace and account applies to options A and B only) is in the committed version.
 - **Present but not verified as working.** The activities' runtime behavior as re-checked by this review: the code was inspected statically and matches the design in Sections 4–5 (canonicalization, Jaccard grouping at 0.5, the bilingual summary schema, publish-at-most-once per date), but `pnpm check` was not re-run in the review environment, the opt-in live test was not re-run (it needs Ollama on the owner's Mac), and the worker quick-start (`ping` returns `pong`) rests on the README and the Mac records in the table above.
 - **Partially implemented.** The product: every edition building block exists as a tested activity, but there is no edition workflow, schedule, approval step, console or audio — the only workflow is the `ping` placeholder. The Step 1 playground exists only on the owner's Mac. The Cloudflare Worker exists as a connected dashboard service with nothing to deploy.
-- **Missing or blocked.** A working Cloudflare deployment (builds failing; no deployable Worker code in the repo — and no job for one yet). A license (owner decision, W6). The v1 vocabulary feature (Step 4).
+- **Missing or blocked.** A working Cloudflare deployment (builds failing; no deployable Worker code in the repo — and no job for one yet). The v1 vocabulary feature (Step 4).
 - **Inaccessible and therefore unknown.** The Cloudflare dashboard and the Workers Builds logs, which need the owner's own login: the exact build failure reason, and whether the Worker serves anything today, are unknown. The owner-linked build (`c292b03d`) is not the latest; the latest check run references build `6458aad0`.
 
 ### 0.3 What Phase One still needs
@@ -83,8 +83,8 @@ Why pause here and not after Step 4:
 | M4 | The activities work against the real world, not only fixtures | **Done.** `apps/worker/test/live.test.ts`, opt-in. |
 | M5 | This plan matches reality | **Done** in this update. |
 | M6 | Step 3 work is committed | **Done:** `4ec2ce1` |
-| M7 | CI passes on the final commit | **Done** for `4ec2ce1` (run 44999189380), and re-verified for the final commit `4f9ad66` in the takeover review: both GitHub Actions `check` runs on that commit succeeded. The separate Cloudflare Workers Builds check on the same commit fails — a deployment placeholder issue (0.2), not a Phase One code failure. |
-| M8 | Pull request opened, reviewed and merged | **Opened** as #14. Review and merge are **open** (W4). |
+| M7 | CI passes on the final commit | **Done** for `4ec2ce1` (run 44999189380), re-verified on `4f9ad66` in the takeover review, and on every later head through `4dfd0be`: the GitHub Actions `check` runs succeeded on each. The separate Cloudflare Workers Builds check on the same commit fails — a deployment placeholder issue (0.2), not a Phase One code failure. |
+| M8 | Pull request opened, reviewed and merged | **Opened** as #14. Round 1 review done 2026-11-22 (changes requested); fixes and a follow-up are pushed and await re-review. Merge is **open** (W4). |
 
 **Safe to move to a later phase:**
 
@@ -94,11 +94,11 @@ Why pause here and not after Step 4:
 | Story grouping misses the same event under different headlines | See 0.4 | A later phase (Section 8) |
 | The Chinese feed is sometimes unreachable from Node | See 0.4 | Step 4's retry policy |
 | Only 1 of 7 sources is Chinese | The source list | A later phase; it matters for the Mandarin goal |
-| The repo has no license | `gh repo view` | Owner decision (W6) |
+| The repo has no license | `gh repo view` | **Done:** the W6 decision was MIT; the LICENSE was added 2026-11-22 (`f8f0b3d`) |
 | Two stale Dependabot branches on GitHub | `git ls-remote` | Cleanup after merging (W5) |
 | No demo GIFs yet | Nothing worth filming until Step 4 | Step 4 onward |
 | The Cloudflare Worker has no job yet, and its Workers Builds check fails | Section 0.2: no wrangler config, Worker entry point or web app exists in the repo | Decide its role when a public surface is chosen (Step 10 / Section 8). Until then its failing builds are expected; pausing the Workers Builds connection is the owner's dashboard call. |
-| `docs/plan.zip` duplicates the 12 SVGs stored beside it in `docs/plan/` | Tree listing, 2026-11-22 (byte-identical, verified in the takeover review) | Any later cleanup commit |
+| `docs/plan.zip` duplicated the 12 SVGs stored beside it in `docs/plan/` and carried `__MACOSX/` metadata files | Tree listing, 2026-11-22 (byte-identical, verified in the takeover review) | **Deleted** in the review round 1 follow-up commit; `docs/plan/` is the only copy now |
 
 ### 0.4 Known limits, with evidence
 
@@ -117,6 +117,7 @@ Why pause here and not after Step 4:
 - **Feed quirks handled in the code:**
   - TechCrunch returns 403 without a User-Agent header.
   - OpenAI's feed holds 1,421 items and Hugging Face's 915, so `fetchFeed` keeps only items from the last 48 hours, at most 30 per feed.
+- **Edition rendering does not escape model output.** Summaries are interpolated into the edition Markdown as-is: a summary containing `##` or a Markdown link would change the rendered layout. Nothing is published to readers in Phase One, so this does not block it. The escaping rules belong with the Step 4 work, where the renderer and the edition format are next touched.
 
 ### 0.5 Next actions, in order
 
@@ -175,7 +176,7 @@ headlines only; one Chinese source. Details in plan.md, Section 0.4.
 
 **W4. Owner reviews and merges.**
 
-Merge prerequisites — all checked in the takeover review, 2026-11-22:
+Merge prerequisites (checked in the takeover review, 2026-11-22; updated after review round 1):
 
 - Review the commits by group: 2 code (`28c72ba`, `4ec2ce1`), plan record and revision (`b008b86`, `6d506db`), diagrams (`4f9ad66`), LICENSE (`f8f0b3d`), visuals (`3e049b5` … `e0864fd`), and the review round 1 fixes. Most changed files are the old app's committed `node_modules` being deleted.
 - GitHub Actions checks must be green on the branch head (they were on every head up to `e0864fd`).
@@ -197,7 +198,7 @@ Then:
 
 - Start Phase Two (Steps 4–6) as planned?
 - Approve any paid experiment in Section 7? The default is none.
-- Add a license? Without one, a public repo is "all rights reserved".
+- Add a license? **Decided 2026-11-22: MIT** (added as `f8f0b3d`). Without one, a public repo is "all rights reserved".
 - Any new goals for Section 8?
 
 **W7. Start Phase Two at Step 4** on a new branch, for example `feature/edition-workflow`.
@@ -240,7 +241,7 @@ nvm use && pnpm install && pnpm check
 - **Keep the toolchain:** Node 24, pnpm, Biome, and no tool that needs TypeScript's compiler API (Section 2.1).
 - **Workflow files may not import the banned list** — key `node:` modules (`node:fs`, `node:crypto`, `node:child_process`), the database, or the LLM and feed libraries. Biome's `noRestrictedImports` enforces exactly that list for `apps/worker/src/workflows/**` (verified in the takeover review). It is a lint rule, not a runtime sandbox, so the discipline still matters.
 
-**Where to continue:** W1–W3 are done. Continue from W4 in Section 0.5: the owner reviews and merges pull request #14.
+**Where to continue:** W1–W3 are done and W4 is under way: pull request #14 has had its Round 1 review, the fixes and a follow-up, and awaits re-review and the owner's merge (Section 0.5).
 
 ---
 

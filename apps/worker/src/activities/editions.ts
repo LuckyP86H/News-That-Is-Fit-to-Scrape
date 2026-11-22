@@ -110,7 +110,15 @@ export function editionActivities(deps: ActivityDeps) {
 
       // File first, then status: if the worker dies in between, a retry simply copies the file again.
       mkdirSync(publishedDir, { recursive: true });
-      copyFileSync(join(editionsDir, `${editionDate}.md`), join(publishedDir, `${editionDate}.md`));
+      try {
+        copyFileSync(join(editionsDir, `${editionDate}.md`), join(publishedDir, `${editionDate}.md`));
+      } catch (err) {
+        // A missing draft file can never appear on a retry: fail the same non-retryable way as a missing row.
+        if (err instanceof Error && 'code' in err && err.code === 'ENOENT') {
+          throw ApplicationFailure.nonRetryable(`Edition ${editionDate} has not been rendered`, 'EditionNotRendered');
+        }
+        throw err;
+      }
       db.update(schema.editions)
         .set({ status: 'published', publishedAt: deps.now().toISOString(), updatedAt: deps.now().toISOString() })
         .where(eq(schema.editions.date, editionDate))

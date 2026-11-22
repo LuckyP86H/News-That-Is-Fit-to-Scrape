@@ -55,7 +55,7 @@ Prerequisites: Node 24 (`nvm use`), pnpm 12, the [Temporal CLI](https://docs.tem
 ```sh
 nvm use
 pnpm install
-pnpm check                     # typecheck + lint + tests (no network, no LLM needed)
+pnpm check                     # typecheck + lint + tests (no LLM needed; the first run needs network once, to download the Temporal test server)
 ```
 
 Run the worker against a local Temporal server:
