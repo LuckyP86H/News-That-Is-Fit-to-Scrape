@@ -7,9 +7,9 @@ import { TASK_QUEUE } from './queues.ts';
 import { dailyEditionWorkflow } from './workflows/index.ts';
 
 const arg = process.argv[2];
-const today = new Intl.DateTimeFormat('en-CA', { timeZone: process.env.NEWSROOM_TIME_ZONE ?? 'America/Toronto' }).format(
-  new Date(),
-);
+const today = new Intl.DateTimeFormat('en-CA', {
+  timeZone: process.env.NEWSROOM_TIME_ZONE ?? 'America/Toronto',
+}).format(new Date());
 const editionDate = parseEditionDate(arg ?? today);
 
 const config = loadClientConnectConfig();

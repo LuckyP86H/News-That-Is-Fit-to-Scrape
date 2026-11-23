@@ -13,7 +13,9 @@ export async function ping(message: string): Promise<string> {
 
 // Step 4 (plan Section 4.4): three activity proxies, each with its own options.
 // Approval (progress query, approve/reject updates) is Step 5 and deliberately not here.
-const io = proxyActivities<Pick<Activities, 'listSources' | 'resolveEditionDate' | 'clusterStories' | 'renderEdition' | 'publishEdition'>>({
+const io = proxyActivities<
+  Pick<Activities, 'listSources' | 'resolveEditionDate' | 'clusterStories' | 'renderEdition' | 'publishEdition'>
+>({
   taskQueue: 'newsroom',
   startToCloseTimeout: '1 minute',
   retry: { maximumAttempts: 3 },

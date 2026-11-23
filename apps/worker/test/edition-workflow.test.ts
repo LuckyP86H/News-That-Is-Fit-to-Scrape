@@ -7,8 +7,8 @@ import { TestWorkflowEnvironment } from '@temporalio/testing';
 import { Worker } from '@temporalio/worker';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { createActivities, type ActivityDeps } from '../src/activities/index.ts';
-import { dailyEditionWorkflow, type DailyEditionResult } from '../src/workflows/index.ts';
+import { type ActivityDeps, createActivities } from '../src/activities/index.ts';
+import { type DailyEditionResult, dailyEditionWorkflow } from '../src/workflows/index.ts';
 import { fixtureFetch, GOOD_SUMMARY, mockModel, testDeps } from './helpers.ts';
 
 let env: TestWorkflowEnvironment;
@@ -97,7 +97,11 @@ describe('dailyEditionWorkflow', () => {
     expect(result.storiesDone).toBe(2);
     expect(result.storyCount).toBe(2);
     expect(deps.db.select().from(schema.summaries).all()).toHaveLength(2);
-    const failed = deps.db.select().from(schema.llmCalls).all().filter((c) => !c.ok);
+    const failed = deps.db
+      .select()
+      .from(schema.llmCalls)
+      .all()
+      .filter((c) => !c.ok);
     expect(failed.length).toBeGreaterThan(0);
   });
 
