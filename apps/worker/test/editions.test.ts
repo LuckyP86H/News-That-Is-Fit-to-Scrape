@@ -1,0 +1,65 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { PROMPT_VERSION } from '@newsroom/core';
+import { schema } from '@newsroom/core/db';
+import { describe, expect, test } from 'vitest';
+import { createActivities } from '../src/activities/index.ts';
+import { NOW, testDeps } from './helpers.ts';
+
+describe('renderEdition and publishEdition', () => {
+  test('render writes Markdown/JSON/RSS as a draft; publish happens once; render after publish changes nothing', async () => {
+    const deps = testDeps();
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const article = deps.db
+      .insert(schema.articles)
+      .values({
+        sourceId: 'verge-ai',
+        canonicalUrl: 'https://theverge.com/x',
+        title: 'T',
+        firstSeenAt: NOW.toISOString(),
+      })
+      .returning({ id: schema.articles.id })
+      .get();
+    const story = deps.db.insert(schema.stories).values({ editionDate: '2026-11-22', headline: 'T' }).returning().get();
+    deps.db.insert(schema.storyArticles).values({ storyId: story.id, articleId: article.id }).run();
+    deps.db
+      .insert(schema.summaries)
+      .values({
+        storyId: story.id,
+        promptVersion: PROMPT_VERSION,
+        headlineEn: 'Headline',
+        summaryEn: 'Summary.',
+        headlineZh: '标题',
+        summaryZh: '摘要。',
+        model: 'mock',
+      })
+      .run();
+
+    const rendered = await acts.renderEdition({ editionDate: '2026-11-22', missingSources: ['qbitai'] });
+    expect(rendered).toMatchObject({ storyCount: 1, alreadyPublished: false });
+    expect(readFileSync(rendered.markdownPath, 'utf8')).toContain('[The Verge AI](https://theverge.com/x)');
+    expect(existsSync(join(deps.dataDir, 'editions', '2026-11-22.xml'))).toBe(true);
+
+    expect(await acts.publishEdition({ editionDate: '2026-11-22' })).toEqual({ alreadyPublished: false });
+    expect(await acts.publishEdition({ editionDate: '2026-11-22' })).toEqual({ alreadyPublished: true });
+    expect(existsSync(join(deps.dataDir, 'published', '2026-11-22.md'))).toBe(true);
+    expect(await acts.renderEdition({ editionDate: '2026-11-22' })).toMatchObject({ alreadyPublished: true });
+
+    const [edition] = deps.db.select().from(schema.editions).all();
+    expect(edition).toMatchObject({ status: 'published', missingSources: ['qbitai'], storyCount: 1 });
+  });
+
+  test('publishing an edition that was never rendered fails non-retryably', async () => {
+    const acts = createActivities(testDeps());
+    await expect(acts.publishEdition({ editionDate: '2026-01-01' })).rejects.toMatchObject({
+      type: 'EditionNotRendered',
+      nonRetryable: true,
+    });
+  });
+
+  test('resolveEditionDate uses the edition time zone (Toronto is still on the previous day at 03:00 UTC)', async () => {
+    const acts = createActivities(testDeps({ now: () => new Date('2026-11-23T03:00:00Z') }));
+    expect(await acts.resolveEditionDate()).toBe('2026-11-22');
+  });
+});

@@ -1,0 +1,89 @@
+import { sql } from 'drizzle-orm';
+import { integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+
+const now = sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`;
+
+export const sources = sqliteTable('sources', {
+  id: text().primaryKey(),
+  name: text().notNull(),
+  feedUrl: text().notNull(),
+  language: text({ enum: ['en', 'zh'] }).notNull(),
+  active: integer({ mode: 'boolean' }).notNull().default(true),
+  etag: text(),
+  lastModified: text(),
+  lastFetchedAt: text(),
+});
+
+export const articles = sqliteTable('articles', {
+  id: integer().primaryKey({ autoIncrement: true }),
+  sourceId: text()
+    .notNull()
+    .references(() => sources.id),
+  canonicalUrl: text().notNull().unique(),
+  title: text().notNull(),
+  excerpt: text().notNull().default(''),
+  publishedAt: text(),
+  firstSeenAt: text().notNull().default(now),
+});
+
+export const stories = sqliteTable('stories', {
+  id: integer().primaryKey({ autoIncrement: true }),
+  editionDate: text().notNull(),
+  headline: text().notNull(),
+  createdAt: text().notNull().default(now),
+});
+
+export const storyArticles = sqliteTable(
+  'story_articles',
+  {
+    storyId: integer()
+      .notNull()
+      .references(() => stories.id),
+    // An article belongs to at most one story.
+    articleId: integer()
+      .notNull()
+      .unique()
+      .references(() => articles.id),
+  },
+  (t) => [primaryKey({ columns: [t.storyId, t.articleId] })],
+);
+
+export const summaries = sqliteTable(
+  'summaries',
+  {
+    storyId: integer()
+      .notNull()
+      .references(() => stories.id),
+    promptVersion: text().notNull(),
+    headlineEn: text().notNull(),
+    summaryEn: text().notNull(),
+    headlineZh: text().notNull(),
+    summaryZh: text().notNull(),
+    model: text().notNull(),
+    createdAt: text().notNull().default(now),
+  },
+  // One summary per (story, prompt version): the idempotency key for summarizeStory.
+  (t) => [primaryKey({ columns: [t.storyId, t.promptVersion] })],
+);
+
+export const editions = sqliteTable('editions', {
+  date: text().primaryKey(),
+  status: text({ enum: ['draft', 'published', 'rejected'] }).notNull(),
+  missingSources: text({ mode: 'json' }).$type<string[]>().notNull().default([]),
+  storyCount: integer().notNull().default(0),
+  publishedAt: text(),
+  updatedAt: text().notNull().default(now),
+});
+
+export const llmCalls = sqliteTable('llm_calls', {
+  id: integer().primaryKey({ autoIncrement: true }),
+  storyId: integer().references(() => stories.id),
+  purpose: text().notNull(),
+  model: text().notNull(),
+  inputTokens: integer(),
+  outputTokens: integer(),
+  ms: integer().notNull(),
+  ok: integer({ mode: 'boolean' }).notNull(),
+  workflowId: text(),
+  createdAt: text().notNull().default(now),
+});

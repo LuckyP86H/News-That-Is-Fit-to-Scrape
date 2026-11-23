@@ -1,57 +1,84 @@
-# All the News That's Fit to Scrape
+# News That Is Fit to Scrape
 
-## Overview
+The foundation of an AI-first news site in English and Mandarin, built to learn [Temporal](https://temporal.io) hands-on.
 
-In this assignment, you'll create a web app that lets users view and leave comments on the latest news. But you're not going to actually write any articles; instead, you'll flex your Mongoose and Cheerio muscles to scrape news from another site.
+> Originally a 2019 bootcamp assignment (Express, MongoDB, Cheerio, Handlebars). That code is preserved at the git tag `legacy-2019`.
 
+## Phase One at a glance
 
-**NOTES:**
-* If you want to earn complete credit for your work, you must use all five of these packages in your assignment.
+![Phase One architecture overview: seven feeds flow into the tested Temporal activities and SQLite; the edition workflow, schedule, approval step, web UI and audio are not built yet](docs/architecture-overview.svg)
 
-* In order to deploy the project to Heroku, you must set up an mLab provision. mLab is remote MongoDB database that Heroku supports natively. Follow these steps to get it running:
-- Create a Heroku app in your project directory.
-- Run this command in your Terminal/Bash window:
+*What Phase One built (green) and what it deliberately did not (dashed grey). The Cloudflare Worker is a placeholder — it is not the Temporal worker.*
 
-`heroku addons:create mongolab`
+![Animated tour: the architecture, the twelve plan steps with their statuses, and where PR #14 stands](docs/phase-one-tour.gif)
 
-- This command will add the free mLab provision to your project.
-* When you go to connect your mongo database to mongoose, do so the following way:
+*A short tour of the same ground: the architecture, the status of all twelve steps, and the PR #14 check state. Per-step diagrams live in [docs/plan/](docs/plan/).*
 
-```js
-// If deployed, use the deployed database. Otherwise use the local mongoHeadlines database
-var MONGODB_URI = process.env.MONGODB_URI || "mongodb://localhost/mongoHeadlines";
+![Reader view: a sample daily edition — one story in English and Chinese, as a reader sees it](docs/reader-view.gif)
 
-mongoose.connect(MONGODB_URI);
+*Reader view — sample edition assembled from the repo's real feed fixtures + mock-model summaries; the Web UI itself is not built yet (Step 4 / Phase Two).*
+
+## Status: Phase One (foundation)
+
+**Where it's heading:** every morning, collect AI news from RSS feeds, merge duplicate articles into stories, have an LLM write a short English and Chinese summary of each story, wait for approval, and publish the edition. Each step will run inside a durable Temporal workflow, so a crashed worker picks up where it stopped.
+
+**What works today:**
+
+- A TypeScript 7 workspace on Node 24, with type checks, lint, tests and CI.
+- The building blocks of the newsroom, as tested Temporal activities:
+  - fetch and parse 7 RSS/Atom feeds (6 English, 1 Chinese);
+  - store articles in SQLite, once per article;
+  - group articles about the same event into stories;
+  - write a bilingual summary of a story with a local LLM, sending heartbeats while it generates;
+  - render an edition as Markdown, JSON and RSS, and publish it at most once per date.
+- A Temporal worker that hosts those activities, plus a placeholder `ping` workflow that proves the worker, bundler and client are wired up.
+
+**Not built yet:** the workflow that runs a whole edition, the daily schedule, the approval step, the web UI, and audio. The roadmap is in [`plan.md`](plan.md).
+
+**Known limits:** the local model sometimes states things the source doesn't say, and story grouping only compares headlines. Both are tracked in `plan.md`.
+
+## Stack
+
+TypeScript 7 · Node.js 24 (runs `.ts` directly) · pnpm 12 workspaces · Temporal TypeScript SDK 1.26 · Vercel AI SDK 7 · Ollama (`qwen3.5:9b`) · SQLite + Drizzle · Biome · Vitest
+
+Everything runs locally at no cost: local LLM, local Temporal dev server, SQLite file.
+
+| Package | Purpose |
+| --- | --- |
+| `packages/core` | Shared types, the source list, pure helpers (URL canonicalizing, story grouping, edition rendering), and the database schema (`@newsroom/core/db`) |
+| `apps/worker` | Temporal activities, workflows and the worker process |
+
+## Run it
+
+Prerequisites: Node 24 (`nvm use`), pnpm 12, the [Temporal CLI](https://docs.temporal.io/cli), and [Ollama](https://ollama.com).
+
+```sh
+nvm use
+pnpm install
+pnpm check                     # typecheck + lint + tests (no LLM needed; the first run needs network once, to download the Temporal test server)
 ```
 
-* This code should connect mongoose to your remote mongolab database if deployed, but otherwise will connect to the local mongoHeadlines database on your computer.
+Run the worker against a local Temporal server:
 
-## Instructions
+```sh
+temporal server start-dev      # another terminal; Web UI at http://localhost:8233
+temporal config set --profile local --prop address --value localhost:7233
+pnpm --filter @newsroom/worker start
+temporal workflow execute --type ping --task-queue newsroom --input '"hello"'
+```
 
-* Create an app that accomplishes the following:
+Check the activities against the real world (live feeds and the local model, about 20 seconds):
 
-1. Whenever a user visits your site, the app should scrape stories from a news outlet of your choice and display them for the user. Each scraped article should be saved to your application database. At a minimum, the app should scrape and display the following information for each article:
+```sh
+ollama create newsroom-qwen -f ops/ollama/Modelfile     # once
+NEWSROOM_LIVE=1 pnpm exec vitest run apps/worker/test/live.test.ts --silent=false
+```
 
-* Headline - the title of the article
+It prints a two-story bilingual edition. The test writes to a temporary folder, not to your data.
 
-* Summary - a short summary of the article
+## Good to know
 
-* URL - the url to the original article
-
-* Feel free to add more content to your database (photos, bylines, and so on).
-
-2. Users should also be able to leave comments on the articles displayed and revisit them later. The comments should be saved to the database as well and associated with their articles. Users should also be able to delete comments left on articles. All stored comments should be visible to every user.
-
-* Beyond these requirements, be creative and have fun with this!
-
-### Helpful Links
-
-* [MongoDB Documentation](https://docs.mongodb.com/manual/)
-* [Mongoose Documentation](http://mongoosejs.com/docs/api.html)
-* [Cheerio Documentation](https://github.com/cheeriojs/cheerio)
-
-
----
-<sub> &copy; Paul Xu at UofT Coding Boot Camp June 2019 </sub>
-
-
+- **Local data** lives in `.data/` (gitignored): the SQLite database and generated editions.
+- **Database changes:** edit `packages/core/src/db/schema.ts`, then run `pnpm --filter @newsroom/core db:generate` to create a migration. Migrations apply automatically when the database is opened.
+- **Workflow code is restricted.** Files under `apps/worker/src/workflows/` can't import Node APIs, the database or LLM libraries; Biome enforces this. Temporal replays workflow code, so side effects belong in activities.
+- **Test feeds** in `apps/worker/test/fixtures/` are real feeds trimmed to three items each.

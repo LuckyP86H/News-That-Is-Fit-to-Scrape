@@ -1,0 +1,25 @@
+{
+  "name": "@newsroom/worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/main.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@newsroom/core": "workspace:*",
+    "@temporalio/activity": "catalog:",
+    "@temporalio/envconfig": "catalog:",
+    "@temporalio/worker": "catalog:",
+    "@temporalio/workflow": "catalog:",
+    "ai": "catalog:",
+    "drizzle-orm": "catalog:",
+    "feedsmith": "catalog:",
+    "ollama-ai-provider-v2": "catalog:"
+  },
+  "devDependencies": {
+    "@temporalio/testing": "catalog:",
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

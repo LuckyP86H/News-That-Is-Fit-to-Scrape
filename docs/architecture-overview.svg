@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="684" viewBox="0 0 1180 684" role="img" aria-labelledby="arch-title">
+<title id="arch-title">Phase One architecture overview: seven feeds flow into the tested Temporal activities and SQLite; the edition workflow, schedule, approval step, web UI and audio are not built yet</title>
+<style>@media (prefers-color-scheme: dark) {
+.ink { fill: #e6edf3; } .grey { fill: #9ea7b3; } .green { fill: #3fb950; } .blue { fill: #58a6ff; } .boxB { fill: #161b22; stroke: #3fb950; } .boxN { fill: #161b22; stroke: #8b949e; } .boxX { fill: #161b22; stroke: #58a6ff; } .row { fill: #21262d; } .pill { fill: #033a16; stroke: #3fb950; } .chipB { fill: #161b22; stroke: #3fb950; } .arr { stroke: #9ea7b3; } .arrf { fill: #9ea7b3; }
+}</style>
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrf" d="M0,0 L10,5 L0,10 z" fill="#57606a"/></marker></defs>
+<text class="ink" x="40" y="46" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="26" fill="#1f2328" font-weight="bold" text-anchor="start">Phase One architecture — what exists today</text>
+<text class="grey" x="40" y="74" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="15" fill="#57606a" text-anchor="start">News-That-Is-Fit-to-Scrape · PR #14 · 第一阶段架构：已建 vs 未建</text>
+<rect class="boxB" x="40" y="90" width="16" height="16" rx="10" fill="#ffffff" stroke="#1a7f37" stroke-width="2"/>
+<text class="ink" x="64" y="103" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="13.5" fill="#1f2328" text-anchor="start">Built &amp; tested 已建</text>
+<rect class="boxN" x="230" y="90" width="16" height="16" rx="10" fill="#f6f8fa" stroke="#57606a" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text class="ink" x="254" y="103" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="13.5" fill="#1f2328" text-anchor="start">Not built yet 未建</text>
+<rect class="boxX" x="420" y="90" width="16" height="16" rx="10" fill="#ffffff" stroke="#0969da" stroke-width="2"/>
+<text class="ink" x="444" y="103" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="13.5" fill="#1f2328" text-anchor="start">External local service 外部服务</text>
+<rect class="boxN" x="690" y="90" width="16" height="16" rx="10" fill="#f6f8fa" stroke="#57606a" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text class="ink" x="714" y="103" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="13.5" fill="#1f2328" text-anchor="start">Placeholder 占位</text>
+<rect class="boxB" x="40" y="128" width="252" height="332" rx="10" fill="#ffffff" stroke="#1a7f37" stroke-width="2"/>
+<text class="ink" x="56" y="159" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="17" fill="#1f2328" font-weight="bold" text-anchor="start">SOURCES 来源</text>
+<rect class="pill" x="202" y="138" width="74" height="22" rx="11" fill="#dafbe1" stroke="#1a7f37" stroke-width="1.5"/>
+<text class="green" x="239" y="153.5" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="11.5" fill="#1a7f37" font-weight="bold" text-anchor="middle">BUILT</text>
+<text class="grey" x="56" y="184" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="13.5" fill="#57606a" text-anchor="start">7 RSS/Atom feeds</text>
+<text class="grey" x="56" y="203" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="12.5" fill="#57606a" text-anchor="start">list: packages/core · sources.ts</text>
+<text class="ink" x="56" y="238" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="15" fill="#1f2328" text-anchor="start">OpenAI News</text>
+<text class="grey" x="276" y="238" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="12.5" fill="#57606a" text-anchor="end">EN</text>
+<text class="ink" x="56" y="270" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="15" fill="#1f2328" text-anchor="start">Google DeepMind</text>
+<text class="grey" x="276" y="270" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="12.5" fill="#57606a" text-anchor="end">EN</text>
+<text class="ink" x="56" y="302" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="15" fill="#1f2328" text-anchor="start">Google AI Blog</text>
+<text class="grey" x="276" y="302" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="12.5" fill="#57606a" text-anchor="end">EN</text>
+<text class="ink" x="56" y="334" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="15" fill="#1f2328" text-anchor="start">The Verge AI</text>
+<text class="grey" x="276" y="334" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="12.5" fill="#57606a" text-anchor="end">EN</text>
+<text class="ink" x="56" y="366" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="15" fill="#1f2328" text-anchor="start">TechCrunch AI</text>
+<text class="grey" x="276" y="366" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="12.5" fill="#57606a" text-anchor="end">EN</text>
+<text class="ink" x="56" y="398" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="15" fill="#1f2328" text-anchor="start">Hugging Face Blog</text>
+<text class="grey" x="276" y="398" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="12.5" fill="#57606a" text-anchor="end">EN</text>
+<text class="ink" x="56" y="430" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="15" fill="#1f2328" text-anchor="start">量子位 · qbitai.com</text>
+<text class="grey" x="276" y="430" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="12.5" fill="#57606a" text-anchor="end">ZH</text>
+<text class="grey" x="56" y="450" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="12.5" fill="#57606a" text-anchor="start">feeds verified live (Step 3)</text>
+<rect class="boxB" x="332" y="128" width="468" height="332" rx="10" fill="#ffffff" stroke="#1a7f37" stroke-width="2"/>
+<text class="ink" x="348" y="159" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="17" fill="#1f2328" font-weight="bold" text-anchor="start">apps/worker — Temporal activities</text>
+<rect class="pill" x="710" y="138" width="74" height="22" rx="11" fill="#dafbe1" stroke="#1a7f37" stroke-width="1.5"/>
+<text class="green" x="747" y="153.5" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="11.5" fill="#1a7f37" font-weight="bold" text-anchor="middle">BUILT</text>
+<text class="grey" x="348" y="184" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="13" fill="#57606a" text-anchor="start">hosted by the Temporal worker · task queue: newsroom</text>
+<rect class="row" x="348" y="196" width="436" height="46" rx="8" fill="#f6f8fa"/>
+<text class="ink" x="360" y="216" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="14.5" fill="#1f2328" font-weight="bold" text-anchor="start">listSources · fetchFeed</text>
+<text class="grey" x="360" y="234" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="12.5" fill="#57606a" text-anchor="start">conditional GET (ETag · Last-Modified); stores each article once</text>
+<rect class="row" x="348" y="248" width="436" height="46" rx="8" fill="#f6f8fa"/>
+<text class="ink" x="360" y="268" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="14.5" fill="#1f2328" font-weight="bold" text-anchor="start">clusterStories</text>
+<text class="grey" x="360" y="286" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="12.5" fill="#57606a" text-anchor="start">same event → one story (Jaccard ≥ 0.5 · 36 h window)</text>
+<rect class="row" x="348" y="300" width="436" height="46" rx="8" fill="#f6f8fa"/>
+<text class="ink" x="360" y="320" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="14.5" fill="#1f2328" font-weight="bold" text-anchor="start">summarizeStory</text>
+<text class="grey" x="360" y="338" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="12.5" fill="#57606a" text-anchor="start">EN + 中文 summary · heartbeats while generating</text>
+<rect class="row" x="348" y="352" width="436" height="46" rx="8" fill="#f6f8fa"/>
+<text class="ink" x="360" y="372" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="14.5" fill="#1f2328" font-weight="bold" text-anchor="start">resolveEditionDate · renderEdition</text>
+<text class="grey" x="360" y="390" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="12.5" fill="#57606a" text-anchor="start">the edition as Markdown · JSON · RSS</text>
+<rect class="row" x="348" y="404" width="436" height="46" rx="8" fill="#f6f8fa"/>
+<text class="ink" x="360" y="424" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="14.5" fill="#1f2328" font-weight="bold" text-anchor="start">publishEdition</text>
+<text class="grey" x="360" y="442" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="12.5" fill="#57606a" text-anchor="start">publishes at most once per date (date = primary key)</text>
+<rect class="boxB" x="840" y="128" width="300" height="158" rx="10" fill="#ffffff" stroke="#1a7f37" stroke-width="2"/>
+<text class="ink" x="856" y="159" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="16" fill="#1f2328" font-weight="bold" text-anchor="start">SQLite database</text>
+<rect class="pill" x="1050" y="138" width="74" height="22" rx="11" fill="#dafbe1" stroke="#1a7f37" stroke-width="1.5"/>
+<text class="green" x="1087" y="153.5" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="11.5" fill="#1a7f37" font-weight="bold" text-anchor="middle">BUILT</text>
+<text class="grey" x="856" y="181" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="12.5" fill="#57606a" text-anchor="start">packages/core/db · Drizzle schema</text>
+<text class="ink" x="856" y="207" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="13.5" fill="#1f2328" text-anchor="start">7 tables · 1 migration</text>
+<text class="ink" x="856" y="233" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="13.5" fill="#1f2328" text-anchor="start">articles · stories · editions</text>
+<text class="ink" x="856" y="259" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="13.5" fill="#1f2328" text-anchor="start">feed state (ETag / Last-Modified)</text>
+<rect class="boxB" x="840" y="302" width="300" height="158" rx="10" fill="#ffffff" stroke="#1a7f37" stroke-width="2"/>
+<text class="ink" x="856" y="333" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="16" fill="#1f2328" font-weight="bold" text-anchor="start">Pure helpers</text>
+<rect class="pill" x="1050" y="312" width="74" height="22" rx="11" fill="#dafbe1" stroke="#1a7f37" stroke-width="1.5"/>
+<text class="green" x="1087" y="327.5" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="11.5" fill="#1a7f37" font-weight="bold" text-anchor="middle">BUILT</text>
+<text class="grey" x="856" y="355" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="12.5" fill="#57606a" text-anchor="start">packages/core · side-effect free</text>
+<text class="ink" x="856" y="381" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="13.5" fill="#1f2328" text-anchor="start">URL canonicalization</text>
+<text class="ink" x="856" y="405" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="13.5" fill="#1f2328" text-anchor="start">story grouping (Jaccard ≥ 0.5)</text>
+<text class="ink" x="856" y="429" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="13.5" fill="#1f2328" text-anchor="start">edition rendering</text>
+<text class="ink" x="856" y="453" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="13.5" fill="#1f2328" text-anchor="start">summary schema (zod · bilingual)</text>
+<rect class="boxX" x="332" y="476" width="468" height="56" rx="10" fill="#ffffff" stroke="#0969da" stroke-width="2"/>
+<text class="blue" x="348" y="500" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="15" fill="#0969da" font-weight="bold" text-anchor="start">Ollama (local service)</text>
+<text class="grey" x="348" y="520" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="13" fill="#57606a" text-anchor="start">model: newsroom-qwen (qwen3.5:9b) · called by summarizeStory</text>
+<line class="arr" x1="292" y1="294" x2="330" y2="294" stroke="#57606a" stroke-width="2" marker-end="url(#arr)"/>
+<line class="arr" x1="800" y1="200" x2="838" y2="200" stroke="#57606a" stroke-width="2" marker-end="url(#arr)"/>
+<line class="arr" x1="800" y1="380" x2="838" y2="380" stroke="#57606a" stroke-width="2" marker-end="url(#arr)"/>
+<line class="arr" x1="566" y1="460" x2="566" y2="474" stroke="#57606a" stroke-width="2" marker-end="url(#arr)"/>
+<rect class="boxN" x="40" y="548" width="700" height="118" rx="10" fill="#f6f8fa" stroke="#57606a" stroke-width="2" stroke-dasharray="6 4"/>
+<text class="grey" x="56" y="576" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="14.5" fill="#57606a" font-weight="bold" text-anchor="start">WORKFLOWS &amp; PRODUCT SURFACE 工作流与产品面</text>
+<rect class="chipB" x="56" y="588" width="302" height="32" rx="8" fill="#ffffff" stroke="#1a7f37" stroke-width="1.5"/>
+<text class="green" x="66" y="609" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="13" fill="#1a7f37" font-weight="bold" text-anchor="start">ping — only workflow (calls echo) ✓</text>
+<rect class="boxN" x="370" y="588" width="354" height="32" rx="10" fill="#f6f8fa" stroke="#57606a" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text class="grey" x="380" y="609" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="13" fill="#57606a" font-weight="bold" text-anchor="start">edition workflow — Step 4 · NEXT</text>
+<rect class="boxN" x="56" y="628" width="220" height="30" rx="10" fill="#f6f8fa" stroke="#57606a" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text class="grey" x="66" y="648" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="12.5" fill="#57606a" text-anchor="start">daily schedule — Step 6</text>
+<rect class="boxN" x="288" y="628" width="220" height="30" rx="10" fill="#f6f8fa" stroke="#57606a" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text class="grey" x="298" y="648" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="12.5" fill="#57606a" text-anchor="start">approval step — Step 5</text>
+<rect class="boxN" x="520" y="628" width="248" height="30" rx="10" fill="#f6f8fa" stroke="#57606a" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text class="grey" x="530" y="648" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="12.5" fill="#57606a" text-anchor="start">web UI · audio — Phase Two / Later</text>
+<rect class="boxN" x="756" y="548" width="384" height="118" rx="10" fill="#f6f8fa" stroke="#57606a" stroke-width="2" stroke-dasharray="6 4"/>
+<text class="grey" x="772" y="576" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="14.5" fill="#57606a" font-weight="bold" text-anchor="start">Cloudflare Worker — PLACEHOLDER 占位</text>
+<text class="grey" x="772" y="602" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="13" fill="#57606a" text-anchor="start">git-connected via Workers Builds · builds failing</text>
+<text class="grey" x="772" y="624" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="13" fill="#57606a" text-anchor="start">no Worker code in this repo · role undecided</text>
+<text class="grey" x="772" y="646" font-family="'Noto Sans CJK SC','Noto Sans CJK JP','Segoe UI',sans-serif" font-size="13" fill="#57606a" text-anchor="start">NOT the Temporal worker</text>
+</svg>

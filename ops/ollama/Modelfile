@@ -1,0 +1,4 @@
+# The newsroom's local summarization model (plan Step 0).
+# Build: ollama create newsroom-qwen -f ops/ollama/Modelfile
+FROM qwen3.5:9b
+PARAMETER num_ctx 16384

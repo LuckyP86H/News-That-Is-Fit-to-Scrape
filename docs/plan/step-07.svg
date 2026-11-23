@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="210" viewBox="0 0 880 210" role="img" aria-label="Step 7: Move to Temporal Cloud (Planned · needs approval)" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Noto Sans SC', Helvetica, Arial, sans-serif">
+  <title>Step 7: Move to Temporal Cloud (Planned · needs approval)</title>
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#57606a"/></marker></defs>
+  <rect width="880" height="210" rx="14" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="24" y="40" font-size="20" font-weight="600" fill="#1f2328">Step 7 · Move to Temporal Cloud</text>
+  <text x="24" y="60" font-size="13" fill="#57606a">Phase Three</text>
+  <rect x="664.4" y="22" width="191.60000000000002" height="26" rx="13" fill="#9a6700"/>
+  <text x="760.2" y="35" text-anchor="middle" dominant-baseline="middle" font-size="13" font-weight="600" fill="#ffffff">Planned · needs approval</text>
+  <rect x="24" y="74" width="182.5" height="70" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text text-anchor="middle" dominant-baseline="middle" font-size="14" fill="#1f2328"><tspan x="115.25" y="100">Owner approves</tspan><tspan x="115.25" y="118">sign-up (card on file)</tspan></text>
+  <path d="M212.5 109 h20" stroke="#57606a" stroke-width="2" marker-end="url(#arrow)"/>
+  <rect x="240.5" y="74" width="182.5" height="70" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text text-anchor="middle" dominant-baseline="middle" font-size="14" fill="#1f2328"><tspan x="331.75" y="100">Namespace</tspan><tspan x="331.75" y="118">+ API key</tspan></text>
+  <path d="M429 109 h20" stroke="#57606a" stroke-width="2" marker-end="url(#arrow)"/>
+  <rect x="457" y="74" width="182.5" height="70" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text text-anchor="middle" dominant-baseline="middle" font-size="14" fill="#1f2328"><tspan x="548.25" y="100">cloud profile</tspan><tspan x="548.25" y="118">(envconfig)</tspan></text>
+  <path d="M645.5 109 h20" stroke="#57606a" stroke-width="2" marker-end="url(#arrow)"/>
+  <rect x="673.5" y="74" width="182.5" height="70" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text text-anchor="middle" dominant-baseline="middle" font-size="14" fill="#1f2328"><tspan x="764.75" y="100">Cut over</tspan><tspan x="764.75" y="118">pause local schedule</tspan></text>
+  
+  <text x="24" y="184" font-size="14" fill="#1f2328">Check: three editions via Cloud; usage visible in Billing → Usage</text>
+</svg>
