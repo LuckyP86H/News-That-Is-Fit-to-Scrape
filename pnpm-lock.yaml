@@ -170,6 +170,9 @@ catalogs:
     '@temporalio/activity':
       specifier: 1.26.0
       version: 1.26.0
+    '@temporalio/client':
+      specifier: 1.26.0
+      version: 1.26.0
     '@temporalio/envconfig':
       specifier: 1.26.0
       version: 1.26.0
@@ -239,6 +242,9 @@ importers:
         specifier: workspace:*
         version: link:../../packages/core
       '@temporalio/activity':
+        specifier: 'catalog:'
+        version: 1.26.0(long@5.3.2)(protobufjs@8.8.1)
+      '@temporalio/client':
         specifier: 'catalog:'
         version: 1.26.0(long@5.3.2)(protobufjs@8.8.1)
       '@temporalio/envconfig':

@@ -12,6 +12,7 @@
     "lint": "biome check .",
     "format": "biome check --write .",
     "test": "vitest run",
+    "kill-test": "pnpm --filter @newsroom/worker kill-test",
     "check": "pnpm typecheck && pnpm lint && pnpm test"
   },
   "devDependencies": {

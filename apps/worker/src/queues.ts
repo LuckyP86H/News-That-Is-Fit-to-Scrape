@@ -1,0 +1,3 @@
+/** Task queues: general newsroom work, and the LLM queue the llm worker drains one task at a time. */
+export const TASK_QUEUE = 'newsroom';
+export const LLM_TASK_QUEUE = 'llm';

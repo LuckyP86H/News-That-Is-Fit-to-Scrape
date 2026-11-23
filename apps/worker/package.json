@@ -4,11 +4,14 @@
   "type": "module",
   "scripts": {
     "start": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/main.ts",
+    "start-edition": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/start-edition.ts",
+    "kill-test": "node scripts/kill-test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@newsroom/core": "workspace:*",
     "@temporalio/activity": "catalog:",
+    "@temporalio/client": "catalog:",
     "@temporalio/envconfig": "catalog:",
     "@temporalio/worker": "catalog:",
     "@temporalio/workflow": "catalog:",
