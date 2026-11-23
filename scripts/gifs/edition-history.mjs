@@ -9,7 +9,8 @@ import { join } from 'node:path';
 
 const [runId, framesDir] = process.argv.slice(2);
 if (!runId || !framesDir) throw new Error('usage: edition-history.mjs <runId> <framesDir>');
-if (!process.env.PLAYWRIGHT_MODULE) throw new Error('PLAYWRIGHT_MODULE must point at a dir containing node_modules/playwright');
+if (!process.env.PLAYWRIGHT_MODULE)
+  throw new Error('PLAYWRIGHT_MODULE must point at a dir containing node_modules/playwright');
 const { chromium } = createRequire(join(process.env.PLAYWRIGHT_MODULE, 'package.json'))('playwright');
 mkdirSync(framesDir, { recursive: true });
 

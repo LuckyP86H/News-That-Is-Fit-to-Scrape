@@ -6,15 +6,15 @@ import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { openDb } from '@newsroom/core/db';
 import { DefaultLogger, NativeConnection, Runtime, Worker } from '@temporalio/worker';
-
-// Keep the test output to the script's own lines: the SDK's INFO logs (webpack bundle
-// details, worker state changes) bury the kill-test narration.
-Runtime.install({ logger: new DefaultLogger('WARN') });
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { type ActivityDeps, createActivities } from '../src/activities/index.ts';
 import { LLM_TASK_QUEUE, TASK_QUEUE } from '../src/queues.ts';
 import { fixtureFetch, GOOD_SUMMARY, NOW } from '../test/helpers.ts';
+
+// Keep the test output to the script's own lines: the SDK's INFO logs (webpack bundle
+// details, worker state changes) bury the kill-test narration.
+Runtime.install({ logger: new DefaultLogger('WARN') });
 
 const logFile = process.env.KILL_TEST_LOG;
 if (!logFile || !process.env.KILL_TEST_DB || !process.env.KILL_TEST_DATA_DIR) {
