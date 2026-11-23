@@ -5,7 +5,11 @@
 import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { openDb } from '@newsroom/core/db';
-import { NativeConnection, Worker } from '@temporalio/worker';
+import { DefaultLogger, NativeConnection, Runtime, Worker } from '@temporalio/worker';
+
+// Keep the test output to the script's own lines: the SDK's INFO logs (webpack bundle
+// details, worker state changes) bury the kill-test narration.
+Runtime.install({ logger: new DefaultLogger('WARN') });
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { type ActivityDeps, createActivities } from '../src/activities/index.ts';

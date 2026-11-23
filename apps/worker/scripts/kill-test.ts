@@ -56,7 +56,7 @@ const logLines = () => (existsSync(logFile) ? readFileSync(logFile, 'utf8').spli
 
 // 1. Start an edition (worker A runs it).
 let worker = startWorker('A');
-await waitFor(() => logLines().some((l) => l.includes('WORKER_READY')), 'worker A to be ready', 60_000);
+await waitFor(() => logLines().some((l) => l.includes('WORKER_READY')), 'worker A to be ready', 120_000);
 const handle = await client.workflow.start(dailyEditionWorkflow, {
   taskQueue: 'newsroom',
   workflowId: `edition-${EDITION_DATE}`,
