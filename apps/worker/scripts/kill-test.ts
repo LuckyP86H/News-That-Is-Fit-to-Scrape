@@ -1,6 +1,7 @@
 // The Step 4 kill test (plan Step 4, item 5): start an edition, SIGKILL the worker mid-summary,
 // wait past the heartbeat timeout, restart the worker, and prove from the database and the
-// activity log that finished work was not redone and the edition was published exactly once.
+// activity log that finished work was not redone, the edition was published exactly once, and
+// the published edition is complete (storyCount == summaries == published story count).
 //
 // Needs a Temporal dev server on localhost:7233 (in-memory is fine):
 //   temporal server start-dev
@@ -119,6 +120,33 @@ const [edition] = db.select().from(schema.editions).where(eq(schema.editions.dat
 if (edition?.status !== 'published') fail(`edition status is ${edition?.status}, expected published`);
 if (!existsSync(join(dataDir, 'published', `${EDITION_DATE}.md`))) fail('published edition file is missing');
 console.log('✓ edition published exactly once (one publishEdition run, one published file, status published)');
+
+// Completeness: the published edition must contain every story from the run — no story
+// silently skipped. The workflow's storyCount, the summaries table, the stories table for
+// this edition, and the published edition's storyCount must all agree.
+const storiesForEdition = db.select().from(schema.stories).where(eq(schema.stories.editionDate, EDITION_DATE)).all();
+if (storiesForEdition.length === 0) fail('no stories were created for the edition');
+const summaryStoryIds = summaries.map((s) => s.storyId);
+if (new Set(summaryStoryIds).size !== summaries.length)
+  fail(`summaries contain duplicate storyIds: ${JSON.stringify(summaryStoryIds)}`);
+for (const story of storiesForEdition) {
+  const count = summaryStoryIds.filter((id) => id === story.id).length;
+  if (count !== 1) fail(`story ${story.id} has ${count} summaries, expected exactly 1`);
+}
+if (result.storiesTotal !== storiesForEdition.length)
+  fail(`workflow storiesTotal ${result.storiesTotal} != stories in DB ${storiesForEdition.length}`);
+if (result.storiesDone !== summaries.length)
+  fail(`workflow storiesDone ${result.storiesDone} != summaries ${summaries.length}`);
+if (result.storyCount !== summaries.length)
+  fail(`workflow storyCount ${result.storyCount} != summaries ${summaries.length}`);
+if (!edition) fail('edition row is missing');
+if (edition.storyCount !== summaries.length)
+  fail(`published edition storyCount ${edition.storyCount} != summaries ${summaries.length}`);
+if (result.storyCount !== edition.storyCount)
+  fail(`workflow storyCount ${result.storyCount} != published story count ${edition.storyCount}`);
+console.log(
+  `✓ edition is complete: storyCount (${result.storyCount}) == summaries (${summaries.length}) == published story count (${edition.storyCount}); every story has exactly one summary`,
+);
 
 await connection.close();
 console.log('KILL TEST PASSED');
