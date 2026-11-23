@@ -1,0 +1,1 @@
+ALTER TABLE `summaries` ADD `vocabulary` text DEFAULT '[]' NOT NULL;

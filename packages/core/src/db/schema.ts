@@ -59,6 +59,11 @@ export const summaries = sqliteTable(
     summaryEn: text().notNull(),
     headlineZh: text().notNull(),
     summaryZh: text().notNull(),
+    /** Key-vocabulary list (plan Section 7.1), stored as JSON: [{ term, definitionEn, glossZh }]. */
+    vocabulary: text({ mode: 'json' })
+      .$type<{ term: string; definitionEn: string; glossZh: string }[]>()
+      .notNull()
+      .default([]),
     model: text().notNull(),
     createdAt: text().notNull().default(now),
   },

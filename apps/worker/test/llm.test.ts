@@ -42,6 +42,12 @@ describe('summarizeStory', () => {
 
     const [summary] = deps.db.select().from(schema.summaries).all();
     expect(summary).toMatchObject({ storyId, promptVersion: PROMPT_VERSION, headlineZh: '英伟达营收创纪录' });
+    expect(summary?.vocabulary).toHaveLength(3);
+    expect(summary?.vocabulary[0]).toEqual({
+      term: 'revenue',
+      definitionEn: 'Money a company earns from its business',
+      glossZh: '营收',
+    });
     const [call] = deps.db.select().from(schema.llmCalls).all();
     expect(call).toMatchObject({ storyId, ok: true, inputTokens: 120, outputTokens: 60 });
 

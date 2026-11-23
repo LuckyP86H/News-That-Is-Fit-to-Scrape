@@ -32,6 +32,11 @@ describe('renderEdition and publishEdition', () => {
         summaryEn: 'Summary.',
         headlineZh: '标题',
         summaryZh: '摘要。',
+        vocabulary: [
+          { term: 'revenue', definitionEn: 'Money earned by a company', glossZh: '营收' },
+          { term: 'demand', definitionEn: 'Desire to buy', glossZh: '需求' },
+          { term: 'quarterly', definitionEn: 'Every three months', glossZh: '每季度的' },
+        ],
         model: 'mock',
       })
       .run();
@@ -39,6 +44,11 @@ describe('renderEdition and publishEdition', () => {
     const rendered = await acts.renderEdition({ editionDate: '2026-11-22', missingSources: ['qbitai'] });
     expect(rendered).toMatchObject({ storyCount: 1, alreadyPublished: false });
     expect(readFileSync(rendered.markdownPath, 'utf8')).toContain('[The Verge AI](https://theverge.com/x)');
+    expect(readFileSync(rendered.markdownPath, 'utf8')).toContain('- **revenue** — Money earned by a company · 营收');
+    const json = JSON.parse(readFileSync(join(deps.dataDir, 'editions', '2026-11-22.json'), 'utf8')) as {
+      stories: { vocabulary: { term: string }[] }[];
+    };
+    expect(json.stories[0]?.vocabulary.map((v) => v.term)).toEqual(['revenue', 'demand', 'quarterly']);
     expect(existsSync(join(deps.dataDir, 'editions', '2026-11-22.xml'))).toBe(true);
 
     expect(await acts.publishEdition({ editionDate: '2026-11-22' })).toEqual({ alreadyPublished: false });

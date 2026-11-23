@@ -14,6 +14,11 @@ export function renderEditionMarkdown(input: {
   if (input.stories.length === 0) lines.push('_No stories today. 今天没有新闻。_', '');
   input.stories.forEach((s, i) => {
     lines.push(`## ${i + 1}. ${s.headlineEn}`, '', s.summaryEn, '', `**${s.headlineZh}**`, '', s.summaryZh, '');
+    if (s.vocabulary.length > 0) {
+      lines.push('**Vocabulary · 词汇**', '');
+      for (const v of s.vocabulary) lines.push(`- **${v.term}** — ${v.definitionEn} · ${v.glossZh}`);
+      lines.push('');
+    }
     lines.push(`Sources: ${s.sources.map((src) => `[${src.name}](${src.url})`).join(' · ')}`, '');
   });
   if (input.missingSources.length > 0) {
