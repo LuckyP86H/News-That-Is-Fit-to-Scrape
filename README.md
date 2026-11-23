@@ -40,6 +40,16 @@ The foundation of an AI-first news site in English and Mandarin, built to learn 
 
 **Known limits:** the local model sometimes states things the source doesn't say, and story grouping only compares headlines. Both are tracked in `plan.md`.
 
+## See it work (Step 4)
+
+![Crash and resume: a real pnpm kill-test run — the worker is SIGKILLed after 3 summaries, waits past the heartbeat timeout, restarts, and the edition finishes 20/20 with no finished story redone and exactly one publish](docs/crash-and-resume.gif)
+
+*Crash and resume — a real `pnpm kill-test` run recorded with VHS (played back at 12×): worker A is SIGKILLed mid-edition, worker B picks the edition up after the heartbeat timeout, and every assertion passes. Re-record with `pnpm gifs`.*
+
+![The real 2026-11-22 edition in the Temporal Web UI: COMPLETED, 191 event-history entries over 10m 21s — the last events, then the first events, then an expanded fetchFeed result](docs/edition-history.gif)
+
+*The same first real edition (2026-11-22) in the Temporal Web UI: 191 history events, 10m 21s end to end, result `published`. Its history is also committed as a replay fixture (`apps/worker/test/histories/`).*
+
 ## Stack
 
 TypeScript 7 · Node.js 24 (runs `.ts` directly) · pnpm 12 workspaces · Temporal TypeScript SDK 1.26 · Vercel AI SDK 7 · Ollama (`qwen3.5:9b`) · SQLite + Drizzle · Biome · Vitest
