@@ -1228,6 +1228,10 @@ Temporal Cloud has no budget alerts in the docs checked, so these checks are you
 | 2026-11-22 | Pull request #14 opened for Phase One. Merge is the owner's call. | Owner |
 | 2026-11-22 | V1 defined: the bilingual edition plus one learning feature — a per-story key-vocabulary list, added in Step 4. Podcast/audio and the other learning features are deferred to Section 8 as exploratory goals. | Owner's direction, recorded in the takeover review |
 | 2026-11-22 | The Cloudflare Worker is a placeholder for a possible future public surface, not the Temporal worker. Its failing Workers Builds check is recorded in Section 0.2 and does not block pull request #14. | Takeover review |
+| 2026-11-22 | Source strategy confirmed: authoritative RSS only, no self-scraping; the Karpathy OPML is the curation mother-pool; topic weighting is tech / AI / finance-markets; the quality bar is substantive over generic. | Owner |
+| 2026-11-22 | OPML curated expansion approved as a direction. A curation draft was prepared 2026-11-22 with a 16-feed first set proposed, in owner review; Step 4 still runs the current 7 feeds. Finance/markets is absent from that corpus, so it needs a separate sourcing pass. | Owner |
+| 2026-11-22 | Podcast: the owner's destination is a bilingual news+podcast app. The podcast is recorded as a proposed goal in Section 8; sequencing is unchanged — Step 4's text edition comes first. | Owner |
+| 2026-11-22 | Tooling latitude: the builder may add open-source, free-first tooling beyond the provided set (Jev/OpenRouter/Temporal). Small paid options are per-item proposals only; nothing is auto-approved. | Owner |
 
 ---
 
@@ -1274,7 +1278,8 @@ The owner may widen the app's goals after Phase One. They aren't defined yet, so
 
 | Goal (proposed) | Touches | State |
 |---|---|---|
-| *(none yet)* | | |
+| Curated OPML source expansion (tech/AI/finance-weighted, substantive-over-generic) | Source list | Direction approved 2026-11-22; curation draft in owner review |
+| Bilingual podcast edition of the daily brief (script derived from the same edition; EN+ZH) | Audio (TTS choice, long-running heartbeating activities) | Proposed, awaiting owner approval to draft as a phase after Step 4 |
 
 ---
 
