@@ -1,0 +1,82 @@
+// Worker process for the kill test (scripts/kill-test.ts): the production worker split
+// (newsroom + llm queues), but with deterministic deps — feed fixtures, a mock model that
+// takes ~0.9 s per summary, and a throwaway database/data dir from the environment.
+// Every activity execution is appended to KILL_TEST_LOG so the test can prove what ran after the restart.
+import { appendFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { openDb } from '@newsroom/core/db';
+import { NativeConnection, Worker } from '@temporalio/worker';
+import { simulateReadableStream } from 'ai';
+import { MockLanguageModelV4 } from 'ai/test';
+import { type ActivityDeps, createActivities } from '../src/activities/index.ts';
+import { LLM_TASK_QUEUE, TASK_QUEUE } from '../src/queues.ts';
+import { fixtureFetch, GOOD_SUMMARY, NOW } from '../test/helpers.ts';
+
+const logFile = process.env.KILL_TEST_LOG;
+if (!logFile || !process.env.KILL_TEST_DB || !process.env.KILL_TEST_DATA_DIR) {
+  throw new Error('KILL_TEST_LOG, KILL_TEST_DB and KILL_TEST_DATA_DIR must be set');
+}
+
+const deltas = GOOD_SUMMARY.match(/.{1,12}/gs) ?? [];
+const slowMockModel = new MockLanguageModelV4({
+  modelId: 'mock-model',
+  doStream: async () => {
+    await new Promise((resolve) => setTimeout(resolve, 900)); // long enough to be killed mid-edition
+    return {
+      stream: simulateReadableStream({
+        chunks: [
+          { type: 'stream-start', warnings: [] },
+          { type: 'text-start', id: 't1' },
+          ...deltas.map((delta) => ({ type: 'text-delta' as const, id: 't1', delta })),
+          { type: 'text-end', id: 't1' },
+          {
+            type: 'finish',
+            finishReason: { unified: 'stop', raw: undefined },
+            usage: {
+              inputTokens: { total: 120, noCache: 120, cacheRead: undefined, cacheWrite: undefined },
+              outputTokens: { total: 60, text: 60, reasoning: undefined },
+            },
+          },
+        ],
+      }),
+    };
+  },
+});
+
+const deps: ActivityDeps = {
+  db: openDb(process.env.KILL_TEST_DB),
+  model: slowMockModel,
+  modelName: 'mock-model',
+  fetch: fixtureFetch(),
+  now: () => NOW,
+  dataDir: process.env.KILL_TEST_DATA_DIR,
+  editionTimeZone: 'America/Toronto',
+  maxItemAgeHours: 24 * 365 * 10,
+  maxItemsPerFeed: 30,
+};
+
+const acts = createActivities(deps);
+const logged: Record<string, (...args: never[]) => Promise<unknown>> = {};
+for (const [name, fn] of Object.entries(acts)) {
+  logged[name] = async (...args: never[]) => {
+    appendFileSync(logFile, `${new Date().toISOString()} ${name} ${JSON.stringify(args)}\n`);
+    return (fn as (...a: never[]) => Promise<unknown>)(...args);
+  };
+}
+const { summarizeStory, ...newsroomActivities } = logged;
+
+const connection = await NativeConnection.connect({ address: process.env.TEMPORAL_ADDRESS ?? 'localhost:7233' });
+const newsroom = await Worker.create({
+  connection,
+  taskQueue: TASK_QUEUE,
+  workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)),
+  activities: newsroomActivities,
+});
+const llmWorker = await Worker.create({
+  connection,
+  taskQueue: LLM_TASK_QUEUE,
+  activities: { summarizeStory },
+  maxConcurrentActivityTaskExecutions: 1,
+});
+appendFileSync(logFile, `${new Date().toISOString()} WORKER_READY\n`);
+await Promise.all([newsroom.run(), llmWorker.run()]);
