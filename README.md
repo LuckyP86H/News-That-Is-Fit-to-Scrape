@@ -32,8 +32,11 @@ The foundation of an AI-first news site in English and Mandarin, built to learn 
   - write a bilingual summary of a story with a local LLM, sending heartbeats while it generates;
   - render an edition as Markdown, JSON and RSS, and publish it at most once per date.
 - A Temporal worker that hosts those activities, plus a placeholder `ping` workflow that proves the worker, bundler and client are wired up.
+- **Step 4 (this branch): the `dailyEditionWorkflow`** — fetches all feeds in parallel (a broken feed is recorded as missing, not fatal), clusters stories, summarizes them on a separate one-at-a-time `llm` task queue, renders and publishes the edition exactly once per date. A story whose summary keeps failing is skipped; the edition still publishes.
+- **Step 4: a key-vocabulary list per story** (the v1 learning feature): 3–5 English terms per story, each with a short English definition and a Chinese gloss, produced by the same `summarizeStory` call and printed in the Markdown and JSON editions.
+- **Step 4: a scripted kill test** (`pnpm kill-test`): starts an edition, SIGKILLs the worker mid-summary, waits past the heartbeat timeout, restarts it, and asserts no finished work was redone and the edition was published exactly once. A replay test replays the first real edition's recorded history in CI.
 
-**Not built yet:** the workflow that runs a whole edition, the daily schedule, the approval step, the web UI, and audio. The roadmap is in [`plan.md`](plan.md).
+**Not built yet:** the daily schedule, the approval step, the web UI, and audio. The roadmap is in [`plan.md`](plan.md).
 
 **Known limits:** the local model sometimes states things the source doesn't say, and story grouping only compares headlines. Both are tracked in `plan.md`.
 
@@ -65,6 +68,17 @@ temporal server start-dev      # another terminal; Web UI at http://localhost:82
 temporal config set --profile local --prop address --value localhost:7233
 pnpm --filter @newsroom/worker start
 temporal workflow execute --type ping --task-queue newsroom --input '"hello"'
+```
+
+Run a whole edition (Step 4):
+
+```sh
+pnpm --filter @newsroom/worker start   # one terminal: the newsroom + llm workers
+pnpm --filter @newsroom/worker start-edition            # another terminal: today's edition
+pnpm --filter @newsroom/worker start-edition 2026-11-22 # or a specific date
+# The workflow ID is edition-<date>, so a second concurrent run for the same date is refused.
+# The published edition lands in .data/published/<date>.md
+pnpm kill-test                 # the crash-and-resume proof (needs the dev server, no LLM)
 ```
 
 Check the activities against the real world (live feeds and the local model, about 20 seconds):
