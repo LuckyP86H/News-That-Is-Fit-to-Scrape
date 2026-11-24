@@ -246,4 +246,188 @@ describe('dailyEditionWorkflow approval (Step 5)', () => {
       await run.shutdown();
     }
   });
+
+  test('approve after reject is refused; decision stays rejected and nothing publishes', async () => {
+    const deps = testDeps();
+    let publishCalls = 0;
+    const run = await startEdition(
+      deps,
+      'edition-approval-test-approve-after-reject',
+      { editionDate: '2026-11-22', approval: 'required', approvalTimeout: '2 hours' },
+      (acts) => ({
+        ...acts,
+        publishEdition: async (input: { editionDate: string }) => {
+          publishCalls++;
+          return acts.publishEdition(input);
+        },
+      }),
+    );
+    try {
+      await waitForStage(run.handle, 'awaiting-approval');
+      await run.handle.executeUpdate(rejectUpdate, { args: ['not today'] });
+      const result = await run.handle.result();
+      expect(result.stage).toBe('rejected');
+      expect(result.decision).toBe('rejected');
+      expect(publishCalls).toBe(0);
+      await expectUpdateRefused(
+        run.handle.executeUpdate(approveUpdate),
+        /not awaiting approval|already completed|not found/i,
+      );
+      expect(publishCalls).toBe(0);
+      expect(result.decision).toBe('rejected');
+    } finally {
+      await run.shutdown();
+    }
+  });
+
+  test('reject after approve is refused; decision stays approved and publish stays exactly once', async () => {
+    const deps = testDeps();
+    let publishCalls = 0;
+    const run = await startEdition(
+      deps,
+      'edition-approval-test-reject-after-approve',
+      { editionDate: '2026-11-22', approval: 'required', approvalTimeout: '2 hours' },
+      (acts) => ({
+        ...acts,
+        publishEdition: async (input: { editionDate: string }) => {
+          publishCalls++;
+          return acts.publishEdition(input);
+        },
+      }),
+    );
+    try {
+      await waitForStage(run.handle, 'awaiting-approval');
+      await run.handle.executeUpdate(approveUpdate);
+      const result = await run.handle.result();
+      expect(result.stage).toBe('published');
+      expect(result.decision).toBe('approved');
+      expect(publishCalls).toBe(1);
+      await expectUpdateRefused(
+        run.handle.executeUpdate(rejectUpdate, { args: ['too late'] }),
+        /not awaiting approval|already completed|not found/i,
+      );
+      expect(publishCalls).toBe(1);
+      expect(result.decision).toBe('approved');
+    } finally {
+      await run.shutdown();
+    }
+  });
+
+  test('approve after timeout auto-publish is refused; publish stays exactly once', async () => {
+    const deps = testDeps();
+    let publishCalls = 0;
+    const run = await startEdition(
+      deps,
+      'edition-approval-test-approve-after-timeout',
+      { editionDate: '2026-11-22', approval: 'required', approvalTimeout: '5 seconds' },
+      (acts) => ({
+        ...acts,
+        publishEdition: async (input: { editionDate: string }) => {
+          publishCalls++;
+          return acts.publishEdition(input);
+        },
+      }),
+    );
+    try {
+      const result = await run.handle.result();
+      expect(result.stage).toBe('published');
+      expect(result.decision).toBe('approved');
+      expect(publishCalls).toBe(1);
+      await expectUpdateRefused(
+        run.handle.executeUpdate(approveUpdate),
+        /not awaiting approval|already completed|not found/i,
+      );
+      expect(publishCalls).toBe(1);
+    } finally {
+      await run.shutdown();
+    }
+  });
+
+  test('reject after timeout auto-publish is refused; publish stays exactly once', async () => {
+    const deps = testDeps();
+    let publishCalls = 0;
+    const run = await startEdition(
+      deps,
+      'edition-approval-test-reject-after-timeout',
+      { editionDate: '2026-11-22', approval: 'required', approvalTimeout: '5 seconds' },
+      (acts) => ({
+        ...acts,
+        publishEdition: async (input: { editionDate: string }) => {
+          publishCalls++;
+          return acts.publishEdition(input);
+        },
+      }),
+    );
+    try {
+      const result = await run.handle.result();
+      expect(result.stage).toBe('published');
+      expect(result.decision).toBe('approved');
+      expect(publishCalls).toBe(1);
+      await expectUpdateRefused(
+        run.handle.executeUpdate(rejectUpdate, { args: ['too late'] }),
+        /not awaiting approval|already completed|not found/i,
+      );
+      expect(publishCalls).toBe(1);
+    } finally {
+      await run.shutdown();
+    }
+  });
+
+  test('malformed update arguments are refused and leave the edition awaiting approval', async () => {
+    const deps = testDeps();
+    let publishCalls = 0;
+    const run = await startEdition(
+      deps,
+      'edition-approval-test-malformed',
+      { editionDate: '2026-11-22', approval: 'required', approvalTimeout: '2 hours' },
+      (acts) => ({
+        ...acts,
+        publishEdition: async (input: { editionDate: string }) => {
+          publishCalls++;
+          return acts.publishEdition(input);
+        },
+      }),
+    );
+    try {
+      await waitForStage(run.handle, 'awaiting-approval');
+      // Raw handle: the typed client cannot express malformed arguments.
+      const raw = run.handle as unknown as {
+        executeUpdate: (update: unknown, options?: { args: unknown[] }) => Promise<unknown>;
+      };
+      await expectUpdateRefused(
+        raw.executeUpdate(rejectUpdate, { args: [] }),
+        /rejection reason must be a non-empty string/,
+      );
+      let progress = await run.handle.query(progressQuery);
+      expect(progress.stage).toBe('awaiting-approval');
+      expect(progress.decision).toBeUndefined();
+      await expectUpdateRefused(
+        raw.executeUpdate(rejectUpdate, { args: [123] }),
+        /rejection reason must be a non-empty string/,
+      );
+      progress = await run.handle.query(progressQuery);
+      expect(progress.stage).toBe('awaiting-approval');
+      expect(progress.decision).toBeUndefined();
+      await expectUpdateRefused(
+        raw.executeUpdate(rejectUpdate, { args: ['   '] }),
+        /rejection reason must be a non-empty string/,
+      );
+      progress = await run.handle.query(progressQuery);
+      expect(progress.stage).toBe('awaiting-approval');
+      expect(progress.decision).toBeUndefined();
+      await expectUpdateRefused(raw.executeUpdate(approveUpdate, { args: ['bogus'] }), /approve takes no arguments/);
+      progress = await run.handle.query(progressQuery);
+      expect(progress.stage).toBe('awaiting-approval');
+      expect(progress.decision).toBeUndefined();
+      expect(publishCalls).toBe(0);
+      // After the refused malformed updates, a well-formed approve still works exactly once.
+      await run.handle.executeUpdate(approveUpdate);
+      const result = await run.handle.result();
+      expect(result.stage).toBe('published');
+      expect(result.decision).toBe('approved');
+      expect(publishCalls).toBe(1);
+    } finally {
+      await run.shutdown();
+    }
+  });
 });
