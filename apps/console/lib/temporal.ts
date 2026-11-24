@@ -7,6 +7,7 @@ import {
   approveUpdate,
   type DailyEditionResult,
   DEFAULT_APPROVAL_TIMEOUT,
+  type EditionDate,
   type EditionProgress,
   editionWorkflowId,
   NEWSROOM_TASK_QUEUE,
@@ -60,7 +61,12 @@ function errorMessage(err: unknown): string {
  * (or nothing, if that date has no edition yet).
  */
 export async function getProgress(date: string): Promise<ProgressState> {
-  const editionDate = parseEditionDate(date);
+  let editionDate: EditionDate;
+  try {
+    editionDate = parseEditionDate(date);
+  } catch (err) {
+    return { kind: 'unreachable', error: errorMessage(err) };
+  }
   let client: Client;
   try {
     client = await temporalClient();
