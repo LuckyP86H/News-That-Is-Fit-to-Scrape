@@ -155,10 +155,15 @@ describe('dailyEditionWorkflow approval (Step 5)', () => {
       const result = await run.handle.result();
       expect(result.stage).toBe('rejected');
       expect(result.decision).toBe('rejected');
+      expect(result.rejectionReason).toBe('not today');
       expect(publishCalls).toBe(0);
       expect(existsSync(join(deps.dataDir, 'published', '2026-11-22.md'))).toBe(false);
+      // The rejection is persisted on the editions row (PR #16 review): before
+      // this fix the row stayed 'draft' forever and the reason lived only in
+      // the workflow result above.
       const [edition] = deps.db.select().from(schema.editions).all();
-      expect(edition?.status).toBe('draft');
+      expect(edition?.status).toBe('rejected');
+      expect(edition?.rejectionReason).toBe('not today');
     } finally {
       await run.shutdown();
     }
@@ -275,6 +280,10 @@ describe('dailyEditionWorkflow approval (Step 5)', () => {
       );
       expect(publishCalls).toBe(0);
       expect(result.decision).toBe('rejected');
+      // The refused approve did not disturb the persisted rejection.
+      const [edition] = deps.db.select().from(schema.editions).all();
+      expect(edition?.status).toBe('rejected');
+      expect(edition?.rejectionReason).toBe('not today');
     } finally {
       await run.shutdown();
     }

@@ -77,6 +77,8 @@ export const editions = sqliteTable('editions', {
   missingSources: text({ mode: 'json' }).$type<string[]>().notNull().default([]),
   storyCount: integer().notNull().default(0),
   publishedAt: text(),
+  /** Why the edition was rejected (the reject update's reason); null unless status is 'rejected'. */
+  rejectionReason: text(),
   updatedAt: text().notNull().default(now),
 });
 

@@ -26,7 +26,10 @@ export async function ping(message: string): Promise<string> {
 // Step 4 (plan Section 4.4): three activity proxies, each with its own options.
 // Step 5 adds the interaction pieces below: progress query, approve/reject updates, approval wait.
 const io = proxyActivities<
-  Pick<Activities, 'listSources' | 'resolveEditionDate' | 'clusterStories' | 'renderEdition' | 'publishEdition'>
+  Pick<
+    Activities,
+    'listSources' | 'resolveEditionDate' | 'clusterStories' | 'renderEdition' | 'publishEdition' | 'markEditionRejected'
+  >
 >({
   taskQueue: 'newsroom',
   startToCloseTimeout: '1 minute',
@@ -174,6 +177,12 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
     }
     if (decision === 'rejected') {
       state.stage = 'rejected';
+      // Persist the rejection (status + reason) on the editions row: without
+      // this the row stayed 'draft' forever and the reason lived only in the
+      // workflow result (PR #16 review). This call is unreachable for Step 4
+      // histories — it needs approval 'required' plus a reject update — so
+      // replay of the recorded history issues no new commands.
+      await io.markEditionRejected({ editionDate, reason: state.rejectionReason ?? '' });
       return { ...state, stage: 'rejected', storyCount: rendered.storyCount };
     }
   }
