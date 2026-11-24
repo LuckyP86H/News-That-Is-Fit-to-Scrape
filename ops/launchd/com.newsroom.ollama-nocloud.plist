@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Newsroom: keep Ollama's cloud models off across reboots (plan Steps 0 + 6).
+
+  Step 0 set OLLAMA_NO_CLOUD=1 with `launchctl setenv`, but that setting
+  does not survive a reboot. This one-shot agent re-applies it at every
+  login, so a `:cloud` model can never be used (and billed) by accident.
+  The Ollama app reads the variable when it starts; if Ollama was already
+  running when this agent first loads, quit and reopen the app once.
+
+  No placeholders: install as-is. See README, "Run it every morning".
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.newsroom.ollama-nocloud</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/launchctl</string>
+		<string>setenv</string>
+		<string>OLLAMA_NO_CLOUD</string>
+		<string>1</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+</dict>
+</plist>

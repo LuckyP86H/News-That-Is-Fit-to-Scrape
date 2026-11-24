@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Newsroom: the Temporal worker (plan Step 6).
+
+  Runs the worker process (both task queues: newsroom + llm) at login and
+  keeps it alive, so the daily schedule always has a worker to run editions.
+  Server availability and worker availability are different things: the
+  schedule lives on the server, but editions only run while a worker polls.
+
+  Template: replace __NODE24__ with the absolute path of nvm's Node 24
+  binary (e.g. ~/.nvm/versions/node/v24.22.3/bin/node — launchd has no nvm,
+  so the versioned binary path is spelled out) and __REPO__ with this repo's
+  absolute path before installing. See README, "Run it every morning".
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.newsroom.worker</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>__NODE24__</string>
+		<string>__REPO__/apps/worker/src/main.ts</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>__REPO__</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>TEMPORAL_PROFILE</key>
+		<string>local</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>StandardOutPath</key>
+	<string>__REPO__/.data/logs/worker.log</string>
+	<key>StandardErrorPath</key>
+	<string>__REPO__/.data/logs/worker.error.log</string>
+</dict>
+</plist>

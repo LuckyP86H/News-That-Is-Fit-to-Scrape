@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Newsroom: Temporal dev server, persistent (plan Step 6).
+
+  Runs the local dev server with a database file, so schedules and workflow
+  history survive restarts — unlike `temporal server start-dev` from a
+  terminal (in memory) or `brew services start temporal` (also in memory).
+
+  Template: replace __TEMPORAL__ with the Temporal CLI's absolute path
+  (`which temporal`, e.g. /opt/homebrew/bin/temporal) and __REPO__ with this
+  repo's absolute path before installing. See README, "Run it every morning".
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.newsroom.temporal-server</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>__TEMPORAL__</string>
+		<string>server</string>
+		<string>start-dev</string>
+		<string>--db-filename</string>
+		<string>__REPO__/.data/temporal.db</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>__REPO__</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>StandardOutPath</key>
+	<string>__REPO__/.data/logs/temporal-server.log</string>
+	<key>StandardErrorPath</key>
+	<string>__REPO__/.data/logs/temporal-server.error.log</string>
+</dict>
+</plist>
