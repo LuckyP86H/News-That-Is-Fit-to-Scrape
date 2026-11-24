@@ -12,7 +12,15 @@ import { testDeps } from './helpers.ts';
 
 let env: TestWorkflowEnvironment;
 beforeAll(async () => {
-  env = await TestWorkflowEnvironment.createTimeSkipping();
+  // createLocal (the real dev server), not createTimeSkipping: the Java
+  // time-skipping test server does not define the TemporalScheduledStartTime
+  // system search attribute, so a workflow cannot be started with it there
+  // ("search attribute TemporalScheduledStartTime is not defined", CI run
+  // 45431616447 on the first Step 6 head). Only a real server defines the
+  // attribute — the plan's Step 1 lesson: use createLocal for tests that
+  // need real-server behaviour. The other workflow test files keep
+  // createTimeSkipping; this file's subject is the one exception.
+  env = await TestWorkflowEnvironment.createLocal();
 });
 afterAll(async () => {
   await env?.teardown();
