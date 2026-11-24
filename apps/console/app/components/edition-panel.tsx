@@ -64,6 +64,10 @@ export default function EditionPanel({ date, initial }: { date: string; initial:
   const stage = stageLabel(state);
   const isRunning = state.kind === 'running';
   const isFinished = state.kind === 'finished';
+  // Approve/Reject are only accepted in awaiting-approval; anywhere else the
+  // workflow's validator refuses them, so the buttons stay disabled until
+  // then instead of offering a click that is guaranteed to fail (PR #16 nit).
+  const awaitingApproval = isRunning && progress?.stage === 'awaiting-approval';
 
   return (
     <section className="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
@@ -138,7 +142,7 @@ export default function EditionPanel({ date, initial }: { date: string; initial:
           <>
             <button
               type="button"
-              disabled={busy !== null}
+              disabled={busy !== null || !awaitingApproval}
               onClick={() => startTransition(() => void act('approve', approveAction))}
               className="rounded-full bg-green-600 px-5 py-2 text-sm font-medium text-white disabled:opacity-50"
             >
@@ -146,7 +150,7 @@ export default function EditionPanel({ date, initial }: { date: string; initial:
             </button>
             <button
               type="button"
-              disabled={busy !== null}
+              disabled={busy !== null || !awaitingApproval}
               onClick={() => startTransition(() => void act('reject', rejectAction))}
               className="rounded-full bg-red-600 px-5 py-2 text-sm font-medium text-white disabled:opacity-50"
             >
@@ -155,6 +159,14 @@ export default function EditionPanel({ date, initial }: { date: string; initial:
           </>
         )}
       </div>
+
+      {isRunning && !awaitingApproval && (
+        <p className="mt-3 text-sm text-zinc-600 dark:text-zinc-400">
+          Approve and Reject unlock at{' '}
+          <code className="rounded bg-zinc-100 px-1 dark:bg-zinc-800">awaiting-approval</code> — the edition is {stage}{' '}
+          right now, and the workflow would refuse an update.
+        </p>
+      )}
 
       {outcome && (
         <p
