@@ -17,6 +17,7 @@
     "typescript": "catalog:"
   },
   "dependencies": {
+    "@temporalio/workflow": "catalog:",
     "better-sqlite3": "catalog:",
     "drizzle-orm": "catalog:",
     "zod": "catalog:"
