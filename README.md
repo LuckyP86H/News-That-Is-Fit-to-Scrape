@@ -18,7 +18,7 @@ The foundation of an AI-first news site in English and Mandarin, built to learn 
 
 *Reader view — sample edition assembled from the repo's real feed fixtures + mock-model summaries; the Web UI itself is not built yet (Step 4 / Phase Two).*
 
-## Status: Phase One + Steps 4–5
+## Status: Phase One + Steps 4–6
 
 **Where it's heading:** every morning, collect AI news from RSS feeds, merge duplicate articles into stories, have an LLM write a short English and Chinese summary of each story, wait for approval, and publish the edition. Each step will run inside a durable Temporal workflow, so a crashed worker picks up where it stopped.
 
@@ -36,12 +36,17 @@ The foundation of an AI-first news site in English and Mandarin, built to learn 
 - **Step 4: a key-vocabulary list per story** (the v1 learning feature): 3–5 English terms per story, each with a short English definition and a Chinese gloss, produced by the same `summarizeStory` call and printed in the Markdown and JSON editions.
 - **Step 4: a scripted kill test** (`pnpm kill-test`): starts an edition, SIGKILLs the worker mid-summary, waits past the heartbeat timeout, restarts it, and asserts no finished work was redone and the edition was published exactly once. A replay test replays the first real edition's recorded history in CI.
 - **Step 5: approval through a web console** (`apps/console`, Next.js): the workflow reports progress through a query and waits between rendering and publishing for an approve/reject update, whose validators refuse any decision that doesn't arrive in the `awaiting-approval` stage. If nobody decides within the approval timeout (2 hours by default), the edition auto-publishes. The console shows today's stage and story progress live, and its Approve/Reject buttons send those updates; a rejected edition is not published.
+- **Step 6: a daily schedule** (Temporal Schedules): a schedule starts the edition workflow every morning at 06:30 America/Toronto, with overlap SKIP and a 12-hour catch-up window, so an edition still runs when the Mac wakes late. The workflow dates itself from the schedule's scheduled start time (`TemporalScheduledStartTime`), never from when it happens to run — a backfill over a past window produces that past date's edition. The schedule is created by an idempotent script (`pnpm schedule:upsert`), the local dev server persists to a database file, and LaunchAgent templates under `ops/launchd/` keep the server and worker running at login.
 
-**Not built yet:** the daily schedule and audio. The roadmap is in [`plan.md`](plan.md).
+**Not built yet:** audio, and Temporal Cloud (Step 7). The roadmap is in [`plan.md`](plan.md).
 
 **Known limits:** the local model sometimes states things the source doesn't say, and story grouping only compares headlines. Both are tracked in `plan.md`.
 
-## See it work (Steps 4–5)
+## See it work (Steps 4–6)
+
+![The daily schedule and a backfill: the schedule's description (06:30 America/Toronto, next runs listed), a backfill over a past morning, and the published edition carrying that past date](docs/morning-schedule.gif)
+
+*The daily schedule plus a backfill (Step 6) — recorded with VHS from the real system: the `daily-edition` schedule (06:30 America/Toronto), a backfill over the 2026-11-19 slot, and `.data/published/2026-11-19.md` — the past date's edition, produced on 2026-11-24. Re-record with `pnpm gifs` (see `scripts/gifs/record.sh`).*
 
 ![Approve an edition in the console: the progress bar moves while summaries are written, the edition reaches awaiting-approval, Approve is clicked, and the published edition opens](docs/approve-edition.gif)
 
@@ -108,6 +113,54 @@ pnpm --filter @newsroom/console dev    # another terminal: http://localhost:3000
 pnpm --filter @newsroom/worker start-edition -- --require-approval   # CLI equivalent
 ```
 
+Run it every morning (Step 6):
+
+```sh
+# 1. A persistent dev server (replaces any in-memory one on ports 7233/8233).
+#    The database file is what makes schedules and history survive restarts —
+#    do NOT use `brew services start temporal`, which runs in memory.
+temporal server start-dev --db-filename .data/temporal.db
+
+# 2. The worker (another terminal):
+pnpm --filter @newsroom/worker start
+
+# 3. Create the daily schedule (idempotent — re-running updates it):
+pnpm schedule:upsert
+#    daily-edition: 06:30 America/Toronto, overlap SKIP, 12-hour catch-up
+#    window, approval 'auto' — unattended runs publish on their own, dated
+#    from the scheduled start time, so a late wake or a backfill still
+#    produces the right date's edition.
+
+# Backfill a past morning (the edition carries the past date, not today's):
+temporal schedule backfill --schedule-id daily-edition \
+  --start-time 2026-11-19T11:30:00Z --end-time 2026-11-19T12:30:00Z   # 06:30 EST that day
+```
+
+Keep it running at login (macOS LaunchAgents, templates in `ops/launchd/`):
+
+> **Owner action — install these on your Mac; they are not installed for you.**
+> The server and worker agents use `KeepAlive` and log to `.data/logs/`; the
+> third re-applies `OLLAMA_NO_CLOUD=1` at every login (the Step 0 setting
+> does not survive a reboot on its own).
+
+```sh
+mkdir -p .data/logs ~/Library/LaunchAgents
+# Fill in the templates' placeholders first:
+#   __REPO__     — this repo's absolute path
+#   __TEMPORAL__ — `which temporal` (e.g. /opt/homebrew/bin/temporal)
+#   __NODE24__   — nvm's Node 24 binary (e.g. ~/.nvm/versions/node/v24.22.3/bin/node)
+sed -e "s|__REPO__|$PWD|g" -e "s|__TEMPORAL__|$(which temporal)|g" \
+  ops/launchd/com.newsroom.temporal-server.plist > ~/Library/LaunchAgents/com.newsroom.temporal-server.plist
+sed -e "s|__REPO__|$PWD|g" -e "s|__NODE24__|$HOME/.nvm/versions/node/v24.22.3/bin/node|g" \
+  ops/launchd/com.newsroom.worker.plist > ~/Library/LaunchAgents/com.newsroom.worker.plist
+cp ops/launchd/com.newsroom.ollama-nocloud.plist ~/Library/LaunchAgents/   # no placeholders
+launchctl load ~/Library/LaunchAgents/com.newsroom.temporal-server.plist
+launchctl load ~/Library/LaunchAgents/com.newsroom.worker.plist
+launchctl load ~/Library/LaunchAgents/com.newsroom.ollama-nocloud.plist
+# If Ollama was already running, quit and reopen it once so it picks up
+# OLLAMA_NO_CLOUD. Then create the schedule as in step 3 above.
+```
+
 Check the activities against the real world (live feeds and the local model, about 20 seconds):
 
 ```sh
@@ -119,7 +172,7 @@ It prints a two-story bilingual edition. The test writes to a temporary folder, 
 
 ## Good to know
 
-- **Local data** lives in `.data/` (gitignored): the SQLite database and generated editions.
+- **Local data** lives in `.data/` (gitignored): the SQLite database, the Temporal dev server's database file (`temporal.db`, Step 6), logs, and generated editions.
 - **Database changes:** edit `packages/core/src/db/schema.ts`, then run `pnpm --filter @newsroom/core db:generate` to create a migration. Migrations apply automatically when the database is opened.
 - **Workflow code is restricted.** Files under `apps/worker/src/workflows/` can't import Node APIs, the database or LLM libraries; Biome enforces this. Temporal replays workflow code, so side effects belong in activities.
 - **Test feeds** in `apps/worker/test/fixtures/` are real feeds trimmed to three items each.
