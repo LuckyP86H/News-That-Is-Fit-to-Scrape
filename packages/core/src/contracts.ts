@@ -86,6 +86,39 @@ export function parseApprovalTimeoutMs(value: string): number {
   return Math.round(amount * factor);
 }
 
+/** The approval modes a workflow input may carry; anything else is refused (see below). */
+export const APPROVAL_MODES: readonly ApprovalMode[] = ['required', 'auto'];
+
+/**
+ * Validates a workflow input's approval fields, purely and deterministically,
+ * so both the workflow (at its very top, before the first await) and the
+ * start-edition CLI (at parse time, before anything is started) refuse bad
+ * values with the same errors (PR #16 review). Before this check, an
+ * unrecognized `approval` value silently behaved as 'auto' — the
+ * `(input.approval ?? 'auto') === 'required'` test is false for any other
+ * string — and an invalid `approvalTimeout` only surfaced when the approval
+ * wait was reached, after the whole edition had rendered.
+ *
+ * Replay safety: an ABSENT `approval` (the Step 4 histories carry only
+ * `{ editionDate }`) is valid and still defaults to 'auto', and an absent
+ * `approvalTimeout` is valid; only present-but-invalid values throw. The
+ * check issues no Temporal commands, so replaying a recorded history is
+ * unaffected.
+ */
+export function validateDailyEditionInput(input: DailyEditionInput): void {
+  if (input.approval !== undefined && !APPROVAL_MODES.includes(input.approval)) {
+    throw new Error(`Invalid approval mode "${input.approval}" (expected 'required' or 'auto')`);
+  }
+  if (input.approvalTimeout !== undefined) {
+    if (typeof input.approvalTimeout !== 'string') {
+      throw new Error(
+        `Invalid approval timeout "${input.approvalTimeout}" (examples: '2 hours', '30 minutes', '5 seconds')`,
+      );
+    }
+    parseApprovalTimeoutMs(input.approvalTimeout);
+  }
+}
+
 /** Task queue the edition workflow runs on (mirrors apps/worker's queues.ts, which the console must not import). */
 export const NEWSROOM_TASK_QUEUE = 'newsroom';
 

@@ -10,6 +10,7 @@ import {
   parseApprovalTimeoutMs,
   progressQuery,
   rejectUpdate,
+  validateDailyEditionInput,
 } from '@newsroom/core';
 import { condition, proxyActivities, setHandler } from '@temporalio/workflow';
 import type { Activities } from '../activities/index.ts';
@@ -66,6 +67,12 @@ const llm = proxyActivities<Pick<Activities, 'summarizeStory'>>({
  * which is what keeps the recorded Step 4 history replayable.
  */
 export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promise<DailyEditionResult> {
+  // Validate the approval inputs before anything else (PR #16 review): an
+  // unrecognized approval value must be refused here, not silently treated
+  // as 'auto', and an invalid approvalTimeout must fail now, not after the
+  // edition has rendered. Pure and command-free, and absent fields stay
+  // valid — the Step 4 history (only `{ editionDate }`) replays unchanged.
+  validateDailyEditionInput(input);
   const state: EditionProgress = {
     editionDate: input.editionDate ?? '',
     stage: 'starting',

@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'vitest';
-import { DEFAULT_APPROVAL_TIMEOUT, parseApprovalTimeoutMs } from '../src/contracts.ts';
+import {
+  type DailyEditionInput,
+  DEFAULT_APPROVAL_TIMEOUT,
+  parseApprovalTimeoutMs,
+  validateDailyEditionInput,
+} from '../src/contracts.ts';
 
 describe('parseApprovalTimeoutMs', () => {
   test('parses the units the plan uses', () => {
@@ -17,5 +22,34 @@ describe('parseApprovalTimeoutMs', () => {
     expect(() => parseApprovalTimeoutMs('0 seconds')).toThrow(/Invalid approval timeout/);
     expect(() => parseApprovalTimeoutMs('3 fortnights')).toThrow(/Invalid approval timeout/);
     expect(() => parseApprovalTimeoutMs('')).toThrow(/Invalid approval timeout/);
+  });
+});
+
+describe('validateDailyEditionInput (Step 5 fix round: approval inputs validated early)', () => {
+  test('absent approval fields are valid — the Step 4 history shape', () => {
+    expect(() => validateDailyEditionInput({})).not.toThrow();
+    expect(() => validateDailyEditionInput({ editionDate: '2026-11-22' })).not.toThrow();
+  });
+
+  test('both real approval modes and a valid timeout pass', () => {
+    expect(() => validateDailyEditionInput({ approval: 'required', approvalTimeout: '2 hours' })).not.toThrow();
+    expect(() => validateDailyEditionInput({ approval: 'auto' })).not.toThrow();
+    expect(() => validateDailyEditionInput({ approvalTimeout: '45 seconds' })).not.toThrow();
+  });
+
+  test('an unrecognized approval value is refused, not treated as auto', () => {
+    const bogus = { approval: 'whenever' } as unknown as DailyEditionInput;
+    expect(() => validateDailyEditionInput(bogus)).toThrow(/Invalid approval mode "whenever"/);
+    const numeric = { approval: 42 } as unknown as DailyEditionInput;
+    expect(() => validateDailyEditionInput(numeric)).toThrow(/Invalid approval mode/);
+  });
+
+  test('a present-but-invalid approvalTimeout is refused', () => {
+    expect(() => validateDailyEditionInput({ approval: 'required', approvalTimeout: 'a while' })).toThrow(
+      /Invalid approval timeout/,
+    );
+    expect(() => validateDailyEditionInput({ approvalTimeout: '0 seconds' })).toThrow(/Invalid approval timeout/);
+    const numeric = { approvalTimeout: 5000 } as unknown as DailyEditionInput;
+    expect(() => validateDailyEditionInput(numeric)).toThrow(/Invalid approval timeout/);
   });
 });
