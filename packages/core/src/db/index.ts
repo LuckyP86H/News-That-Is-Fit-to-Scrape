@@ -1,19 +1,44 @@
 // Database access for activities and the console. Node-only: never import this from workflow code.
-import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { existsSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import Database from 'better-sqlite3';
+import { and, asc, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import type { RenderedStory } from '../render.ts';
+import { PROMPT_VERSION } from '../summary.ts';
 import * as schema from './schema.ts';
 
 export * as schema from './schema.ts';
 export type Db = ReturnType<typeof openDb>;
 
+/**
+ * The workspace root, found by walking up from the process working directory to
+ * `pnpm-workspace.yaml`. Paths are resolved from here — not from `import.meta.url` —
+ * because Next.js's bundler treats `new URL('./relative', import.meta.url)` in this
+ * module as a build-time asset and fails on directories, and a bundled module's URL
+ * would not point at the source tree anyway. Every entry point (worker, tests,
+ * console) runs with its working directory inside the workspace, so the walk works
+ * for all of them. `NEWSROOM_DATA_DIR` overrides the data directory outright.
+ */
+function findWorkspaceRoot(): string {
+  let dir = process.cwd();
+  while (!existsSync(join(dir, 'pnpm-workspace.yaml'))) {
+    const parent = dirname(dir);
+    if (parent === dir) return process.cwd();
+    dir = parent;
+  }
+  return dir;
+}
+
+const WORKSPACE_ROOT = findWorkspaceRoot();
+
 /** Repo-root .data/ directory (gitignored): SQLite file, generated editions, logs. */
-export const DATA_DIR = fileURLToPath(new URL('../../../../.data/', import.meta.url));
+export const DATA_DIR = process.env.NEWSROOM_DATA_DIR
+  ? `${process.env.NEWSROOM_DATA_DIR}/`
+  : `${join(WORKSPACE_ROOT, '.data')}/`;
 export const DEFAULT_DB_PATH = process.env.NEWSROOM_DB ?? `${DATA_DIR}newsroom.db`;
-const MIGRATIONS = fileURLToPath(new URL('../../drizzle', import.meta.url));
+const MIGRATIONS = join(WORKSPACE_ROOT, 'packages', 'core', 'drizzle');
 
 /** Opens (and migrates) the newsroom database. Use ':memory:' in tests. */
 export function openDb(path: string = DEFAULT_DB_PATH) {
@@ -24,4 +49,39 @@ export function openDb(path: string = DEFAULT_DB_PATH) {
   const db = drizzle({ client: sqlite, schema });
   migrate(db, { migrationsFolder: MIGRATIONS });
   return db;
+}
+
+/**
+ * The stories of one edition that have a summary at the current prompt version,
+ * with their sources — the read the edition renderer and the console both need.
+ * Stories without a summary are left out (a failed summary is not fatal).
+ */
+export function getEditionStories(db: Db, editionDate: string): RenderedStory[] {
+  const rows = db
+    .select({
+      storyId: schema.stories.id,
+      headlineEn: schema.summaries.headlineEn,
+      summaryEn: schema.summaries.summaryEn,
+      headlineZh: schema.summaries.headlineZh,
+      summaryZh: schema.summaries.summaryZh,
+      vocabulary: schema.summaries.vocabulary,
+    })
+    .from(schema.stories)
+    .innerJoin(
+      schema.summaries,
+      and(eq(schema.summaries.storyId, schema.stories.id), eq(schema.summaries.promptVersion, PROMPT_VERSION)),
+    )
+    .where(eq(schema.stories.editionDate, editionDate))
+    .orderBy(asc(schema.stories.id))
+    .all();
+  return rows.map(({ storyId, ...summary }) => ({
+    ...summary,
+    sources: db
+      .select({ name: schema.sources.name, url: schema.articles.canonicalUrl })
+      .from(schema.storyArticles)
+      .innerJoin(schema.articles, eq(schema.articles.id, schema.storyArticles.articleId))
+      .innerJoin(schema.sources, eq(schema.sources.id, schema.articles.sourceId))
+      .where(eq(schema.storyArticles.storyId, storyId))
+      .all(),
+  }));
 }

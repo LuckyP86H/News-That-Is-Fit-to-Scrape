@@ -1,9 +1,9 @@
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PROMPT_VERSION, type RenderedStory, renderEditionMarkdown } from '@newsroom/core';
-import { schema } from '@newsroom/core/db';
+import { renderEditionMarkdown } from '@newsroom/core';
+import { getEditionStories, schema } from '@newsroom/core/db';
 import { ApplicationFailure } from '@temporalio/activity';
-import { and, asc, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { generateRssFeed } from 'feedsmith';
 import type { ActivityDeps } from './deps.ts';
 
@@ -19,35 +19,8 @@ export function editionActivities(deps: ActivityDeps) {
   const editionsDir = join(deps.dataDir, 'editions');
   const publishedDir = join(deps.dataDir, 'published');
 
-  function loadStories(editionDate: string): RenderedStory[] {
-    const rows = db
-      .select({
-        storyId: schema.stories.id,
-        headlineEn: schema.summaries.headlineEn,
-        summaryEn: schema.summaries.summaryEn,
-        headlineZh: schema.summaries.headlineZh,
-        summaryZh: schema.summaries.summaryZh,
-        vocabulary: schema.summaries.vocabulary,
-      })
-      .from(schema.stories)
-      .innerJoin(
-        schema.summaries,
-        and(eq(schema.summaries.storyId, schema.stories.id), eq(schema.summaries.promptVersion, PROMPT_VERSION)),
-      )
-      .where(eq(schema.stories.editionDate, editionDate))
-      .orderBy(asc(schema.stories.id))
-      .all();
-    return rows.map(({ storyId, ...summary }) => ({
-      ...summary,
-      sources: db
-        .select({ name: schema.sources.name, url: schema.articles.canonicalUrl })
-        .from(schema.storyArticles)
-        .innerJoin(schema.articles, eq(schema.articles.id, schema.storyArticles.articleId))
-        .innerJoin(schema.sources, eq(schema.sources.id, schema.articles.sourceId))
-        .where(eq(schema.storyArticles.storyId, storyId))
-        .all(),
-    }));
-  }
+  // The story read is shared with the console: getEditionStories in @newsroom/core/db.
+  const loadStories = (editionDate: string) => getEditionStories(db, editionDate);
 
   return {
     /** Today's date in the edition time zone. Step 6 replaces this with the schedule's scheduled time. */
