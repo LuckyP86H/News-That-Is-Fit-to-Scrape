@@ -55,6 +55,11 @@ export const GOOD_SUMMARY = JSON.stringify({
   summaryEn: 'Nvidia reported record quarterly revenue driven by demand for AI chips.',
   headlineZh: '英伟达营收创纪录',
   summaryZh: '英伟达公布创纪录的季度营收，主要受 AI 芯片需求推动。',
+  vocabulary: [
+    { term: 'revenue', definitionEn: 'Money a company earns from its business', glossZh: '营收' },
+    { term: 'quarterly', definitionEn: 'Happening every three months', glossZh: '每季度的' },
+    { term: 'demand', definitionEn: 'How much people want to buy something', glossZh: '需求' },
+  ],
 });
 
 export function testDeps(overrides: Partial<ActivityDeps> = {}): ActivityDeps {

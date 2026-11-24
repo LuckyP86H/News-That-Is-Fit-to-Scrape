@@ -18,6 +18,7 @@ function buildPrompt(articles: { title: string; excerpt: string; source: string 
     'You write a daily AI news digest in English and Simplified Chinese.',
     'Summarize the story below. Use only facts stated in the sources; do not add opinions, predictions or background knowledge.',
     'If the sources disagree, say so briefly.',
+    'Also list 3-5 vocabulary items: key English terms that appear in the sources, each with a short English definition and a Chinese gloss. Do not translate brand or product names in the Chinese text; keep them in English.',
     '',
     sources,
   ].join('\n');

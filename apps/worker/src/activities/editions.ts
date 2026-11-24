@@ -27,6 +27,7 @@ export function editionActivities(deps: ActivityDeps) {
         summaryEn: schema.summaries.summaryEn,
         headlineZh: schema.summaries.headlineZh,
         summaryZh: schema.summaries.summaryZh,
+        vocabulary: schema.summaries.vocabulary,
       })
       .from(schema.stories)
       .innerJoin(

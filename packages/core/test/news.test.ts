@@ -97,11 +97,18 @@ describe('renderEditionMarkdown', () => {
           summaryEn: 'Summary.',
           headlineZh: '标题',
           summaryZh: '摘要。',
+          vocabulary: [
+            { term: 'revenue', definitionEn: 'Money earned by a company', glossZh: '营收' },
+            { term: 'demand', definitionEn: 'Desire to buy', glossZh: '需求' },
+            { term: 'quarterly', definitionEn: 'Every three months', glossZh: '每季度的' },
+          ],
           sources: [{ name: 'The Verge AI', url: 'https://theverge.com/x' }],
         },
       ],
     });
     expect(md).toContain('## 1. Headline');
+    expect(md).toContain('**Vocabulary · 词汇**');
+    expect(md).toContain('- **revenue** — Money earned by a company · 营收');
     expect(md).toContain('**标题**');
     expect(md).toContain('[The Verge AI](https://theverge.com/x)');
     expect(md).toContain('Unavailable today: qbitai');
