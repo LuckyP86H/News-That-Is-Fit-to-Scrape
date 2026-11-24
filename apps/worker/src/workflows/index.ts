@@ -12,7 +12,7 @@ import {
   rejectUpdate,
   validateDailyEditionInput,
 } from '@newsroom/core';
-import { condition, proxyActivities, setHandler } from '@temporalio/workflow';
+import { ApplicationFailure, condition, proxyActivities, setHandler } from '@temporalio/workflow';
 import type { Activities } from '../activities/index.ts';
 
 export type { DailyEditionInput, DailyEditionResult } from '@newsroom/core';
@@ -72,7 +72,17 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
   // as 'auto', and an invalid approvalTimeout must fail now, not after the
   // edition has rendered. Pure and command-free, and absent fields stay
   // valid — the Step 4 history (only `{ editionDate }`) replays unchanged.
-  validateDailyEditionInput(input);
+  // The refusal is rethrown as a non-retryable ApplicationFailure: a plain
+  // error escaping a workflow is a workflow *task* failure, which Temporal
+  // retries forever — the run would wedge, not fail (proven by the fix
+  // round's first local run of the tests below, which timed out instead of
+  // failing). An ApplicationFailure ends the run as failed, with the
+  // validator's message as the cause the client sees.
+  try {
+    validateDailyEditionInput(input);
+  } catch (err) {
+    throw ApplicationFailure.nonRetryable(err instanceof Error ? err.message : String(err), 'InvalidDailyEditionInput');
+  }
   const state: EditionProgress = {
     editionDate: input.editionDate ?? '',
     stage: 'starting',
