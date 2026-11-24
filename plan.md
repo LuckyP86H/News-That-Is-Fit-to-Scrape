@@ -1,9 +1,9 @@
 # News-That-Is-Fit-to-Scrape: plan and handoff
 
-**Updated:** 2026-11-23.
+**Updated:** 2026-11-24.
 **Where it's heading:** an AI-first news site that works well in English and Mandarin, grown out of this repo's 2019 news app.
 **How it gets there:** by learning Temporal hands-on, one verified step at a time.
-**Where it stands:** Phase One, the TypeScript foundation (Steps 0–3), is built, committed and its GitHub Actions checks pass. Pull request #14 was approved in review round 3 and merged into `master` on 2026-11-22 at the owner's call, closing Phase One. Step 4 — the daily edition workflow and the v1 vocabulary feature — is built on branch `step-4-edition-workflow` and is in review as pull request #15. One deployment check is failing — the Cloudflare Workers Builds check, for reasons recorded in Section 0.2; it is not a code failure. Section 0 has the exact state and the next actions. The state was independently re-verified in the takeover review of 2026-11-22 (Section 0.2, last rows).
+**Where it stands:** Phase One, the TypeScript foundation (Steps 0–3), is built, committed and its GitHub Actions checks pass. Pull request #14 was approved in review round 3 and merged into `master` on 2026-11-22 at the owner's call, closing Phase One. Step 4 — the daily edition workflow and the v1 vocabulary feature — was merged into `master` on 2026-11-24 (pull request #15, merge commit `5fe3a8f`). Step 5 — progress, approval and the console — is built on branch `step-5-console-approval` and is in review as draft pull request #16. One deployment check is failing — the Cloudflare Workers Builds check, for reasons recorded in Section 0.2; it is not a code failure. Section 0 has the exact state and the next actions. The state was independently re-verified in the takeover review of 2026-11-22 (Section 0.2, last rows).
 **Cost rule:** $0 by default. On 2026-11-22 the owner relaxed the old zero-cost constraint: paid experiments are allowed, but only after the owner approves each one. Nothing paid has been started (Sections 6 and 7).
 
 A fact is stated plainly only where it was checked, and each results table says how. Assumptions and unverified items are marked **(verify in Step N)** or listed in Section 6.
@@ -62,7 +62,8 @@ Why pause here and not after Step 4:
 | Independent re-verification (takeover review) | Done, read-only, 2026-11-22 | Repository tree (88 entries, zero `.js` files), commit list, pull request and check runs read through the GitHub API; the branch's `plan.md` was byte-identical to the copy this review started from (sha256 `ce60ca5d…`) at review time; it has since been revised (`6d506db`, review round 1 and its follow-up). Code inspected statically. `pnpm check` was **not** re-run in the review environment, and the opt-in live test was not re-run (it needs Ollama on the owner's Mac); both rest on the Mac records above and, for the test suite, on the CI runs on the exact head commit. |
 | Review rounds 1-3 (lil-b-luv-coding) | **Approved** in round 3; merged (W4) | README images use relative paths; `listSources` deactivates sources dropped from the code list; `summarizeStory` saves the summary before reading token usage; feed text decodes numeric entities; unused `@temporalio/client` and `zod` removed from the worker. Two new tests (37 in all). A follow-up commit the same day deleted `docs/plan.zip` and made a missing edition draft fail non-retryably (`EditionNotRendered`); Markdown escaping of model output is recorded in 0.4 and deferred to Step 4. Round 2 found the fix-round texts overstated the CI history; the owner's correction commit and the round-3 approval closed the review |
 | Merge into `master` | **Done:** PR #14 merged 2026-11-22 (see the Pull request row above) | GitHub API, 2026-11-22 |
-| Step 4 (edition workflow + vocabulary) | Built on branch `step-4-edition-workflow`; **in review as PR #15** | PR #15 and the Step 4 results table in Section 5: the first real edition (2026-11-22) produced 20 stories / 20 summaries with `missingSources` empty, over 191 history events in 10m 21s; `llm_calls` averaged 30,766 ms/story (min 20,379 / max 40,538); the kill test passed ×3 with the completeness re-run at 20 == 20 == 20; the test suite stands at 56 passed + 1 skipped |
+| Step 4 (edition workflow + vocabulary) | **Merged:** PR #15 into `master` 2026-11-24 (merge commit `5fe3a8f`) | PR #15 and the Step 4 results table in Section 5: the first real edition (2026-11-22) produced 20 stories / 20 summaries with `missingSources` empty, over 191 history events in 10m 21s; `llm_calls` averaged 30,766 ms/story (min 20,379 / max 40,538); the kill test passed ×3 with the completeness re-run at 20 == 20 == 20; the test suite stands at 56 passed + 1 skipped |
+| Step 5 (progress, approval, console) | Built on branch `step-5-console-approval`; **in review as draft PR #16** | PR #16 and the Step 5 results table in Section 5: three real editions run through the console/CLI against the local dev server (approve → published; reject → stayed draft; 45-second timeout → auto-published, 20 stories each); the Step 4 replay test still passes via the 'auto' default; the test suite stands at 63 passed + 1 skipped (CI frame, final head) |
 
 **The same state, in the five categories the takeover review (2026-11-22) used:**
 
@@ -242,7 +243,7 @@ nvm use && pnpm install && pnpm check
 - **Keep the toolchain:** Node 24, pnpm, Biome, and no tool that needs TypeScript's compiler API (Section 2.1).
 - **Workflow files may not import the banned list** — key `node:` modules (`node:fs`, `node:crypto`, `node:child_process`), the database, or the LLM and feed libraries. Biome's `noRestrictedImports` enforces exactly that list for `apps/worker/src/workflows/**` (verified in the takeover review). It is a lint rule, not a runtime sandbox, so the discipline still matters.
 
-**Where to continue:** W1–W4 are done: pull request #14 was approved in review round 3 and merged into `master` on 2026-11-22 at the owner's call (Section 0.5). Step 4 is built and in review as pull request #15; continue there, then with the W5 post-merge cleanup.
+**Where to continue:** W1–W4 are done: pull request #14 was approved in review round 3 and merged into `master` on 2026-11-22 at the owner's call (Section 0.5). Step 4 was merged as pull request #15 on 2026-11-24. Step 5 is built and in review as draft pull request #16; continue there, then Step 6, and the W5 post-merge cleanup is still open.
 
 ---
 
@@ -277,7 +278,7 @@ Every step runs inside Temporal workflows. A small Next.js console on your Mac s
 | Phase | Steps | What it delivers | State |
 |---|---|---|---|
 | **One: foundation** | 0–3 | Toolchain, TypeScript workspace, data model, tested newsroom activities | Built; wrap-up in Section 0.5 |
-| **Two: the Temporal core, local** (proposed) | 4–6 | The edition workflow, approval through a small console, a daily schedule — v1's first usable version (Section 7.1) | Step 4 built, in review (PR #15); Steps 5–6 not started |
+| **Two: the Temporal core, local** (proposed) | 4–6 | The edition workflow, approval through a small console, a daily schedule — v1's first usable version (Section 7.1) | Step 4 merged (PR #15); Step 5 built, in draft PR #16; Step 6 not started |
 | **Three: running live** (proposed) | 7–9 | Temporal Cloud, changing code safely, and the decision to leave or stay | Not started. Step 7 needs your go-ahead, because sign-up puts a card on file. |
 | **Later** | 10–11, plus Section 8 | Stretch goals, the retrospective, and goals not yet defined | Not committed |
 
@@ -958,6 +959,33 @@ What the build changed, compared with the plan above:
 - [ ] Approving twice, or approving outside the approval stage, is refused by the validator. The UI shows the error.
 - [ ] `pnpm typecheck`, including the console under TS 7, plus lint and tests, pass in CI.
 - [ ] `docs/approve-edition.gif` is recorded and in the README.
+
+**Step 5 results (built 2026-11-24; in review as draft PR #16):**
+
+| Check | Result |
+|---|---|
+| Real edition, approved from the console | **Published.** 2026-11-24 edition: 20 stories / 20 summaries, approved from the console at `awaiting-approval`; the editions row is `published` and `.data/published/2026-11-24.md` exists. This run is `docs/approve-edition.gif` |
+| Real edition, rejected from the console | **Not published.** A separate full 2026-11-24 run (20/20 summaries) was rejected from the console; the workflow result stage is `rejected`, the editions row stayed `draft`, and no `2026-11-24.md` appeared in `.data/published/` |
+| Real edition, no decision (timeout rule) | **Auto-published.** The 2026-11-23 edition, started with `--require-approval --approval-timeout '45 seconds'`, received no update; its result is `published` with `decision: 'approved'` (20/20 stories) |
+| Progress counter | Moved live in the console during all runs (e.g. summarizing 0/20 → 20/20, photographed every 15 s for the GIF); also asserted by the validator workflow test, which reads `progressQuery` mid-summarizing |
+| Validator refusals, and the UI showing them | An Approve click during `summarizing` in the real console showed, verbatim: "Cannot approve: edition 2026-11-24 is not awaiting approval (stage: summarizing)". The workflow tests assert the same refusal for approve and reject outside `awaiting-approval`, and that a second approve after a successful one is refused while publish still runs exactly once |
+| Workflow tests (new) | 5 approval tests pass: approve → published; reject → not published (publish activity never called); timeout → auto-publishes; validator refusal + progress; double approve. Plus 2 core tests for the approval-timeout parser |
+| Step 4 tests (a)–(c) and the replay test | Still pass. The replay test is the 'auto'-default proof: the Step 4 history's input has no `approval` field, and the new workflow issues identical commands for it |
+| Test suite | 63 passed + 1 skipped; typecheck exits 0 including the console under TS 7; Biome lint exits 0 over 79 files (CI frame, final head; see the deviation below about local runs) |
+| Console build | `next build` exits 0; `/` and `/editions/[date]` are dynamic routes |
+
+What the build changed, compared with the plan above:
+
+- **The rejected run survived an environment restart.** The build VM restarted mid-run (worker and server killed at about 16/20 summaries); on restart the same workflow resumed, finished 20/20 and waited at `awaiting-approval`, where it was rejected. Unplanned, but it is a real durable-execution proof on top of Step 4's scripted kill test.
+- **Local workflow-test runs used `createLocal()`, not the committed `createTimeSkipping()`.** The time-skipping test-server download stalls in this VM (the `beforeAll` hook timed out at 120 s — the known Step 4 VM issue). The swap was made only for local runs and reverted before pushing; the committed tests keep `createTimeSkipping()`, and the CI `check` runs on the PR head are the arbiter for that frame. Local full-suite result under the swap: 63 passed + 1 skipped.
+- **The real editions used `qwen3:0.6b`, not `newsroom-qwen`** — the only model in this VM, as in Step 4's recorded run. The editions are plumbing proofs, not quality samples.
+- **`packages/core/src/db` resolves its paths from the workspace root** (walked up from the working directory; `NEWSROOM_DATA_DIR` overrides) instead of `import.meta.url`. Next.js's bundler treats `new URL(relative, import.meta.url)` as a build-time asset and fails on directories, and `serverExternalPackages` does not exempt symlinked workspace packages under Turbopack — the bundler-safe resolution was the working route. `better-sqlite3` and `@temporalio/client` are in `serverExternalPackages` as planned.
+- **The console unwraps update error cause chains.** A validator refusal reaches the client as a generic `Workflow Update failed` whose `cause` is the validator's own error (probed against SDK 1.26); `lib/temporal.ts` returns the deepest cause message, which is what the UI shows.
+- **`rejectUpdate` takes a required reason string** (Section 4.4 shows a reason parameter). An optional-argument update definition failed `setHandler` overload inference under TypeScript 7; the reject `setHandler` call also carries explicit type arguments for the same reason (comment in the workflow). The reason is recorded in the progress state.
+- **The validators also refuse when a decision is already recorded**, not only in the wrong stage — a double approve is refused deterministically instead of depending on racing the publish activity.
+- **The query/update definitions live in a new `packages/core/src/contracts.ts`**, with the shared story read (`getEditionStories`) moving into `@newsroom/core/db` so the renderer and the console read editions the same way. `start-edition` gained `--require-approval` / `--approval-timeout` flags for CLI parity with the console.
+- **create-next-app's defaults were adjusted in two places:** its `next.config.ts` enabled `cacheComponents` / `partialPrefetching`, removed here because the console is a local dynamic dashboard on the previous rendering model (`force-dynamic` pages, per the Next 16.4 bundled docs); and its Google-font loading was dropped, so building the console needs no font download. Its generated tsconfig needed `allowImportingTsExtensions` (core sources import with `.ts` extensions) alongside the planned `noUncheckedSideEffectImports` change; it has no `baseUrl`.
+- **Verification runs reset the local `.data` state between the reject, timeout and approve runs** (SQLite plus the dev server's own database file), because a completed workflow ID cannot be reused for the same date and clustered stories cannot be re-clustered. Everything reset is gitignored local state.
 
 **You learn:** the difference between Queries, Signals and Updates; update validators; durable waiting with `condition`; and the client-side APIs.
 
