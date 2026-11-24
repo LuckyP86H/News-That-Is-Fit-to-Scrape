@@ -1,0 +1,249 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  approveUpdate,
+  type DailyEditionInput,
+  type EditionProgress,
+  progressQuery,
+  rejectUpdate,
+} from '@newsroom/core';
+import { schema } from '@newsroom/core/db';
+import type { WorkflowHandle } from '@temporalio/client';
+import { TestWorkflowEnvironment } from '@temporalio/testing';
+import { Worker } from '@temporalio/worker';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { type ActivityDeps, createActivities } from '../src/activities/index.ts';
+import { dailyEditionWorkflow } from '../src/workflows/index.ts';
+import { testDeps } from './helpers.ts';
+
+let env: TestWorkflowEnvironment;
+beforeAll(async () => {
+  env = await TestWorkflowEnvironment.createTimeSkipping();
+});
+afterAll(async () => {
+  await env?.teardown();
+});
+
+const WORKFLOWS_PATH = fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url));
+
+interface RunningEdition {
+  handle: WorkflowHandle<typeof dailyEditionWorkflow>;
+  /** Stops both workers; call after the workflow result has been awaited (or the run terminated). */
+  shutdown: () => Promise<void>;
+}
+
+/** Starts one edition workflow in the background, with the production two-queue worker split. */
+async function startEdition(
+  deps: ActivityDeps,
+  workflowId: string,
+  input: DailyEditionInput,
+  wrap?: (acts: ReturnType<typeof createActivities>) => ReturnType<typeof createActivities>,
+): Promise<RunningEdition> {
+  const created = createActivities(deps);
+  const acts = wrap ? wrap(created) : created;
+  const { summarizeStory, ...newsroomActivities } = acts;
+  const newsroom = await Worker.create({
+    connection: env.nativeConnection,
+    taskQueue: 'newsroom',
+    workflowsPath: WORKFLOWS_PATH,
+    activities: newsroomActivities,
+  });
+  const llmWorker = await Worker.create({
+    connection: env.nativeConnection,
+    taskQueue: 'llm',
+    activities: { summarizeStory },
+    maxConcurrentActivityTaskExecutions: 1,
+  });
+  const runs = Promise.all([newsroom.run(), llmWorker.run()]);
+  // If start fails, don't leave the workers running.
+  const handle = await env.client.workflow
+    .start(dailyEditionWorkflow, { taskQueue: 'newsroom', workflowId, args: [input] })
+    .catch(async (err) => {
+      newsroom.shutdown();
+      llmWorker.shutdown();
+      await runs;
+      throw err;
+    });
+  return {
+    handle,
+    shutdown: async () => {
+      newsroom.shutdown();
+      llmWorker.shutdown();
+      await runs;
+    },
+  };
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Asserts that an update was refused with a message matching `pattern`.
+ * A validator refusal reaches the client as a generic 'Workflow Update failed'
+ * error whose cause chain carries the validator's own message (probed against
+ * SDK 1.26), so the whole chain is searched, not just the top message.
+ */
+async function expectUpdateRefused(promise: Promise<unknown>, pattern: RegExp): Promise<void> {
+  const err: unknown = await promise.catch((e: unknown) => e);
+  expect(err).toBeInstanceOf(Error);
+  const messages: string[] = [];
+  let cur: unknown = err;
+  while (cur instanceof Error) {
+    messages.push(cur.message);
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  expect(messages.join(' | ')).toMatch(pattern);
+}
+
+/** Polls progressQuery (real time) until the workflow reports the given stage. */
+async function waitForStage(
+  handle: RunningEdition['handle'],
+  stage: EditionProgress['stage'],
+): Promise<EditionProgress> {
+  const deadline = Date.now() + 30_000;
+  let last: EditionProgress | undefined;
+  while (Date.now() < deadline) {
+    last = await handle.query(progressQuery);
+    if (last.stage === stage) return last;
+    await sleep(25);
+  }
+  throw new Error(`Timed out waiting for stage ${stage}; last seen: ${JSON.stringify(last)}`);
+}
+
+describe('dailyEditionWorkflow approval (Step 5)', () => {
+  test('approve → published', async () => {
+    const deps = testDeps();
+    const run = await startEdition(deps, 'edition-approval-test-approve', {
+      editionDate: '2026-11-22',
+      approval: 'required',
+      approvalTimeout: '2 hours',
+    });
+    try {
+      const waiting = await waitForStage(run.handle, 'awaiting-approval');
+      expect(waiting.storiesTotal).toBeGreaterThan(0);
+      expect(waiting.storiesDone).toBe(waiting.storiesTotal);
+      await run.handle.executeUpdate(approveUpdate);
+      const result = await run.handle.result();
+      expect(result.stage).toBe('published');
+      expect(result.decision).toBe('approved');
+      expect(existsSync(join(deps.dataDir, 'published', '2026-11-22.md'))).toBe(true);
+      const [edition] = deps.db.select().from(schema.editions).all();
+      expect(edition?.status).toBe('published');
+    } finally {
+      await run.shutdown();
+    }
+  });
+
+  test('reject → not published', async () => {
+    const deps = testDeps();
+    let publishCalls = 0;
+    const run = await startEdition(
+      deps,
+      'edition-approval-test-reject',
+      { editionDate: '2026-11-22', approval: 'required', approvalTimeout: '2 hours' },
+      (acts) => ({
+        ...acts,
+        publishEdition: async (input: { editionDate: string }) => {
+          publishCalls++;
+          return acts.publishEdition(input);
+        },
+      }),
+    );
+    try {
+      await waitForStage(run.handle, 'awaiting-approval');
+      await run.handle.executeUpdate(rejectUpdate, { args: ['not today'] });
+      const result = await run.handle.result();
+      expect(result.stage).toBe('rejected');
+      expect(result.decision).toBe('rejected');
+      expect(publishCalls).toBe(0);
+      expect(existsSync(join(deps.dataDir, 'published', '2026-11-22.md'))).toBe(false);
+      const [edition] = deps.db.select().from(schema.editions).all();
+      expect(edition?.status).toBe('draft');
+    } finally {
+      await run.shutdown();
+    }
+  });
+
+  test('no decision → approval timeout auto-publishes', async () => {
+    const deps = testDeps();
+    const run = await startEdition(deps, 'edition-approval-test-timeout', {
+      editionDate: '2026-11-22',
+      approval: 'required',
+      approvalTimeout: '5 seconds',
+    });
+    try {
+      const result = await run.handle.result();
+      expect(result.stage).toBe('published');
+      expect(result.decision).toBe('approved');
+      const [edition] = deps.db.select().from(schema.editions).all();
+      expect(edition?.status).toBe('published');
+    } finally {
+      await run.shutdown();
+    }
+  });
+
+  test('validator refuses approve outside awaiting-approval, and progress moves while summarizing', async () => {
+    const deps = testDeps();
+    // Slow each summary down (real time) so the summarizing stage is observable and updatable-against.
+    const run = await startEdition(
+      deps,
+      'edition-approval-test-validator',
+      { editionDate: '2026-11-22', approval: 'required', approvalTimeout: '2 hours' },
+      (acts) => ({
+        ...acts,
+        summarizeStory: async (input: { storyId: number; promptVersion: string }) => {
+          await sleep(600);
+          return acts.summarizeStory(input);
+        },
+      }),
+    );
+    try {
+      const summarizing = await waitForStage(run.handle, 'summarizing');
+      expect(summarizing.storiesTotal).toBeGreaterThan(0);
+      await expectUpdateRefused(run.handle.executeUpdate(approveUpdate), /not awaiting approval/);
+      await expectUpdateRefused(
+        run.handle.executeUpdate(rejectUpdate, { args: ['too early'] }),
+        /not awaiting approval/,
+      );
+      // The refused updates changed nothing: the edition still reaches awaiting-approval and can be approved.
+      await waitForStage(run.handle, 'awaiting-approval');
+      await run.handle.executeUpdate(approveUpdate);
+      const result = await run.handle.result();
+      expect(result.stage).toBe('published');
+    } finally {
+      await run.shutdown();
+    }
+  });
+
+  test('double approve is refused and publish still runs exactly once', async () => {
+    const deps = testDeps();
+    let publishCalls = 0;
+    const run = await startEdition(
+      deps,
+      'edition-approval-test-double',
+      { editionDate: '2026-11-22', approval: 'required', approvalTimeout: '2 hours' },
+      (acts) => ({
+        ...acts,
+        publishEdition: async (input: { editionDate: string }) => {
+          publishCalls++;
+          return acts.publishEdition(input);
+        },
+      }),
+    );
+    try {
+      await waitForStage(run.handle, 'awaiting-approval');
+      await run.handle.executeUpdate(approveUpdate);
+      // The second approve is refused: by the validator if the workflow is still in
+      // awaiting-approval with a decision recorded, or because it has already moved on/completed.
+      await expectUpdateRefused(
+        run.handle.executeUpdate(approveUpdate),
+        /not awaiting approval|already completed|not found/i,
+      );
+      const result = await run.handle.result();
+      expect(result.stage).toBe('published');
+      expect(publishCalls).toBe(1);
+    } finally {
+      await run.shutdown();
+    }
+  });
+});

@@ -1,8 +1,20 @@
 // Workflow code runs in Temporal's deterministic sandbox:
 // no I/O, no Node APIs, no database. Import only @newsroom/core contracts and activity *types*.
-import { PROMPT_VERSION } from '@newsroom/core';
-import { proxyActivities } from '@temporalio/workflow';
+import {
+  approveUpdate,
+  type DailyEditionInput,
+  type DailyEditionResult,
+  DEFAULT_APPROVAL_TIMEOUT,
+  type EditionProgress,
+  PROMPT_VERSION,
+  parseApprovalTimeoutMs,
+  progressQuery,
+  rejectUpdate,
+} from '@newsroom/core';
+import { condition, proxyActivities, setHandler } from '@temporalio/workflow';
 import type { Activities } from '../activities/index.ts';
+
+export type { DailyEditionInput, DailyEditionResult } from '@newsroom/core';
 
 const { echo } = proxyActivities<Activities>({ startToCloseTimeout: '10 seconds' });
 
@@ -12,7 +24,7 @@ export async function ping(message: string): Promise<string> {
 }
 
 // Step 4 (plan Section 4.4): three activity proxies, each with its own options.
-// Approval (progress query, approve/reject updates) is Step 5 and deliberately not here.
+// Step 5 adds the interaction pieces below: progress query, approve/reject updates, approval wait.
 const io = proxyActivities<
   Pick<Activities, 'listSources' | 'resolveEditionDate' | 'clusterStories' | 'renderEdition' | 'publishEdition'>
 >({
@@ -39,34 +51,67 @@ const llm = proxyActivities<Pick<Activities, 'summarizeStory'>>({
   retry: { maximumAttempts: 3 },
 });
 
-export interface DailyEditionInput {
-  /** Edition date (YYYY-MM-DD). Defaults to today in the edition time zone. */
-  editionDate?: string;
-}
-
-export interface DailyEditionResult {
-  editionDate: string;
-  stage: 'published';
-  missingSources: string[];
-  storiesTotal: number;
-  storiesDone: number;
-  storyCount: number;
-}
-
 /**
  * One day's edition, end to end. Partial failure is normal: a feed that fails is recorded
  * as missing, and a story whose summary keeps failing is left out — the edition still publishes.
  * Publishing is idempotent per date, so the edition is published exactly once.
+ *
+ * Step 5: when `input.approval` is 'required', the workflow waits in `awaiting-approval`
+ * between rendering and publishing for an approve/reject update. On timeout it
+ * auto-publishes (plan Section 2.3 decision 10). When `approval` is absent the
+ * workflow defaults to 'auto' and publishes straight away — the Step 4 behaviour,
+ * which is what keeps the recorded Step 4 history replayable.
  */
 export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promise<DailyEditionResult> {
-  const state = {
+  const state: EditionProgress = {
+    editionDate: input.editionDate ?? '',
     stage: 'starting',
-    missingSources: [] as string[],
+    missingSources: [],
     storiesDone: 0,
     storiesTotal: 0,
   };
+  let decision: 'approved' | 'rejected' | undefined;
+
+  // Handlers are registered before the first await, so a client can query progress
+  // (or be refused by a validator) from the moment the workflow starts.
+  setHandler(progressQuery, () => ({ ...state, missingSources: [...state.missingSources] }));
+  const refuseUnlessAwaiting = (action: string): void => {
+    if (state.stage !== 'awaiting-approval' || decision !== undefined) {
+      throw new Error(
+        `Cannot ${action}: edition ${state.editionDate || '(date pending)'} is not awaiting approval (stage: ${state.stage})`,
+      );
+    }
+  };
+  setHandler(
+    approveUpdate,
+    () => {
+      decision = 'approved';
+      state.decision = decision;
+    },
+    {
+      validator: () => {
+        refuseUnlessAwaiting('approve');
+      },
+    },
+  );
+  // Explicit type arguments: with a [string] update and an options object, TypeScript 7
+  // cannot infer setHandler's generics and rejects the call (verified against SDK 1.26).
+  setHandler<void, [string], typeof rejectUpdate>(
+    rejectUpdate,
+    (reason: string) => {
+      decision = 'rejected';
+      state.decision = decision;
+      state.rejectionReason = reason;
+    },
+    {
+      validator: () => {
+        refuseUnlessAwaiting('reject');
+      },
+    },
+  );
 
   const editionDate = input.editionDate ?? (await io.resolveEditionDate());
+  state.editionDate = editionDate;
 
   state.stage = 'fetching';
   const sources = await io.listSources();
@@ -89,16 +134,26 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
   state.stage = 'rendering';
   const rendered = await io.renderEdition({ editionDate, missingSources: state.missingSources });
 
+  if ((input.approval ?? 'auto') === 'required') {
+    state.stage = 'awaiting-approval';
+    const decided = await condition(
+      () => decision !== undefined,
+      parseApprovalTimeoutMs(input.approvalTimeout ?? DEFAULT_APPROVAL_TIMEOUT),
+    );
+    if (!decided && decision === undefined) {
+      // Timeout rule (plan Section 2.3 #10): nobody decided, so auto-publish.
+      decision = 'approved';
+      state.decision = decision;
+    }
+    if (decision === 'rejected') {
+      state.stage = 'rejected';
+      return { ...state, stage: 'rejected', storyCount: rendered.storyCount };
+    }
+  }
+
   state.stage = 'publishing';
   await io.publishEdition({ editionDate }); // does nothing if this date is already published
   state.stage = 'published';
 
-  return {
-    editionDate,
-    stage: 'published',
-    missingSources: state.missingSources,
-    storiesTotal: state.storiesTotal,
-    storiesDone: state.storiesDone,
-    storyCount: rendered.storyCount,
-  };
+  return { ...state, stage: 'published', storyCount: rendered.storyCount };
 }
