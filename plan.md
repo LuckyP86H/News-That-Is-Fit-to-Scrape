@@ -3,7 +3,7 @@
 **Updated:** 2026-11-24.
 **Where it's heading:** an AI-first news site that works well in English and Mandarin, grown out of this repo's 2019 news app.
 **How it gets there:** by learning Temporal hands-on, one verified step at a time.
-**Where it stands:** Phase One, the TypeScript foundation (Steps 0–3), is built, committed and its GitHub Actions checks pass. Pull request #14 was approved in review round 3 and merged into `master` on 2026-11-22 at the owner's call, closing Phase One. Step 4 — the daily edition workflow and the v1 vocabulary feature — was merged into `master` on 2026-11-24 (pull request #15, merge commit `5fe3a8f`). Step 5 — progress, approval and the console — is built on branch `step-5-console-approval` and is in review as draft pull request #16. Step 6 — the daily schedule, unattended and local — is built on branch `step-6-daily-schedule`, stacked on Step 5, and is in review as draft pull request #17. One deployment check is failing — the Cloudflare Workers Builds check, for reasons recorded in Section 0.2; it is not a code failure. Section 0 has the exact state and the next actions. The state was independently re-verified in the takeover review of 2026-11-22 (Section 0.2, last rows).
+**Where it stands:** Phase One, the TypeScript foundation (Steps 0–3), is built, committed and its GitHub Actions checks pass. Pull request #14 was approved in review round 3 and merged into `master` on 2026-11-22 at the owner's call, closing Phase One. Step 4 — the daily edition workflow and the v1 vocabulary feature — was merged into `master` on 2026-11-24 (pull request #15, merge commit `5fe3a8f`). Step 5 — progress, approval and the console — is built on branch `step-5-console-approval` and is in review as draft pull request #16. Step 6 — the daily schedule, unattended and local — is built on branch `step-6-daily-schedule`, stacked on Step 5, and is in review as pull request #17. One deployment check is failing — the Cloudflare Workers Builds check, for reasons recorded in Section 0.2; it is not a code failure. Section 0 has the exact state and the next actions. The state was independently re-verified in the takeover review of 2026-11-22 (Section 0.2, last rows).
 **Cost rule:** $0 by default. On 2026-11-22 the owner relaxed the old zero-cost constraint: paid experiments are allowed, but only after the owner approves each one. Nothing paid has been started (Sections 6 and 7).
 
 A fact is stated plainly only where it was checked, and each results table says how. Assumptions and unverified items are marked **(verify in Step N)** or listed in Section 6.
@@ -64,7 +64,7 @@ Why pause here and not after Step 4:
 | Merge into `master` | **Done:** PR #14 merged 2026-11-22 (see the Pull request row above) | GitHub API, 2026-11-22 |
 | Step 4 (edition workflow + vocabulary) | **Merged:** PR #15 into `master` 2026-11-24 (merge commit `5fe3a8f`) | PR #15 and the Step 4 results table in Section 5: the first real edition (2026-11-22) produced 20 stories / 20 summaries with `missingSources` empty, over 191 history events in 10m 21s; `llm_calls` averaged 30,766 ms/story (min 20,379 / max 40,538); the kill test passed ×3 with the completeness re-run at 20 == 20 == 20; the test suite stands at 56 passed + 1 skipped |
 | Step 5 (progress, approval, console) | Built on branch `step-5-console-approval`; **in review as draft PR #16** | PR #16 and the Step 5 results table in Section 5: three real editions run through the console/CLI against the local dev server (approve → published; reject → stayed draft; 45-second timeout → auto-published, 20 stories each); the Step 4 replay test still passes via the 'auto' default; the test suite stands at 68 passed + 1 skipped (CI frame, after the Step 5 fix round below) |
-| Step 6 (daily schedule, unattended, local) | Built on branch `step-6-daily-schedule`, stacked on Step 5; **in review as draft PR #17** | PR #17 and the Step 6 results table in Section 5: the schedule upsert created then updated the `daily-edition` schedule (06:30 America/Toronto, SKIP, 12-hour catch-up) on a persistent dev server; a 1-minute test schedule fired on its own and published that day's edition; two backfills produced the 2026-11-20 and 2026-11-19 editions (20 stories each) while running on 2026-11-24; the schedule and history survived a server kill/restart on the same `--db-filename`; the test suite stands at 81 passed + 1 skipped. The LaunchAgent install on the owner's Mac and the two-mornings check are still pending owner action |
+| Step 6 (daily schedule, unattended, local) | Built on branch `step-6-daily-schedule`, stacked on Step 5; **in review as PR #17** | PR #17 and the Step 6 results table in Section 5: the schedule upsert created then updated the `daily-edition` schedule (06:30 America/Toronto, SKIP, 12-hour catch-up) on a persistent dev server; a 1-minute test schedule fired on its own and published that day's edition; two backfills produced the 2026-11-20 and 2026-11-19 editions (20 stories each) while running on 2026-11-24; the schedule and history survived a server kill/restart on the same `--db-filename`; the test suite stands at 81 passed + 1 skipped. The LaunchAgent install on the owner's Mac and the two-mornings check are still pending owner action |
 
 **The same state, in the five categories the takeover review (2026-11-22) used:**
 
@@ -244,7 +244,7 @@ nvm use && pnpm install && pnpm check
 - **Keep the toolchain:** Node 24, pnpm, Biome, and no tool that needs TypeScript's compiler API (Section 2.1).
 - **Workflow files may not import the banned list** — key `node:` modules (`node:fs`, `node:crypto`, `node:child_process`), the database, or the LLM and feed libraries. Biome's `noRestrictedImports` enforces exactly that list for `apps/worker/src/workflows/**` (verified in the takeover review). It is a lint rule, not a runtime sandbox, so the discipline still matters.
 
-**Where to continue:** W1–W4 are done: pull request #14 was approved in review round 3 and merged into `master` on 2026-11-22 at the owner's call (Section 0.5). Step 4 was merged as pull request #15 on 2026-11-24. Step 5 is built and in review as draft pull request #16; Step 6 is built on top of it and in review as draft pull request #17 — its remaining items are owner actions on the Mac (install the LaunchAgents from `ops/launchd/`, then the two-mornings unattended check). Step 7 (Temporal Cloud) is not started and needs the owner's explicit go-ahead, because sign-up puts a card on file. The W5 post-merge cleanup is still open.
+**Where to continue:** W1–W4 are done: pull request #14 was approved in review round 3 and merged into `master` on 2026-11-22 at the owner's call (Section 0.5). Step 4 was merged as pull request #15 on 2026-11-24. Step 5 is built and in review as draft pull request #16; Step 6 is built on top of it and in review as pull request #17 — its remaining items are owner actions on the Mac (install the LaunchAgents from `ops/launchd/`, then the two-mornings unattended check). Step 7 (Temporal Cloud) is not started and needs the owner's explicit go-ahead, because sign-up puts a card on file. The W5 post-merge cleanup is still open.
 
 ---
 
@@ -279,7 +279,7 @@ Every step runs inside Temporal workflows. A small Next.js console on your Mac s
 | Phase | Steps | What it delivers | State |
 |---|---|---|---|
 | **One: foundation** | 0–3 | Toolchain, TypeScript workspace, data model, tested newsroom activities | Built; wrap-up in Section 0.5 |
-| **Two: the Temporal core, local** (proposed) | 4–6 | The edition workflow, approval through a small console, a daily schedule — v1's first usable version (Section 7.1) | Step 4 merged (PR #15); Step 5 built, in draft PR #16; Step 6 built, in draft PR #17 (LaunchAgent install + two-mornings check pending owner action on the Mac) |
+| **Two: the Temporal core, local** (proposed) | 4–6 | The edition workflow, approval through a small console, a daily schedule — v1's first usable version (Section 7.1) | Step 4 merged (PR #15); Step 5 built, in draft PR #16; Step 6 built, in PR #17 (LaunchAgent install + two-mornings check pending owner action on the Mac) |
 | **Three: running live** (proposed) | 7–9 | Temporal Cloud, changing code safely, and the decision to leave or stay | Not started. Step 7 needs your go-ahead, because sign-up puts a card on file. |
 | **Later** | 10–11, plus Section 8 | Stretch goals, the retrospective, and goals not yet defined | Not committed |
 
@@ -1038,7 +1038,7 @@ What the build changed, compared with the plan above:
 - [ ] After a reboot, the server and worker come back, and the schedule still exists.
 - [x] `docs/morning-schedule.gif` is recorded and in the README.
 
-**Step 6 results (built 2026-11-24; in review as draft PR #17):**
+**Step 6 results (built 2026-11-24; in review as PR #17):**
 
 | Check | Result |
 |---|---|
