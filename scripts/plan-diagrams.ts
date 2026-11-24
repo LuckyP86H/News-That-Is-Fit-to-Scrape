@@ -3,7 +3,7 @@
 //   node scripts/plan-diagrams.ts
 import { mkdirSync, writeFileSync } from 'node:fs';
 
-type Status = 'done' | 'review' | 'review15' | 'review16' | 'next' | 'planned' | 'approval' | 'optional';
+type Status = 'done' | 'review' | 'review15' | 'review16' | 'review17' | 'next' | 'planned' | 'approval' | 'optional';
 
 interface StepDiagram {
   n: number;
@@ -21,6 +21,7 @@ const STATUS: Record<Status, { label: string; fill: string; text: string }> = {
   review: { label: 'Done · in PR #14', fill: '#1a7f37', text: '#ffffff' },
   review15: { label: 'Done · in PR #15', fill: '#1a7f37', text: '#ffffff' },
   review16: { label: 'Done · in PR #16', fill: '#1a7f37', text: '#ffffff' },
+  review17: { label: 'Done · in PR #17', fill: '#1a7f37', text: '#ffffff' },
   next: { label: 'Next', fill: '#0969da', text: '#ffffff' },
   planned: { label: 'Planned', fill: '#6e7781', text: '#ffffff' },
   approval: { label: 'Planned · needs approval', fill: '#9a6700', text: '#ffffff' },
@@ -110,7 +111,7 @@ const STEPS: StepDiagram[] = [
     n: 6,
     title: 'Run it every morning, unattended',
     phase: 'Phase Two',
-    status: 'planned',
+    status: 'review17',
     flow: [
       'Persistent dev server\n(.data/temporal.db)',
       'LaunchAgents\nserver · worker',
