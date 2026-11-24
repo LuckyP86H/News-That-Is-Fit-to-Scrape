@@ -16,7 +16,7 @@ The foundation of an AI-first news site in English and Mandarin, built to learn 
 
 ![Reader view: a sample daily edition — one story in English and Chinese, as a reader sees it](docs/reader-view.gif)
 
-*Reader view — sample edition assembled from the repo's real feed fixtures + mock-model summaries; the Web UI itself is not built yet (Step 4 / Phase Two).*
+*Reader view — sample edition assembled from the repo's real feed fixtures + mock-model summaries; the console (Step 5) now renders real editions at `/editions/[date]`.*
 
 ## Status: Phase One + Steps 4–5
 

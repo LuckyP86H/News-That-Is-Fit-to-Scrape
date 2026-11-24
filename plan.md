@@ -3,7 +3,7 @@
 **Updated:** 2026-11-24.
 **Where it's heading:** an AI-first news site that works well in English and Mandarin, grown out of this repo's 2019 news app.
 **How it gets there:** by learning Temporal hands-on, one verified step at a time.
-**Where it stands:** Phase One, the TypeScript foundation (Steps 0–3), is built, committed and its GitHub Actions checks pass. Pull request #14 was approved in review round 3 and merged into `master` on 2026-11-22 at the owner's call, closing Phase One. Step 4 — the daily edition workflow and the v1 vocabulary feature — was merged into `master` on 2026-11-24 (pull request #15, merge commit `5fe3a8f`). Step 5 — progress, approval and the console — is built on branch `step-5-console-approval` and is in review as draft pull request #16. One deployment check is failing — the Cloudflare Workers Builds check, for reasons recorded in Section 0.2; it is not a code failure. Section 0 has the exact state and the next actions. The state was independently re-verified in the takeover review of 2026-11-22 (Section 0.2, last rows).
+**Where it stands:** Phase One, the TypeScript foundation (Steps 0–3), is built, committed and its GitHub Actions checks pass. Pull request #14 was approved in review round 3 and merged into `master` on 2026-11-22 at the owner's call, closing Phase One. Step 4 — the daily edition workflow and the v1 vocabulary feature — was merged into `master` on 2026-11-24 (pull request #15, merge commit `5fe3a8f`). Step 5 — progress, approval and the console — is built on branch `step-5-console-approval` and is in review as pull request #16. One deployment check is failing — the Cloudflare Workers Builds check, for reasons recorded in Section 0.2; it is not a code failure. Section 0 has the exact state and the next actions. The state was independently re-verified in the takeover review of 2026-11-22 (Section 0.2, last rows).
 **Cost rule:** $0 by default. On 2026-11-22 the owner relaxed the old zero-cost constraint: paid experiments are allowed, but only after the owner approves each one. Nothing paid has been started (Sections 6 and 7).
 
 A fact is stated plainly only where it was checked, and each results table says how. Assumptions and unverified items are marked **(verify in Step N)** or listed in Section 6.
@@ -63,7 +63,7 @@ Why pause here and not after Step 4:
 | Review rounds 1-3 (lil-b-luv-coding) | **Approved** in round 3; merged (W4) | README images use relative paths; `listSources` deactivates sources dropped from the code list; `summarizeStory` saves the summary before reading token usage; feed text decodes numeric entities; unused `@temporalio/client` and `zod` removed from the worker. Two new tests (37 in all). A follow-up commit the same day deleted `docs/plan.zip` and made a missing edition draft fail non-retryably (`EditionNotRendered`); Markdown escaping of model output is recorded in 0.4 and deferred to Step 4. Round 2 found the fix-round texts overstated the CI history; the owner's correction commit and the round-3 approval closed the review |
 | Merge into `master` | **Done:** PR #14 merged 2026-11-22 (see the Pull request row above) | GitHub API, 2026-11-22 |
 | Step 4 (edition workflow + vocabulary) | **Merged:** PR #15 into `master` 2026-11-24 (merge commit `5fe3a8f`) | PR #15 and the Step 4 results table in Section 5: the first real edition (2026-11-22) produced 20 stories / 20 summaries with `missingSources` empty, over 191 history events in 10m 21s; `llm_calls` averaged 30,766 ms/story (min 20,379 / max 40,538); the kill test passed ×3 with the completeness re-run at 20 == 20 == 20; the test suite stands at 56 passed + 1 skipped |
-| Step 5 (progress, approval, console) | Built on branch `step-5-console-approval`; **in review as draft PR #16** | PR #16 and the Step 5 results table in Section 5: three real editions run through the console/CLI against the local dev server (approve → published; reject → stayed draft; 45-second timeout → auto-published, 20 stories each); the Step 4 replay test still passes via the 'auto' default; the test suite stands at 68 passed + 1 skipped (CI frame, after the Step 5 fix round below) |
+| Step 5 (progress, approval, console) | Built on branch `step-5-console-approval`; **in review as PR #16** | PR #16 and the Step 5 results table in Section 5: three real editions run through the console/CLI against the local dev server (approve → published; reject → stayed draft; 45-second timeout → auto-published, 20 stories each); the Step 4 replay test still passes via the 'auto' default; the test suite stands at 68 passed + 1 skipped (CI frame, after the Step 5 fix round below) |
 
 **The same state, in the five categories the takeover review (2026-11-22) used:**
 
@@ -243,7 +243,7 @@ nvm use && pnpm install && pnpm check
 - **Keep the toolchain:** Node 24, pnpm, Biome, and no tool that needs TypeScript's compiler API (Section 2.1).
 - **Workflow files may not import the banned list** — key `node:` modules (`node:fs`, `node:crypto`, `node:child_process`), the database, or the LLM and feed libraries. Biome's `noRestrictedImports` enforces exactly that list for `apps/worker/src/workflows/**` (verified in the takeover review). It is a lint rule, not a runtime sandbox, so the discipline still matters.
 
-**Where to continue:** W1–W4 are done: pull request #14 was approved in review round 3 and merged into `master` on 2026-11-22 at the owner's call (Section 0.5). Step 4 was merged as pull request #15 on 2026-11-24. Step 5 is built and in review as draft pull request #16; continue there, then Step 6, and the W5 post-merge cleanup is still open.
+**Where to continue:** W1–W4 are done: pull request #14 was approved in review round 3 and merged into `master` on 2026-11-22 at the owner's call (Section 0.5). Step 4 was merged as pull request #15 on 2026-11-24. Step 5 is built and in review as pull request #16; continue there, then Step 6, and the W5 post-merge cleanup is still open.
 
 ---
 
@@ -278,7 +278,7 @@ Every step runs inside Temporal workflows. A small Next.js console on your Mac s
 | Phase | Steps | What it delivers | State |
 |---|---|---|---|
 | **One: foundation** | 0–3 | Toolchain, TypeScript workspace, data model, tested newsroom activities | Built; wrap-up in Section 0.5 |
-| **Two: the Temporal core, local** (proposed) | 4–6 | The edition workflow, approval through a small console, a daily schedule — v1's first usable version (Section 7.1) | Step 4 merged (PR #15); Step 5 built, in draft PR #16; Step 6 not started |
+| **Two: the Temporal core, local** (proposed) | 4–6 | The edition workflow, approval through a small console, a daily schedule — v1's first usable version (Section 7.1) | Step 4 merged (PR #15); Step 5 built, in PR #16; Step 6 not started |
 | **Three: running live** (proposed) | 7–9 | Temporal Cloud, changing code safely, and the decision to leave or stay | Not started. Step 7 needs your go-ahead, because sign-up puts a card on file. |
 | **Later** | 10–11, plus Section 8 | Stretch goals, the retrospective, and goals not yet defined | Not committed |
 
@@ -364,7 +364,7 @@ Each check is either already done here or done in the step named.
    - The Temporal Cloud API key lives only in Temporal's profile file, outside the repo.
    - `.env*` and `.data/` are gitignored.
 9. **Sign up for Temporal Cloud only after Step 6 works locally.** The 90-day clock starts at sign-up.
-10. **Decide what happens when nobody approves:** auto-publish after a timeout (recommended: 2 hours), or leave the edition as a draft.
+10. **When nobody approves:** the edition auto-publishes after a timeout (2 hours by default) — decided in Step 5; the alternative was leaving it as a draft.
 11. **V1 is the bilingual edition plus one learning feature** (decided 2026-11-22, Section 7.1): every story carries a short key-vocabulary list. Summaries in two languages alone would only be a translated digest. The podcast and the other learning features stay in Section 8 until v1 is in daily use.
 
 ---
@@ -960,7 +960,7 @@ What the build changed, compared with the plan above:
 - [ ] `pnpm typecheck`, including the console under TS 7, plus lint and tests, pass in CI.
 - [ ] `docs/approve-edition.gif` is recorded and in the README.
 
-**Step 5 results (built 2026-11-24; in review as draft PR #16):**
+**Step 5 results (built 2026-11-24; in review as PR #16):**
 
 | Check | Result |
 |---|---|

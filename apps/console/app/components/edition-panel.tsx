@@ -34,7 +34,12 @@ export default function EditionPanel({ date, initial }: { date: string; initial:
 
   useEffect(() => {
     const timer = setInterval(() => {
-      if (stateRef.current.kind === 'running' || stateRef.current.kind === 'not-running') void refresh();
+      if (
+        stateRef.current.kind === 'running' ||
+        stateRef.current.kind === 'not-running' ||
+        stateRef.current.kind === 'unreachable'
+      )
+        void refresh();
     }, POLL_MS);
     return () => clearInterval(timer);
   }, [refresh]);

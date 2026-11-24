@@ -237,7 +237,7 @@ describe('dailyEditionWorkflow approval (Step 5)', () => {
       // awaiting-approval with a decision recorded, or because it has already moved on/completed.
       await expectUpdateRefused(
         run.handle.executeUpdate(approveUpdate),
-        /not awaiting approval|already completed|not found/i,
+        /not awaiting approval|already decided|already completed|not found/i,
       );
       const result = await run.handle.result();
       expect(result.stage).toBe('published');

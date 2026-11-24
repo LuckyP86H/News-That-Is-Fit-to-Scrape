@@ -76,7 +76,12 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
   // (or be refused by a validator) from the moment the workflow starts.
   setHandler(progressQuery, () => ({ ...state, missingSources: [...state.missingSources] }));
   const refuseUnlessAwaiting = (action: string): void => {
-    if (state.stage !== 'awaiting-approval' || decision !== undefined) {
+    if (decision !== undefined) {
+      throw new Error(
+        `Cannot ${action}: edition ${state.editionDate || '(date pending)'} already decided (${decision})`,
+      );
+    }
+    if (state.stage !== 'awaiting-approval') {
       throw new Error(
         `Cannot ${action}: edition ${state.editionDate || '(date pending)'} is not awaiting approval (stage: ${state.stage})`,
       );
