@@ -15,7 +15,7 @@
     "kill-test": "pnpm --filter @newsroom/worker kill-test",
     "schedule:upsert": "pnpm --filter @newsroom/worker schedule:upsert",
     "gifs": "sh scripts/gifs/record.sh",
-    "check": "pnpm typecheck && pnpm lint && pnpm test"
+    "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm --filter @newsroom/console build"
   },
   "devDependencies": {
     "@biomejs/biome": "catalog:",

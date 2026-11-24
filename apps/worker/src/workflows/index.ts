@@ -11,8 +11,9 @@ import {
   progressQuery,
   rejectUpdate,
   SCHEDULED_START_TIME_ATTRIBUTE,
+  validateDailyEditionInput,
 } from '@newsroom/core';
-import { condition, proxyActivities, setHandler, workflowInfo } from '@temporalio/workflow';
+import { ApplicationFailure, condition, proxyActivities, setHandler, workflowInfo } from '@temporalio/workflow';
 import type { Activities } from '../activities/index.ts';
 
 export type { DailyEditionInput, DailyEditionResult } from '@newsroom/core';
@@ -27,7 +28,10 @@ export async function ping(message: string): Promise<string> {
 // Step 4 (plan Section 4.4): three activity proxies, each with its own options.
 // Step 5 adds the interaction pieces below: progress query, approve/reject updates, approval wait.
 const io = proxyActivities<
-  Pick<Activities, 'listSources' | 'resolveEditionDate' | 'clusterStories' | 'renderEdition' | 'publishEdition'>
+  Pick<
+    Activities,
+    'listSources' | 'resolveEditionDate' | 'clusterStories' | 'renderEdition' | 'publishEdition' | 'markEditionRejected'
+  >
 >({
   taskQueue: 'newsroom',
   startToCloseTimeout: '1 minute',
@@ -85,6 +89,22 @@ function scheduledStartTimeIso(): string | undefined {
  * (see `scheduledStartTimeIso`), never from the time it happens to run.
  */
 export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promise<DailyEditionResult> {
+  // Validate the approval inputs before anything else (PR #16 review): an
+  // unrecognized approval value must be refused here, not silently treated
+  // as 'auto', and an invalid approvalTimeout must fail now, not after the
+  // edition has rendered. Pure and command-free, and absent fields stay
+  // valid — the Step 4 history (only `{ editionDate }`) replays unchanged.
+  // The refusal is rethrown as a non-retryable ApplicationFailure: a plain
+  // error escaping a workflow is a workflow *task* failure, which Temporal
+  // retries forever — the run would wedge, not fail (proven by the fix
+  // round's first local run of the tests below, which timed out instead of
+  // failing). An ApplicationFailure ends the run as failed, with the
+  // validator's message as the cause the client sees.
+  try {
+    validateDailyEditionInput(input);
+  } catch (err) {
+    throw ApplicationFailure.nonRetryable(err instanceof Error ? err.message : String(err), 'InvalidDailyEditionInput');
+  }
   const state: EditionProgress = {
     editionDate: input.editionDate ?? '',
     stage: 'starting',
@@ -98,7 +118,12 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
   // (or be refused by a validator) from the moment the workflow starts.
   setHandler(progressQuery, () => ({ ...state, missingSources: [...state.missingSources] }));
   const refuseUnlessAwaiting = (action: string): void => {
-    if (state.stage !== 'awaiting-approval' || decision !== undefined) {
+    if (decision !== undefined) {
+      throw new Error(
+        `Cannot ${action}: edition ${state.editionDate || '(date pending)'} already decided (${decision})`,
+      );
+    }
+    if (state.stage !== 'awaiting-approval') {
       throw new Error(
         `Cannot ${action}: edition ${state.editionDate || '(date pending)'} is not awaiting approval (stage: ${state.stage})`,
       );
@@ -196,6 +221,12 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
     }
     if (decision === 'rejected') {
       state.stage = 'rejected';
+      // Persist the rejection (status + reason) on the editions row: without
+      // this the row stayed 'draft' forever and the reason lived only in the
+      // workflow result (PR #16 review). This call is unreachable for Step 4
+      // histories — it needs approval 'required' plus a reject update — so
+      // replay of the recorded history issues no new commands.
+      await io.markEditionRejected({ editionDate, reason: state.rejectionReason ?? '' });
       return { ...state, stage: 'rejected', storyCount: rendered.storyCount };
     }
   }

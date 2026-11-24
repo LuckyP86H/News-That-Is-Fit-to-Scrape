@@ -95,6 +95,19 @@ async function expectUpdateRefused(promise: Promise<unknown>, pattern: RegExp): 
   expect(messages.join(' | ')).toMatch(pattern);
 }
 
+/** Asserts that a workflow run failed with a message matching `pattern` (cause chain searched, as above). */
+async function expectWorkflowFailed(promise: Promise<unknown>, pattern: RegExp): Promise<void> {
+  const err: unknown = await promise.catch((e: unknown) => e);
+  expect(err).toBeInstanceOf(Error);
+  const messages: string[] = [];
+  let cur: unknown = err;
+  while (cur instanceof Error) {
+    messages.push(cur.message);
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  expect(messages.join(' | ')).toMatch(pattern);
+}
+
 /** Polls progressQuery (real time) until the workflow reports the given stage. */
 async function waitForStage(
   handle: RunningEdition['handle'],
@@ -155,10 +168,15 @@ describe('dailyEditionWorkflow approval (Step 5)', () => {
       const result = await run.handle.result();
       expect(result.stage).toBe('rejected');
       expect(result.decision).toBe('rejected');
+      expect(result.rejectionReason).toBe('not today');
       expect(publishCalls).toBe(0);
       expect(existsSync(join(deps.dataDir, 'published', '2026-11-22.md'))).toBe(false);
+      // The rejection is persisted on the editions row (PR #16 review): before
+      // this fix the row stayed 'draft' forever and the reason lived only in
+      // the workflow result above.
       const [edition] = deps.db.select().from(schema.editions).all();
-      expect(edition?.status).toBe('draft');
+      expect(edition?.status).toBe('rejected');
+      expect(edition?.rejectionReason).toBe('not today');
     } finally {
       await run.shutdown();
     }
@@ -237,7 +255,7 @@ describe('dailyEditionWorkflow approval (Step 5)', () => {
       // awaiting-approval with a decision recorded, or because it has already moved on/completed.
       await expectUpdateRefused(
         run.handle.executeUpdate(approveUpdate),
-        /not awaiting approval|already completed|not found/i,
+        /not awaiting approval|already decided|already completed|not found/i,
       );
       const result = await run.handle.result();
       expect(result.stage).toBe('published');
@@ -275,6 +293,10 @@ describe('dailyEditionWorkflow approval (Step 5)', () => {
       );
       expect(publishCalls).toBe(0);
       expect(result.decision).toBe('rejected');
+      // The refused approve did not disturb the persisted rejection.
+      const [edition] = deps.db.select().from(schema.editions).all();
+      expect(edition?.status).toBe('rejected');
+      expect(edition?.rejectionReason).toBe('not today');
     } finally {
       await run.shutdown();
     }
@@ -368,6 +390,48 @@ describe('dailyEditionWorkflow approval (Step 5)', () => {
         /not awaiting approval|already completed|not found/i,
       );
       expect(publishCalls).toBe(1);
+    } finally {
+      await run.shutdown();
+    }
+  });
+
+  test('an unrecognized approval value is refused at the top, before any activity runs', async () => {
+    const deps = testDeps();
+    let listSourcesCalls = 0;
+    const run = await startEdition(
+      deps,
+      'edition-approval-test-bogus-mode',
+      { editionDate: '2026-11-22', approval: 'whenever' } as unknown as DailyEditionInput,
+      (acts) => ({
+        ...acts,
+        listSources: async () => {
+          listSourcesCalls++;
+          return acts.listSources();
+        },
+      }),
+    );
+    try {
+      // Before the fix this input silently behaved as 'auto' and published.
+      await expectWorkflowFailed(run.handle.result(), /Invalid approval mode "whenever"/);
+      expect(listSourcesCalls).toBe(0);
+      expect(deps.db.select().from(schema.editions).all()).toHaveLength(0);
+    } finally {
+      await run.shutdown();
+    }
+  });
+
+  test('an invalid approvalTimeout fails at the top, not after rendering', async () => {
+    const deps = testDeps();
+    const run = await startEdition(deps, 'edition-approval-test-bogus-timeout', {
+      editionDate: '2026-11-22',
+      approval: 'required',
+      approvalTimeout: 'a while',
+    });
+    try {
+      await expectWorkflowFailed(run.handle.result(), /Invalid approval timeout "a while"/);
+      // Nothing was fetched, rendered or stored: the failure came first.
+      expect(deps.db.select().from(schema.editions).all()).toHaveLength(0);
+      expect(existsSync(join(deps.dataDir, 'editions', '2026-11-22.md'))).toBe(false);
     } finally {
       await run.shutdown();
     }

@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import EditionPanel from '@/app/components/edition-panel';
+import EditionStatusBadge from '@/app/components/status-badge';
 import { listEditionRows, todayEditionDate } from '@/lib/editions';
 import { getProgress } from '@/lib/temporal';
 
@@ -27,12 +28,18 @@ export default async function Home() {
       ) : (
         <ul className="mt-3 divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-white dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900">
           {editions.map((e) => (
-            <li key={e.date} className="flex items-center justify-between px-5 py-3">
+            <li key={e.date} className="flex items-center justify-between gap-4 px-5 py-3">
               <Link href={`/editions/${e.date}`} className="font-medium text-blue-600 hover:underline">
                 {e.date}
               </Link>
-              <span className="text-sm text-zinc-600 dark:text-zinc-400">
-                {e.status} · {e.storyCount} stories
+              <span className="flex items-center gap-3">
+                {e.status === 'rejected' && e.rejectionReason && (
+                  <span className="max-w-56 truncate text-sm text-red-700 dark:text-red-400" title={e.rejectionReason}>
+                    {e.rejectionReason}
+                  </span>
+                )}
+                <span className="text-sm text-zinc-600 dark:text-zinc-400">{e.storyCount} stories</span>
+                <EditionStatusBadge status={e.status} />
               </span>
             </li>
           ))}

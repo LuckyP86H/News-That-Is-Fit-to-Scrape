@@ -74,11 +74,17 @@ export function editionActivities(deps: ActivityDeps) {
         }),
       );
 
+      // A re-render must not resurrect a rejected edition: if this date was
+      // already rejected, the rejection (status and reason) survives the new
+      // run's render; the run's own approval wait decides what happens next,
+      // and a fresh rejection or a publish supersedes it from there.
+      const wasRejected = current?.status === 'rejected';
       const values = {
         date: editionDate,
-        status: 'draft' as const,
+        status: wasRejected ? ('rejected' as const) : ('draft' as const),
         missingSources,
         storyCount: stories.length,
+        rejectionReason: wasRejected ? (current?.rejectionReason ?? null) : null,
         updatedAt: deps.now().toISOString(),
       };
       db.insert(schema.editions).values(values).onConflictDoUpdate({ target: schema.editions.date, set: values }).run();
@@ -105,10 +111,53 @@ export function editionActivities(deps: ActivityDeps) {
         throw err;
       }
       db.update(schema.editions)
-        .set({ status: 'published', publishedAt: deps.now().toISOString(), updatedAt: deps.now().toISOString() })
+        .set({
+          status: 'published',
+          publishedAt: deps.now().toISOString(),
+          // A published edition carries no rejection reason, even if an
+          // earlier run of the same date was rejected before this one.
+          rejectionReason: null,
+          updatedAt: deps.now().toISOString(),
+        })
         .where(eq(schema.editions.date, editionDate))
         .run();
       return { alreadyPublished: false };
+    },
+
+    /**
+     * Records a rejection (Step 5 fix round, PR #16 review): the editions row
+     * flips to 'rejected' with the reject update's reason, so a rejected
+     * edition no longer sits in the database as a 'draft' forever with its
+     * reason trapped in the workflow result. Idempotent per decision: a retry
+     * with the same reason changes nothing, a later rejection with a new
+     * reason supersedes the old one, and a published edition can never be
+     * flipped to rejected.
+     */
+    async markEditionRejected({
+      editionDate,
+      reason,
+    }: {
+      editionDate: string;
+      reason: string;
+    }): Promise<{ alreadyRejected: boolean }> {
+      const edition = db.select().from(schema.editions).where(eq(schema.editions.date, editionDate)).get();
+      if (!edition) {
+        throw ApplicationFailure.nonRetryable(`Edition ${editionDate} has not been rendered`, 'EditionNotRendered');
+      }
+      if (edition.status === 'published') {
+        throw ApplicationFailure.nonRetryable(
+          `Edition ${editionDate} is already published and cannot be rejected`,
+          'EditionAlreadyPublished',
+        );
+      }
+      if (edition.status === 'rejected' && edition.rejectionReason === reason) {
+        return { alreadyRejected: true };
+      }
+      db.update(schema.editions)
+        .set({ status: 'rejected', rejectionReason: reason, updatedAt: deps.now().toISOString() })
+        .where(eq(schema.editions.date, editionDate))
+        .run();
+      return { alreadyRejected: false };
     },
   };
 }

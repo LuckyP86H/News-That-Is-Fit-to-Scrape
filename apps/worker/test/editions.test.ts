@@ -82,3 +82,72 @@ describe('renderEdition and publishEdition', () => {
     expect(await acts.resolveEditionDate()).toBe('2026-11-24');
   });
 });
+
+describe('markEditionRejected (Step 5 fix round: rejections are persisted)', () => {
+  function seedEdition(
+    deps: ReturnType<typeof testDeps>,
+    status: 'draft' | 'published' | 'rejected',
+    rejectionReason: string | null = null,
+  ) {
+    deps.db
+      .insert(schema.editions)
+      .values({ date: '2026-11-22', status, missingSources: [], storyCount: 3, rejectionReason })
+      .run();
+  }
+  const row = (deps: ReturnType<typeof testDeps>) => deps.db.select().from(schema.editions).all()[0];
+
+  test('a draft edition becomes rejected with its reason stored', async () => {
+    const deps = testDeps();
+    const acts = createActivities(deps);
+    seedEdition(deps, 'draft');
+    expect(await acts.markEditionRejected({ editionDate: '2026-11-22', reason: 'not today' })).toEqual({
+      alreadyRejected: false,
+    });
+    expect(row(deps)).toMatchObject({ status: 'rejected', rejectionReason: 'not today' });
+  });
+
+  test('idempotent: the same rejection twice changes nothing; a new reason supersedes', async () => {
+    const deps = testDeps();
+    const acts = createActivities(deps);
+    seedEdition(deps, 'draft');
+    await acts.markEditionRejected({ editionDate: '2026-11-22', reason: 'first' });
+    expect(await acts.markEditionRejected({ editionDate: '2026-11-22', reason: 'first' })).toEqual({
+      alreadyRejected: true,
+    });
+    expect(row(deps)).toMatchObject({ status: 'rejected', rejectionReason: 'first' });
+    expect(await acts.markEditionRejected({ editionDate: '2026-11-22', reason: 'second' })).toEqual({
+      alreadyRejected: false,
+    });
+    expect(row(deps)).toMatchObject({ status: 'rejected', rejectionReason: 'second' });
+  });
+
+  test('rejecting an edition that was never rendered fails non-retryably', async () => {
+    const acts = createActivities(testDeps());
+    await expect(acts.markEditionRejected({ editionDate: '2026-01-01', reason: 'x' })).rejects.toMatchObject({
+      type: 'EditionNotRendered',
+      nonRetryable: true,
+    });
+  });
+
+  test('a published edition can never be flipped to rejected', async () => {
+    const deps = testDeps();
+    const acts = createActivities(deps);
+    seedEdition(deps, 'published');
+    await expect(acts.markEditionRejected({ editionDate: '2026-11-22', reason: 'too late' })).rejects.toMatchObject({
+      type: 'EditionAlreadyPublished',
+      nonRetryable: true,
+    });
+    expect(row(deps)).toMatchObject({ status: 'published', rejectionReason: null });
+  });
+
+  test('re-rendering a rejected edition keeps the rejection; publishing it later clears the reason', async () => {
+    const deps = testDeps();
+    const acts = createActivities(deps);
+    seedEdition(deps, 'rejected', 'weak issue');
+    const rendered = await acts.renderEdition({ editionDate: '2026-11-22' });
+    expect(rendered.alreadyPublished).toBe(false);
+    expect(row(deps)).toMatchObject({ status: 'rejected', rejectionReason: 'weak issue' });
+    expect(await acts.publishEdition({ editionDate: '2026-11-22' })).toEqual({ alreadyPublished: false });
+    expect(row(deps)).toMatchObject({ status: 'published', rejectionReason: null });
+  });
+});

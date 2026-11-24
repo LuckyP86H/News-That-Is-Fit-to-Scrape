@@ -1,6 +1,7 @@
 import { parseEditionDate } from '@newsroom/core';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import EditionStatusBadge from '@/app/components/status-badge';
 import { getEditionView } from '@/lib/editions';
 
 export const dynamic = 'force-dynamic';
@@ -36,10 +37,21 @@ export default async function EditionPage({ params }: { params: Promise<{ date: 
       </p>
       <h1 className="mt-3 text-2xl font-bold tracking-tight">
         AI News · AI 新闻 — {row.date}{' '}
-        <span className="ml-2 rounded-full bg-zinc-100 px-3 py-1 align-middle text-sm font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
-          {row.status}
+        <span className="ml-2 align-middle">
+          <EditionStatusBadge status={row.status} />
         </span>
       </h1>
+      {row.status === 'rejected' && (
+        <p className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">
+          This edition was rejected and was not published.
+          {row.rejectionReason && (
+            <>
+              {' '}
+              Reason: <span className="font-medium">{row.rejectionReason}</span>
+            </>
+          )}
+        </p>
+      )}
       {row.missingSources.length > 0 && (
         <p className="mt-3 text-sm text-amber-700 dark:text-amber-400">
           Unavailable today: {row.missingSources.join(', ')}
