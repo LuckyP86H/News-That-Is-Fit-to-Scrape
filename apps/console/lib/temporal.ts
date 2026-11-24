@@ -26,7 +26,12 @@ export function temporalClient(): Promise<Client> {
     const config = loadClientConnectConfig();
     const connection = await Connection.connect(config.connectionOptions);
     return new Client({ connection, namespace: config.namespace ?? 'default' });
-  })();
+  })().catch((err) => {
+    // Don't cache a failed connection for the life of the process: the next
+    // call retries, so starting the dev server after the console still works.
+    clientPromise = undefined;
+    throw err;
+  });
   return clientPromise;
 }
 

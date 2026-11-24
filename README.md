@@ -18,7 +18,7 @@ The foundation of an AI-first news site in English and Mandarin, built to learn 
 
 *Reader view — sample edition assembled from the repo's real feed fixtures + mock-model summaries; the Web UI itself is not built yet (Step 4 / Phase Two).*
 
-## Status: Phase One + Step 4
+## Status: Phase One + Steps 4–5
 
 **Where it's heading:** every morning, collect AI news from RSS feeds, merge duplicate articles into stories, have an LLM write a short English and Chinese summary of each story, wait for approval, and publish the edition. Each step will run inside a durable Temporal workflow, so a crashed worker picks up where it stopped.
 
@@ -35,12 +35,17 @@ The foundation of an AI-first news site in English and Mandarin, built to learn 
 - **Step 4: the `dailyEditionWorkflow`** — fetches all feeds in parallel (a broken feed is recorded as missing, not fatal), clusters stories, summarizes them on a separate one-at-a-time `llm` task queue, renders and publishes the edition exactly once per date. A story whose summary keeps failing is skipped; the edition still publishes.
 - **Step 4: a key-vocabulary list per story** (the v1 learning feature): 3–5 English terms per story, each with a short English definition and a Chinese gloss, produced by the same `summarizeStory` call and printed in the Markdown and JSON editions.
 - **Step 4: a scripted kill test** (`pnpm kill-test`): starts an edition, SIGKILLs the worker mid-summary, waits past the heartbeat timeout, restarts it, and asserts no finished work was redone and the edition was published exactly once. A replay test replays the first real edition's recorded history in CI.
+- **Step 5: approval through a web console** (`apps/console`, Next.js): the workflow reports progress through a query and waits between rendering and publishing for an approve/reject update, whose validators refuse any decision that doesn't arrive in the `awaiting-approval` stage. If nobody decides within the approval timeout (2 hours by default), the edition auto-publishes. The console shows today's stage and story progress live, and its Approve/Reject buttons send those updates; a rejected edition is not published.
 
-**Not built yet:** the daily schedule, the approval step, the web UI, and audio. The roadmap is in [`plan.md`](plan.md).
+**Not built yet:** the daily schedule and audio. The roadmap is in [`plan.md`](plan.md).
 
 **Known limits:** the local model sometimes states things the source doesn't say, and story grouping only compares headlines. Both are tracked in `plan.md`.
 
-## See it work (Step 4)
+## See it work (Steps 4–5)
+
+![Approve an edition in the console: the progress bar moves while summaries are written, the edition reaches awaiting-approval, Approve is clicked, and the published edition opens](docs/approve-edition.gif)
+
+*Approving a real edition in the console (Step 5) — recorded with Playwright from the running console, worker and local model: progress moves story by story, the workflow waits at `awaiting-approval`, and one click publishes the edition. Re-record with `pnpm gifs` (see `scripts/gifs/record.sh`).*
 
 ![Crash and resume: a real pnpm kill-test run — the worker is SIGKILLed after 3 summaries, waits past the heartbeat timeout, restarts, and the edition finishes 20/20 with no finished story redone and exactly one publish](docs/crash-and-resume.gif)
 
@@ -58,8 +63,9 @@ Everything runs locally at no cost: local LLM, local Temporal dev server, SQLite
 
 | Package | Purpose |
 | --- | --- |
-| `packages/core` | Shared types, the source list, pure helpers (URL canonicalizing, story grouping, edition rendering), and the database schema (`@newsroom/core/db`) |
+| `packages/core` | Shared types and contracts (including the workflow's query/update definitions), the source list, pure helpers (URL canonicalizing, story grouping, edition rendering), and the database schema (`@newsroom/core/db`) |
 | `apps/worker` | Temporal activities, workflows and the worker process |
+| `apps/console` | Next.js console: today's edition progress, approve/reject, and past editions read from SQLite |
 
 ## Run it
 
@@ -89,6 +95,17 @@ pnpm --filter @newsroom/worker start-edition 2026-11-22 # or a specific date
 # The workflow ID is edition-<date>, so a second concurrent run for the same date is refused.
 # The published edition lands in .data/published/<date>.md
 pnpm kill-test                 # the crash-and-resume proof (needs the dev server, no LLM)
+```
+
+Approve an edition from the console (Step 5):
+
+```sh
+pnpm --filter @newsroom/worker start   # one terminal: the newsroom + llm workers
+pnpm --filter @newsroom/console dev    # another terminal: http://localhost:3000
+# On the page: "Run now" starts today's edition with approval required.
+# Watch the story progress, then Approve (publishes) or Reject (doesn't).
+# Editions that nobody decides on within the approval timeout auto-publish.
+pnpm --filter @newsroom/worker start-edition -- --require-approval   # CLI equivalent
 ```
 
 Check the activities against the real world (live feeds and the local model, about 20 seconds):
