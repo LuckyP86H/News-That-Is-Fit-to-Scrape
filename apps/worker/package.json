@@ -5,6 +5,7 @@
   "scripts": {
     "start": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/main.ts",
     "start-edition": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/start-edition.ts",
+    "schedule:upsert": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/upsert-schedule.ts",
     "kill-test": "node scripts/kill-test.ts",
     "typecheck": "tsc --noEmit"
   },
