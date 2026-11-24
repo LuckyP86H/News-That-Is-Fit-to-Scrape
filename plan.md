@@ -1,6 +1,6 @@
 # News-That-Is-Fit-to-Scrape: plan and handoff
 
-**Updated:** 2026-11-22.
+**Updated:** 2026-11-23.
 **Where it's heading:** an AI-first news site that works well in English and Mandarin, grown out of this repo's 2019 news app.
 **How it gets there:** by learning Temporal hands-on, one verified step at a time.
 **Where it stands:** Phase One, the TypeScript foundation (Steps 0–3), is built, committed and its GitHub Actions checks pass. Pull request #14 was approved in review round 3 and merged into `master` on 2026-11-22 at the owner's call, closing Phase One. Step 4 — the daily edition workflow and the v1 vocabulary feature — is built on branch `step-4-edition-workflow` and is in review as pull request #15. One deployment check is failing — the Cloudflare Workers Builds check, for reasons recorded in Section 0.2; it is not a code failure. Section 0 has the exact state and the next actions. The state was independently re-verified in the takeover review of 2026-11-22 (Section 0.2, last rows).
@@ -62,7 +62,7 @@ Why pause here and not after Step 4:
 | Independent re-verification (takeover review) | Done, read-only, 2026-11-22 | Repository tree (88 entries, zero `.js` files), commit list, pull request and check runs read through the GitHub API; the branch's `plan.md` was byte-identical to the copy this review started from (sha256 `ce60ca5d…`) at review time; it has since been revised (`6d506db`, review round 1 and its follow-up). Code inspected statically. `pnpm check` was **not** re-run in the review environment, and the opt-in live test was not re-run (it needs Ollama on the owner's Mac); both rest on the Mac records above and, for the test suite, on the CI runs on the exact head commit. |
 | Review rounds 1-3 (lil-b-luv-coding) | **Approved** in round 3; merged (W4) | README images use relative paths; `listSources` deactivates sources dropped from the code list; `summarizeStory` saves the summary before reading token usage; feed text decodes numeric entities; unused `@temporalio/client` and `zod` removed from the worker. Two new tests (37 in all). A follow-up commit the same day deleted `docs/plan.zip` and made a missing edition draft fail non-retryably (`EditionNotRendered`); Markdown escaping of model output is recorded in 0.4 and deferred to Step 4. Round 2 found the fix-round texts overstated the CI history; the owner's correction commit and the round-3 approval closed the review |
 | Merge into `master` | **Done:** PR #14 merged 2026-11-22 (see the Pull request row above) | GitHub API, 2026-11-22 |
-| Step 4 (edition workflow + vocabulary) | Built on branch `step-4-edition-workflow`; **in review as PR #15** | PR #15 and the Step 4 results table in Section 5: the first real edition (2026-11-22) produced 20 stories / 20 summaries with `missingSources` empty, over 191 history events in 10m 21s; `llm_calls` averaged 30,766 ms/story (min 20,379 / max 40,538); the kill test passed ×3 with the completeness re-run at 20 == 20 == 20; the test suite stands at 43 passed + 1 skipped |
+| Step 4 (edition workflow + vocabulary) | Built on branch `step-4-edition-workflow`; **in review as PR #15** | PR #15 and the Step 4 results table in Section 5: the first real edition (2026-11-22) produced 20 stories / 20 summaries with `missingSources` empty, over 191 history events in 10m 21s; `llm_calls` averaged 30,766 ms/story (min 20,379 / max 40,538); the kill test passed ×3 with the completeness re-run at 20 == 20 == 20; the test suite stands at 56 passed + 1 skipped |
 
 **The same state, in the five categories the takeover review (2026-11-22) used:**
 
@@ -277,7 +277,7 @@ Every step runs inside Temporal workflows. A small Next.js console on your Mac s
 | Phase | Steps | What it delivers | State |
 |---|---|---|---|
 | **One: foundation** | 0–3 | Toolchain, TypeScript workspace, data model, tested newsroom activities | Built; wrap-up in Section 0.5 |
-| **Two: the Temporal core, local** (proposed) | 4–6 | The edition workflow, approval through a small console, a daily schedule — v1's first usable version (Section 7.1) | Not started |
+| **Two: the Temporal core, local** (proposed) | 4–6 | The edition workflow, approval through a small console, a daily schedule — v1's first usable version (Section 7.1) | Step 4 built, in review (PR #15); Steps 5–6 not started |
 | **Three: running live** (proposed) | 7–9 | Temporal Cloud, changing code safely, and the decision to leave or stay | Not started. Step 7 needs your go-ahead, because sign-up puts a card on file. |
 | **Later** | 10–11, plus Section 8 | Stretch goals, the retrospective, and goals not yet defined | Not committed |
 
@@ -906,7 +906,7 @@ What the build changed, compared with the plan above:
 | Edition history | 191 history events over a 10m 21s span; the history is committed as a replay fixture and shown in `docs/edition-history.gif` |
 | `llm_calls` timing | Average 30,766 ms/story (min 20,379 / max 40,538) |
 | Kill test (`pnpm kill-test`) | **PASSED ×3**; the completeness re-run matched at 20 == 20 == 20 |
-| Test suite | 43 passed + 1 skipped; typecheck exits 0; Biome lint exits 0 over 63 files |
+| Test suite | 56 passed + 1 skipped; typecheck exits 0; Biome lint exits 0 over 64 files |
 | Vocabulary | 3–5 key terms per story, each with an English definition and a Chinese gloss, from the same `summarizeStory` call, printed in the Markdown and JSON editions |
 | Markdown escaping (PR #14 nit 11) | Landed in this step: `renderEditionMarkdown` escapes the model-produced fields (headlines, summaries, vocabulary term / definition / gloss) so model text cannot inject Markdown structure; see Section 0.4 |
 
