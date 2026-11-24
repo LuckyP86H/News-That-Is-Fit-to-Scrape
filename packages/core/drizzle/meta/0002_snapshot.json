@@ -62,9 +62,7 @@
       "indexes": {
         "articles_canonicalUrl_unique": {
           "name": "articles_canonicalUrl_unique",
-          "columns": [
-            "canonicalUrl"
-          ],
+          "columns": ["canonicalUrl"],
           "isUnique": true
         }
       },
@@ -73,12 +71,8 @@
           "name": "articles_sourceId_sources_id_fk",
           "tableFrom": "articles",
           "tableTo": "sources",
-          "columnsFrom": [
-            "sourceId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["sourceId"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -230,12 +224,8 @@
           "name": "llm_calls_storyId_stories_id_fk",
           "tableFrom": "llm_calls",
           "tableTo": "stories",
-          "columnsFrom": [
-            "storyId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["storyId"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -371,9 +361,7 @@
       "indexes": {
         "story_articles_articleId_unique": {
           "name": "story_articles_articleId_unique",
-          "columns": [
-            "articleId"
-          ],
+          "columns": ["articleId"],
           "isUnique": true
         }
       },
@@ -382,12 +370,8 @@
           "name": "story_articles_storyId_stories_id_fk",
           "tableFrom": "story_articles",
           "tableTo": "stories",
-          "columnsFrom": [
-            "storyId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["storyId"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -395,22 +379,15 @@
           "name": "story_articles_articleId_articles_id_fk",
           "tableFrom": "story_articles",
           "tableTo": "articles",
-          "columnsFrom": [
-            "articleId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["articleId"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
         "story_articles_storyId_articleId_pk": {
-          "columns": [
-            "storyId",
-            "articleId"
-          ],
+          "columns": ["storyId", "articleId"],
           "name": "story_articles_storyId_articleId_pk"
         }
       },
@@ -492,22 +469,15 @@
           "name": "summaries_storyId_stories_id_fk",
           "tableFrom": "summaries",
           "tableTo": "stories",
-          "columnsFrom": [
-            "storyId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["storyId"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
         "summaries_storyId_promptVersion_pk": {
-          "columns": [
-            "storyId",
-            "promptVersion"
-          ],
+          "columns": ["storyId", "promptVersion"],
           "name": "summaries_storyId_promptVersion_pk"
         }
       },
