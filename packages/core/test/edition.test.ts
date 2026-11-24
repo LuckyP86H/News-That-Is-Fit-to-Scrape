@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'vitest';
 import {
+  DAILY_EDITION_SCHEDULE_ID,
   editionWorkflowId,
   parseEditionDate,
   resolveEditionDate,
+  SCHEDULED_BY_ID_ATTRIBUTE,
   SCHEDULED_START_TIME_ATTRIBUTE,
 } from '../src/index.ts';
 
@@ -22,6 +24,14 @@ describe('edition dates', () => {
 describe('resolveEditionDate (Step 6)', () => {
   test('the scheduled-start attribute name is the one Temporal sets', () => {
     expect(SCHEDULED_START_TIME_ATTRIBUTE).toBe('TemporalScheduledStartTime');
+  });
+
+  test('the scheduled-by attribute and the schedule ID are the ones Temporal sets (PR #17 fix)', () => {
+    // The console resolves schedule-started runs by these two values; if
+    // either drifts from what the server sets, scheduled runs go invisible
+    // again — the bug Lily's PR #17 review found.
+    expect(SCHEDULED_BY_ID_ATTRIBUTE).toBe('TemporalScheduledById');
+    expect(DAILY_EDITION_SCHEDULE_ID).toBe('daily-edition');
   });
 
   test('manual: an explicit editionDate wins over the scheduled time and now', () => {

@@ -2,6 +2,7 @@
 // 06:30 America/Toronto, start `dailyEditionWorkflow` with no edition date —
 // the workflow dates itself from the schedule's scheduled start time, so a
 // run the Mac slept through still editions the morning it was scheduled for.
+import { DAILY_EDITION_SCHEDULE_ID } from '@newsroom/core';
 import {
   ScheduleAlreadyRunning,
   type ScheduleClient,
@@ -10,7 +11,8 @@ import {
 } from '@temporalio/client';
 import { TASK_QUEUE } from './queues.ts';
 
-export const DAILY_SCHEDULE_ID = 'daily-edition';
+/** The daily schedule's ID; the value lives in @newsroom/core because the console resolves this schedule's runs by it. */
+export const DAILY_SCHEDULE_ID = DAILY_EDITION_SCHEDULE_ID;
 
 /** The edition's time zone (the same default the activities use). */
 export const EDITION_TIME_ZONE = 'America/Toronto';
@@ -27,6 +29,13 @@ export const EDITION_TIME_ZONE = 'America/Toronto';
  * schedule deliberately uses the Step 5 'auto' default instead, so the
  * edition is ready when the morning starts rather than two hours later.
  * Recorded as a deviation in the Step 6 results.)
+ *
+ * The action deliberately sets no `workflowId`: the option is a single
+ * static string, so it cannot name each day's `edition-<date>`; left unset,
+ * the server gives every firing its own schedule-prefixed ID. The console
+ * finds a date's scheduled run through the server-set
+ * `TemporalScheduledById` / `TemporalScheduledStartTime` search attributes
+ * (PR #17 review fix; see `editionWorkflowId` in @newsroom/core).
  */
 export function dailyEditionScheduleOptions(): ScheduleOptions {
   return {

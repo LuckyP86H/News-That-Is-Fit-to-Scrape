@@ -15,10 +15,37 @@ export function parseEditionDate(value: string): EditionDate {
   return value as EditionDate;
 }
 
-/** One workflow ID per date, so Temporal refuses a second concurrent run for the same edition. */
+/**
+ * The workflow ID of a manually started edition (console "Run now", the
+ * `start-edition` CLI): one ID per date, so Temporal refuses a second
+ * concurrent manual run for the same edition.
+ *
+ * Schedule-started runs are the exception, and this function's contract no
+ * longer covers them: the daily Schedule's action cannot template a
+ * per-date ID (its `workflowId` is one static string), so the server gives
+ * each scheduled firing its own schedule-prefixed ID. A scheduled run is
+ * bound to its edition date by the server-set search attributes
+ * (`TemporalScheduledById` + `TemporalScheduledStartTime`), and the console
+ * resolves a date's run across both ID spaces — this ID first, then the
+ * scheduled runs for that date's slot (PR #17 review fix). The duplicate-run
+ * protection for a date therefore lives in that resolution plus the
+ * console's start guard, not in this ID alone.
+ */
 export function editionWorkflowId(date: EditionDate): string {
   return `edition-${date}`;
 }
+
+/** The daily edition Schedule's ID (plan Step 6), shared by the worker that upserts it and the console that resolves its runs. */
+export const DAILY_EDITION_SCHEDULE_ID = 'daily-edition';
+
+/**
+ * The system search attribute Temporal sets on every workflow a Schedule
+ * starts: the ID of the schedule that started it (Temporal Platform docs,
+ * "Default Search Attributes"). Together with
+ * `SCHEDULED_START_TIME_ATTRIBUTE` it is how the console finds a
+ * schedule-started run for a given edition date (PR #17 review fix).
+ */
+export const SCHEDULED_BY_ID_ATTRIBUTE = 'TemporalScheduledById';
 
 /**
  * The system search attribute Temporal sets on every workflow a Schedule starts:

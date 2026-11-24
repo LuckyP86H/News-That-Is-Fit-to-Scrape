@@ -5,19 +5,23 @@
 // so TEMPORAL_PROFILE=local|cloud picks the server with no code change.
 import {
   approveUpdate,
+  DAILY_EDITION_SCHEDULE_ID,
   type DailyEditionResult,
   DEFAULT_APPROVAL_TIMEOUT,
   type EditionDate,
-  type EditionProgress,
+  editionDateForInstant,
   editionWorkflowId,
   NEWSROOM_TASK_QUEUE,
   parseEditionDate,
   progressQuery,
   rejectUpdate,
+  SCHEDULED_BY_ID_ATTRIBUTE,
+  SCHEDULED_START_TIME_ATTRIBUTE,
 } from '@newsroom/core';
-import { Client, Connection, WorkflowNotFoundError } from '@temporalio/client';
+import { Client, Connection, type WorkflowHandle, WorkflowNotFoundError } from '@temporalio/client';
 import { loadClientConnectConfig } from '@temporalio/envconfig';
 import { getEditionRow } from './editions';
+import type { EditionRunSource, ProgressState } from './progress';
 
 let clientPromise: Promise<Client> | undefined;
 
@@ -36,11 +40,7 @@ export function temporalClient(): Promise<Client> {
   return clientPromise;
 }
 
-export type ProgressState =
-  | { kind: 'running'; progress: EditionProgress }
-  | { kind: 'finished'; result: DailyEditionResult }
-  | { kind: 'not-running'; editionStatus?: string }
-  | { kind: 'unreachable'; error: string };
+export { canRunNow, type EditionRunSource, type ProgressState } from './progress';
 
 function errorMessage(err: unknown): string {
   // A refused update reaches the client as a generic 'Workflow Update failed'
@@ -55,10 +55,77 @@ function errorMessage(err: unknown): string {
   return message;
 }
 
+/** The edition's time zone — the same rule `todayEditionDate` and the worker's resolveEditionDate use. */
+const EDITION_TIME_ZONE = process.env.NEWSROOM_TIME_ZONE ?? 'America/Toronto';
+
+interface EditionRun {
+  handle: WorkflowHandle;
+  source: EditionRunSource;
+  workflowId: string;
+}
+
+/** The first scheduled-start value of a search-attribute set, as a Date (undefined when absent/unparseable). */
+function scheduledStartOf(searchAttributes: Record<string, unknown>): Date | undefined {
+  const raw = searchAttributes[SCHEDULED_START_TIME_ATTRIBUTE];
+  const first = Array.isArray(raw) ? raw[0] : raw;
+  if (first instanceof Date) return first;
+  if (typeof first === 'string' && first !== '') {
+    const parsed = new Date(first);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+  return undefined;
+}
+
+/**
+ * Finds the workflow run that owns one edition date, across both ID spaces
+ * (PR #17 review fix). Manual runs (console "Run now", the CLI) carry the
+ * `edition-<date>` ID and win when present. Schedule-started runs carry
+ * server-generated schedule-prefixed IDs, so they are found through the
+ * visibility index instead: every run the daily schedule started carries
+ * `TemporalScheduledById = 'daily-edition'`, and the one whose
+ * `TemporalScheduledStartTime` falls on this date in the edition time zone
+ * is this date's run — the same slot rule the workflow itself dates by, so
+ * catch-up and backfill runs resolve to their slot's date, not the day
+ * they happened to execute. A running scheduled run beats a finished one;
+ * among finished ones the latest start wins. Returns undefined when no run
+ * of either origin exists for the date.
+ */
+async function findEditionRun(client: Client, editionDate: EditionDate): Promise<EditionRun | undefined> {
+  const manualId = editionWorkflowId(editionDate);
+  const manual = client.workflow.getHandle(manualId);
+  try {
+    await manual.describe();
+    return { handle: manual, source: 'manual', workflowId: manualId };
+  } catch (err) {
+    if (!(err instanceof WorkflowNotFoundError)) throw err;
+  }
+
+  const query = `WorkflowType = 'dailyEditionWorkflow' AND ${SCHEDULED_BY_ID_ATTRIBUTE} = '${DAILY_EDITION_SCHEDULE_ID}'`;
+  let best: { workflowId: string; running: boolean; startTime: Date } | undefined;
+  for await (const info of client.workflow.list({ query })) {
+    const scheduledStart = scheduledStartOf(info.searchAttributes);
+    if (!scheduledStart || editionDateForInstant(scheduledStart, EDITION_TIME_ZONE) !== editionDate) continue;
+    const candidate = {
+      workflowId: info.workflowId,
+      running: info.status.name === 'RUNNING',
+      startTime: info.startTime,
+    };
+    if (
+      !best ||
+      (candidate.running && !best.running) ||
+      (candidate.running === best.running && candidate.startTime > best.startTime)
+    ) {
+      best = candidate;
+    }
+  }
+  if (!best) return undefined;
+  return { handle: client.workflow.getHandle(best.workflowId), source: 'scheduled', workflowId: best.workflowId };
+}
+
 /**
  * Current state of one date's edition: live progress from progressQuery while the
- * workflow runs; its result once finished; otherwise the SQLite edition status
- * (or nothing, if that date has no edition yet).
+ * workflow runs (manual or schedule-started); its result once finished;
+ * otherwise the SQLite edition status (or nothing, if that date has no edition yet).
  */
 export async function getProgress(date: string): Promise<ProgressState> {
   let editionDate: EditionDate;
@@ -73,15 +140,24 @@ export async function getProgress(date: string): Promise<ProgressState> {
   } catch (err) {
     return { kind: 'unreachable', error: `Cannot connect to Temporal: ${errorMessage(err)}` };
   }
-  const handle = client.workflow.getHandle(editionWorkflowId(editionDate));
+  let run: EditionRun | undefined;
   try {
-    const description = await handle.describe();
+    run = await findEditionRun(client, editionDate);
+  } catch (err) {
+    return { kind: 'unreachable', error: errorMessage(err) };
+  }
+  if (!run) {
+    const row = getEditionRow(date);
+    return { kind: 'not-running', editionStatus: row?.status };
+  }
+  try {
+    const description = await run.handle.describe();
     if (description.status.name === 'RUNNING') {
-      const progress = await handle.query(progressQuery);
-      return { kind: 'running', progress };
+      const progress = await run.handle.query(progressQuery);
+      return { kind: 'running', progress, source: run.source };
     }
-    const result = (await handle.result()) as DailyEditionResult;
-    return { kind: 'finished', result };
+    const result = (await run.handle.result()) as DailyEditionResult;
+    return { kind: 'finished', result, source: run.source };
   } catch (err) {
     if (err instanceof WorkflowNotFoundError) {
       const row = getEditionRow(date);
@@ -96,11 +172,33 @@ export interface ActionOutcome {
   message: string;
 }
 
-/** Starts today's edition with approval required (the console's "Run now"). */
+/**
+ * Starts today's edition with approval required (the console's "Run now").
+ * Refused when the date already has a workflow run of either origin or a
+ * stored edition row: starting anyway would duplicate a run the schedule
+ * already produced or is producing (PR #17 review fix). The panel hides the
+ * button in those states; this check is the server-side backstop for stale
+ * pages and races, so the trap is closed even if the click happens.
+ */
 export async function startEdition(date: string): Promise<ActionOutcome> {
   try {
     const editionDate = parseEditionDate(date);
     const client = await temporalClient();
+    const existing = await findEditionRun(client, editionDate);
+    if (existing) {
+      const status = (await existing.handle.describe()).status.name.toLowerCase();
+      return {
+        ok: false,
+        message: `Edition ${date} already has a ${existing.source} run (${existing.workflowId}, ${status}); "Run now" is only for a date with no run yet.`,
+      };
+    }
+    const row = getEditionRow(date);
+    if (row) {
+      return {
+        ok: false,
+        message: `Edition ${date} already exists with stored status "${row.status}"; "Run now" is only for a date with no run yet.`,
+      };
+    }
     await client.workflow.start('dailyEditionWorkflow', {
       taskQueue: NEWSROOM_TASK_QUEUE,
       workflowId: editionWorkflowId(editionDate),
@@ -112,24 +210,26 @@ export async function startEdition(date: string): Promise<ActionOutcome> {
   }
 }
 
-/** Sends the approve update; a validator refusal comes back as the message, verbatim. */
+/** Sends the approve update to the date's actual run (manual or scheduled); a validator refusal comes back as the message, verbatim. */
 export async function approveEdition(date: string): Promise<ActionOutcome> {
   try {
     const client = await temporalClient();
-    const handle = client.workflow.getHandle(editionWorkflowId(parseEditionDate(date)));
-    await handle.executeUpdate(approveUpdate);
+    const run = await findEditionRun(client, parseEditionDate(date));
+    if (!run) return { ok: false, message: `No workflow run found for edition ${date}; nothing to approve.` };
+    await run.handle.executeUpdate(approveUpdate);
     return { ok: true, message: `Approved ${date}; publishing now.` };
   } catch (err) {
     return { ok: false, message: errorMessage(err) };
   }
 }
 
-/** Sends the reject update; a validator refusal comes back as the message, verbatim. */
+/** Sends the reject update to the date's actual run (manual or scheduled); a validator refusal comes back as the message, verbatim. */
 export async function rejectEdition(date: string): Promise<ActionOutcome> {
   try {
     const client = await temporalClient();
-    const handle = client.workflow.getHandle(editionWorkflowId(parseEditionDate(date)));
-    await handle.executeUpdate(rejectUpdate, { args: ['Rejected from the console'] });
+    const run = await findEditionRun(client, parseEditionDate(date));
+    if (!run) return { ok: false, message: `No workflow run found for edition ${date}; nothing to reject.` };
+    await run.handle.executeUpdate(rejectUpdate, { args: ['Rejected from the console'] });
     return { ok: true, message: `Rejected ${date}; it will not be published.` };
   } catch (err) {
     return { ok: false, message: errorMessage(err) };
