@@ -20,6 +20,60 @@ export function editionWorkflowId(date: EditionDate): string {
   return `edition-${date}`;
 }
 
+/**
+ * The system search attribute Temporal sets on every workflow a Schedule starts:
+ * the time that run was scheduled to start, per the schedule's spec (Temporal
+ * Platform docs, "Default Search Attributes"). Verified in Step 6 against the
+ * TypeScript SDK 1.26 typings: `workflowInfo()` exposes it as
+ * `searchAttributes['TemporalScheduledStartTime']`, a `Date[]` (Datetime values
+ * decode to Dates). It is the *nominal* time — for a catch-up or backfill run
+ * it stays the missed/past slot, unlike the workflow's actual start time.
+ */
+export const SCHEDULED_START_TIME_ATTRIBUTE = 'TemporalScheduledStartTime';
+
+/** The calendar date (YYYY-MM-DD) of an instant in the given IANA time zone. */
+export function editionDateForInstant(instant: Date, timeZone: string): EditionDate {
+  return parseEditionDate(new Intl.DateTimeFormat('en-CA', { timeZone }).format(instant));
+}
+
+export interface EditionDateResolution {
+  /** Explicit date from a manual run. Always wins when present. */
+  explicitDate?: string;
+  /**
+   * The schedule's scheduled start time for this run (the
+   * `TemporalScheduledStartTime` search attribute), as a Date or an ISO
+   * string. Absent for manual runs; ignored when unparseable.
+   */
+  scheduledStartTime?: Date | string | null;
+  /** Fallback clock: "now", used when neither of the above yields a date. */
+  now: Date;
+  /** Time zone that decides which calendar date an instant belongs to. */
+  timeZone: string;
+}
+
+/**
+ * Decides which date an edition belongs to (plan Sections 2.3 #6 and 5, Step 6).
+ * Precedence: an explicit `editionDate` (manual runs) wins; otherwise the
+ * schedule's scheduled start time, converted to a calendar date in the edition
+ * time zone — so a run that fires late (catch-up) or for a past window
+ * (backfill) still editions the slot it was scheduled for, not today;
+ * otherwise today in the edition time zone. Pure and deterministic, so both
+ * the `resolveEditionDate` activity and tests use this one implementation.
+ */
+export function resolveEditionDate(resolution: EditionDateResolution): EditionDate {
+  if (resolution.explicitDate !== undefined) {
+    return parseEditionDate(resolution.explicitDate);
+  }
+  const scheduled = resolution.scheduledStartTime;
+  if (scheduled !== undefined && scheduled !== null && scheduled !== '') {
+    const instant = scheduled instanceof Date ? scheduled : new Date(scheduled);
+    if (!Number.isNaN(instant.getTime())) {
+      return editionDateForInstant(instant, resolution.timeZone);
+    }
+  }
+  return editionDateForInstant(resolution.now, resolution.timeZone);
+}
+
 /** Stages reported by the edition workflow's progress query (Step 5). */
 export const EDITION_STAGES = [
   'starting',

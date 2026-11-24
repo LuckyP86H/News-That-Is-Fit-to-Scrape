@@ -10,8 +10,9 @@ import {
   parseApprovalTimeoutMs,
   progressQuery,
   rejectUpdate,
+  SCHEDULED_START_TIME_ATTRIBUTE,
 } from '@newsroom/core';
-import { condition, proxyActivities, setHandler } from '@temporalio/workflow';
+import { condition, proxyActivities, setHandler, workflowInfo } from '@temporalio/workflow';
 import type { Activities } from '../activities/index.ts';
 
 export type { DailyEditionInput, DailyEditionResult } from '@newsroom/core';
@@ -52,6 +53,23 @@ const llm = proxyActivities<Pick<Activities, 'summarizeStory'>>({
 });
 
 /**
+ * The time this run was scheduled to start, when a Schedule started it.
+ * Temporal sets the `TemporalScheduledStartTime` system search attribute on
+ * schedule-started workflows (Step 6, verified against SDK 1.26: it is on
+ * `workflowInfo().searchAttributes`, Datetime values decoding to Dates).
+ * Returns an ISO string for the `resolveEditionDate` activity, or undefined
+ * for manual runs. Reading workflow info issues no commands, so this is safe
+ * for replay — and it is only consulted when the input carries no explicit
+ * date, which keeps the Step 4 history (explicit date) replaying identically.
+ */
+function scheduledStartTimeIso(): string | undefined {
+  const first = workflowInfo().searchAttributes[SCHEDULED_START_TIME_ATTRIBUTE]?.[0];
+  if (first instanceof Date) return first.toISOString();
+  if (typeof first === 'string' && first !== '') return first;
+  return undefined;
+}
+
+/**
  * One day's edition, end to end. Partial failure is normal: a feed that fails is recorded
  * as missing, and a story whose summary keeps failing is left out — the edition still publishes.
  * Publishing is idempotent per date, so the edition is published exactly once.
@@ -61,6 +79,10 @@ const llm = proxyActivities<Pick<Activities, 'summarizeStory'>>({
  * auto-publishes (plan Section 2.3 decision 10). When `approval` is absent the
  * workflow defaults to 'auto' and publishes straight away — the Step 4 behaviour,
  * which is what keeps the recorded Step 4 history replayable.
+ *
+ * Step 6: a run started by the daily Schedule carries no `editionDate`; the
+ * workflow then dates the edition from the schedule's scheduled start time
+ * (see `scheduledStartTimeIso`), never from the time it happens to run.
  */
 export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promise<DailyEditionResult> {
   const state: EditionProgress = {
@@ -132,7 +154,12 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
     },
   );
 
-  const editionDate = input.editionDate ?? (await io.resolveEditionDate());
+  // Step 6: with no explicit date, the edition dates itself from the
+  // schedule's scheduled start time (catch-up and backfill runs keep their
+  // slot's date); the activity falls back to today in Toronto when this run
+  // was not schedule-started. An explicit input date never reaches this call.
+  const editionDate =
+    input.editionDate ?? (await io.resolveEditionDate({ scheduledStartTime: scheduledStartTimeIso() }));
   state.editionDate = editionDate;
 
   state.stage = 'fetching';

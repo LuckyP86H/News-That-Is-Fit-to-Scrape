@@ -1,6 +1,6 @@
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { renderEditionMarkdown } from '@newsroom/core';
+import { renderEditionMarkdown, resolveEditionDate as resolveEditionDatePure } from '@newsroom/core';
 import { getEditionStories, schema } from '@newsroom/core/db';
 import { ApplicationFailure } from '@temporalio/activity';
 import { eq } from 'drizzle-orm';
@@ -23,9 +23,20 @@ export function editionActivities(deps: ActivityDeps) {
   const loadStories = (editionDate: string) => getEditionStories(db, editionDate);
 
   return {
-    /** Today's date in the edition time zone. Step 6 replaces this with the schedule's scheduled time. */
-    async resolveEditionDate(): Promise<string> {
-      return new Intl.DateTimeFormat('en-CA', { timeZone: deps.editionTimeZone }).format(deps.now());
+    /**
+     * The edition's date (Step 6). The workflow passes the schedule's
+     * `TemporalScheduledStartTime` when this run came from a schedule, and the
+     * date is that slot's calendar date in the edition time zone — so catch-up
+     * and backfill runs edition their slot, not today. With no scheduled time
+     * it is today in the edition time zone. The precedence rules live in
+     * `resolveEditionDate` in @newsroom/core, unit-tested there.
+     */
+    async resolveEditionDate(input?: { scheduledStartTime?: string }): Promise<string> {
+      return resolveEditionDatePure({
+        scheduledStartTime: input?.scheduledStartTime,
+        now: deps.now(),
+        timeZone: deps.editionTimeZone,
+      });
     },
 
     /** Writes the draft edition (Markdown, JSON, RSS) under <dataDir>/editions. Stories without a summary are left out. */
