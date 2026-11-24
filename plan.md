@@ -1034,9 +1034,9 @@ What the build changed, compared with the plan above:
 **Verify before moving on:**
 
 - [ ] On two mornings, editions are created without you doing anything (on time, or after the Mac woke).
-- [ ] The backfilled run produced the *past* date's edition, not today's.
+- [x] The backfilled run produced the *past* date's edition, not today's.
 - [ ] After a reboot, the server and worker come back, and the schedule still exists.
-- [ ] `docs/morning-schedule.gif` is recorded and in the README.
+- [x] `docs/morning-schedule.gif` is recorded and in the README.
 
 **Step 6 results (built 2026-11-24; in review as draft PR #17):**
 
@@ -1057,8 +1057,15 @@ What the build changed, compared with the plan above:
 - **The search-attribute question in Section 6 is answered.** The attribute is `TemporalScheduledStartTime` (Datetime), set by the server on schedule-started workflows alongside `TemporalScheduledById`. In the TypeScript SDK the workflow reads it as `workflowInfo().searchAttributes['TemporalScheduledStartTime']`, whose values decode to `Date[]`. The workflow passes the first value to the `resolveEditionDate` activity as an ISO string; the precedence logic itself is a pure function in `packages/core` (`resolveEditionDate`), so it is unit-tested without a server.
 - **The dating workflow tests run on `createLocal()`, not `createTimeSkipping()` — a test-server limitation, found in CI.** The first Step 6 head failed one CI test (run `45431616447`): the Java time-skipping test server does not define `TemporalScheduledStartTime` and offers no way to register it (the testing package's `searchAttributes` registration exists only for the dev-server config), so starting a workflow with the attribute there is rejected as `INVALID_ARGUMENT`. Only a real server defines the attribute, so `apps/worker/test/scheduled-edition.test.ts` uses `TestWorkflowEnvironment.createLocal()` — the Step 1 lesson — with the reason recorded in the file. Every other workflow test file keeps `createTimeSkipping()`. Production behaviour is unaffected: on a real server the Schedule machinery sets the attribute itself, as the two backfills above show.
 - **The real editions used `qwen3:0.6b`, not `newsroom-qwen`** — the only model in the build VM, as in Steps 4 and 5. The editions are plumbing proofs, not quality samples.
+- **The build VM needed tooling installs the Mac setup doesn't mention.** The Temporal CLI was absent and was installed via the official `temporal.download/cli.sh` script to `~/.temporalio/bin` (it resolved to the plan-pinned 1.10.1, Server 1.32.2); VHS 0.12.1 and ttyd 1.7.7 were installed to `~/.local/bin` for the GIF; Ollama was not running in this VM (no systemd unit is present) and was started manually with `ollama serve` from `~/.local/bin/ollama`; only `qwen3:0.6b` exists locally, so all verification editions used it (plumbing proofs).
+- **The GIF recording lost the tail frames of an earlier take when `/tmp` (tmpfs) filled during VHS recording.** The shipped `docs/morning-schedule.gif` is complete where it matters (schedule describe → backfill → the 2026-11-19 edition listed and opened; 291 frames, 171 KB).
+- **Console caveat for schedule-started runs (noted, not changed in Step 6).** The console's live progress/approve/reject look workflows up by the manual `edition-<date>` workflow ID; schedule-started runs carry server-generated schedule-prefixed IDs, so their live progress is not shown in the progress panel — their editions do appear through the SQLite-backed edition list and the `/editions/[date]` pages once rendered. Approval is moot for `'auto'` runs.
 - **Verification reset local state in two places** (all gitignored): the whole `.data/` was reset before the first upsert so workflow IDs and clustering started clean, and before the GIF recording only the app database and editions were reset (Temporal's own database file was kept), so the GIF's backfill clusters a full 20-story edition instead of the leftovers of the earlier proofs.
 - **Still open, by design:** the Verify checklist's first item — two mornings of editions with nobody touching the Mac — cannot be checked in the build VM. It needs the LaunchAgents installed on the owner's Mac (README, "Run it every morning") and two real mornings; it stays an unchecked, pending-owner item rather than a claimed pass. The reboot row of the checklist is covered locally only in its server form (kill/restart on the same database file, above); the at-login form is the same LaunchAgent install.
+
+**Step 6 fix round (2026-11-24, PR #17 review):**
+
+- **Adversarial review verdict: SOUND WITH FINDINGS, no blockers, no code findings.** Its one should-fix was records-only: the Step 6 deviation list above was incomplete. The three bullets added in this round — the build VM's tooling installs, the GIF take lost when `/tmp` filled, and the console caveat for schedule-started runs (previously recorded only in PR #17's body) — close it, and the Verify checklist above now ticks only the boxes the results table proves (backfill, GIF), leaving the two-mornings and reboot items unchecked as pending owner actions. No code changed in this round.
 
 **You learn:** Schedules (overlap, catch-up, backfill); that server availability and worker availability are different things; persistence.
 
