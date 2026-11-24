@@ -82,6 +82,26 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
       );
     }
   };
+  // Runtime argument validation (Step 5 fix round): the defineUpdate type
+  // parameters in @newsroom/core are compile-time only, so a client can still
+  // send missing, wrong-typed or extra arguments at runtime (proven in CI,
+  // workflow run 45407237049: the shipped workflow accepted all three).
+  // Temporal update validators receive the update's arguments, so these pure
+  // checks run in the validators below, before any handler or state change.
+  const refuseBadApproveArgs = (...args: unknown[]): void => {
+    if (args.length !== 0) {
+      throw new Error(
+        `Cannot approve: edition ${state.editionDate || '(date pending)'} approve takes no arguments (received ${args.length})`,
+      );
+    }
+  };
+  const refuseBadRejectReason = (reason: unknown): void => {
+    if (typeof reason !== 'string' || reason.trim() === '') {
+      throw new Error(
+        `Cannot reject: edition ${state.editionDate || '(date pending)'} rejection reason must be a non-empty string`,
+      );
+    }
+  };
   setHandler(
     approveUpdate,
     () => {
@@ -89,8 +109,9 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
       state.decision = decision;
     },
     {
-      validator: () => {
+      validator: (...args: unknown[]) => {
         refuseUnlessAwaiting('approve');
+        refuseBadApproveArgs(...args);
       },
     },
   );
@@ -104,8 +125,9 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
       state.rejectionReason = reason;
     },
     {
-      validator: () => {
+      validator: (reason: unknown) => {
         refuseUnlessAwaiting('reject');
+        refuseBadRejectReason(reason);
       },
     },
   );
