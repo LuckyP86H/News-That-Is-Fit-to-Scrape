@@ -3,7 +3,7 @@
 **Updated:** 2026-11-22.
 **Where it's heading:** an AI-first news site that works well in English and Mandarin, grown out of this repo's 2019 news app.
 **How it gets there:** by learning Temporal hands-on, one verified step at a time.
-**Where it stands:** Phase One, the TypeScript foundation (Steps 0–3), is built, committed and its GitHub Actions checks pass. Pull request #14 had its Round 1 review on 2026-11-22 (changes requested, all of them small); the fixes are on the branch and it awaits re-review and the owner's merge. One deployment check is failing — the Cloudflare Workers Builds check, for reasons recorded in Section 0.2; it is not a code failure. Section 0 has the exact state and the next actions. The state was independently re-verified in the takeover review of 2026-11-22 (Section 0.2, last rows).
+**Where it stands:** Phase One, the TypeScript foundation (Steps 0–3), is built, committed and its GitHub Actions checks pass. Pull request #14 was approved in review round 3 and merged into `master` on 2026-11-22 at the owner's call, closing Phase One. Step 4 — the daily edition workflow and the v1 vocabulary feature — is built on branch `step-4-edition-workflow` and is in review as pull request #15. One deployment check is failing — the Cloudflare Workers Builds check, for reasons recorded in Section 0.2; it is not a code failure. Section 0 has the exact state and the next actions. The state was independently re-verified in the takeover review of 2026-11-22 (Section 0.2, last rows).
 **Cost rule:** $0 by default. On 2026-11-22 the owner relaxed the old zero-cost constraint: paid experiments are allowed, but only after the owner approves each one. Nothing paid has been started (Sections 6 and 7).
 
 A fact is stated plainly only where it was checked, and each results table says how. Assumptions and unverified items are marked **(verify in Step N)** or listed in Section 6.
@@ -61,14 +61,15 @@ Why pause here and not after Step 4:
 | Cloudflare Worker `news-that-is-fit-to-scrape` | Exists as a dashboard service; **role not yet decided** | Created by hand by the owner and connected to this repo through Workers Builds (that is why its check runs on the pull request). It is **not** the Temporal worker: Temporal workers need real Node.js and cannot run on Cloudflare Workers. Its plausible future job is serving the published edition (compare Step 10). Until it has a job, treat it as a placeholder; its failing builds are expected, not a defect in this codebase. |
 | Independent re-verification (takeover review) | Done, read-only, 2026-11-22 | Repository tree (88 entries, zero `.js` files), commit list, pull request and check runs read through the GitHub API; the branch's `plan.md` was byte-identical to the copy this review started from (sha256 `ce60ca5d…`) at review time; it has since been revised (`6d506db`, review round 1 and its follow-up). Code inspected statically. `pnpm check` was **not** re-run in the review environment, and the opt-in live test was not re-run (it needs Ollama on the owner's Mac); both rest on the Mac records above and, for the test suite, on the CI runs on the exact head commit. |
 | Review rounds 1-3 (lil-b-luv-coding) | **Approved** in round 3; merged (W4) | README images use relative paths; `listSources` deactivates sources dropped from the code list; `summarizeStory` saves the summary before reading token usage; feed text decodes numeric entities; unused `@temporalio/client` and `zod` removed from the worker. Two new tests (37 in all). A follow-up commit the same day deleted `docs/plan.zip` and made a missing edition draft fail non-retryably (`EditionNotRendered`); Markdown escaping of model output is recorded in 0.4 and deferred to Step 4. Round 2 found the fix-round texts overstated the CI history; the owner's correction commit and the round-3 approval closed the review |
-| Merge into `master` | **Not done** | — |
+| Merge into `master` | **Done:** PR #14 merged 2026-11-22 (see the Pull request row above) | GitHub API, 2026-11-22 |
+| Step 4 (edition workflow + vocabulary) | Built on branch `step-4-edition-workflow`; **in review as PR #15** | PR #15 and the Step 4 results table in Section 5: the first real edition (2026-11-22) produced 20 stories / 20 summaries with `missingSources` empty, over 191 history events in 10m 21s; `llm_calls` averaged 30,766 ms/story (min 20,379 / max 40,538); the kill test passed ×3 with the completeness re-run at 20 == 20 == 20; the test suite stands at 43 passed + 1 skipped |
 
 **The same state, in the five categories the takeover review (2026-11-22) used:**
 
-- **Implemented and verified.** The repository state itself: branch `rebuild/typescript` with the commits above (the Phase One code commits, the plan record and diagrams, the takeover-review plan revision, the MIT LICENSE, the review visuals and the review-round fixes); the pnpm workspace layout; zero `.js` files in the tree; every Phase One file the steps describe is present. GitHub Actions executed the suite on the final commit and passed (install, type check, lint, tests), and a static count of the test files reconciles with the recorded tally: 35 runnable cases, plus the 1 opt-in live test that skips itself (37 runnable cases after review round 1 added two tests). Pull request #14 is open and mergeable. The 12 step diagrams are present, valid XML, and their statuses match this section; the Step 9 diagram's corrected flow (deleting the namespace and account applies to options A and B only) is in the committed version.
+- **Implemented and verified.** The repository state itself: branch `rebuild/typescript` with the commits above (the Phase One code commits, the plan record and diagrams, the takeover-review plan revision, the MIT LICENSE, the review visuals and the review-round fixes); the pnpm workspace layout; zero `.js` files in the tree; every Phase One file the steps describe is present. GitHub Actions executed the suite on the final commit and passed (install, type check, lint, tests), and a static count of the test files reconciles with the recorded tally: 35 runnable cases, plus the 1 opt-in live test that skips itself (37 runnable cases after review round 1 added two tests). Pull request #14 was merged into `master` on 2026-11-22. The 12 step diagrams are present, valid XML, and their statuses match this section; the Step 9 diagram's corrected flow (deleting the namespace and account applies to options A and B only) is in the committed version.
 - **Present but not verified as working.** The activities' runtime behavior as re-checked by this review: the code was inspected statically and matches the design in Sections 4–5 (canonicalization, Jaccard grouping at 0.5, the bilingual summary schema, publish-at-most-once per date), but `pnpm check` was not re-run in the review environment, the opt-in live test was not re-run (it needs Ollama on the owner's Mac), and the worker quick-start (`ping` returns `pong`) rests on the README and the Mac records in the table above.
-- **Partially implemented.** The product: every edition building block exists as a tested activity, but there is no edition workflow, schedule, approval step, console or audio — the only workflow is the `ping` placeholder. The Step 1 playground exists only on the owner's Mac. The Cloudflare Worker exists as a connected dashboard service with nothing to deploy.
-- **Missing or blocked.** A working Cloudflare deployment (builds failing; no deployable Worker code in the repo — and no job for one yet). The v1 vocabulary feature (Step 4).
+- **Partially implemented.** The product: every edition building block exists as a tested activity, and Step 4 (in PR #15) adds the `dailyEditionWorkflow` that runs a whole edition — `ping` is no longer the only workflow — but there is still no schedule, approval step, console or audio. The Step 1 playground exists only on the owner's Mac. The Cloudflare Worker exists as a connected dashboard service with nothing to deploy.
+- **Missing or blocked.** A working Cloudflare deployment (builds failing; no deployable Worker code in the repo — and no job for one yet). The v1 vocabulary feature is no longer missing: it was built in Step 4 (PR #15).
 - **Inaccessible and therefore unknown.** The Cloudflare dashboard and the Workers Builds logs, which need the owner's own login: the exact build failure reason, and whether the Worker serves anything today, are unknown. The owner-linked build (`c292b03d`) is not the latest; each new head gets a new failing build, whose id is on its check run.
 
 ### 0.3 What Phase One still needs
@@ -96,7 +97,7 @@ Why pause here and not after Step 4:
 | Only 1 of 7 sources is Chinese | The source list | A later phase; it matters for the Mandarin goal |
 | The repo has no license | `gh repo view` | **Done:** the W6 decision was MIT; the LICENSE was added 2026-11-22 (`f8f0b3d`) |
 | Two stale Dependabot branches on GitHub | `git ls-remote` | Cleanup after merging (W5) |
-| No product-demo GIFs yet | Nothing worth filming until Step 4 | Step 4 onward |
+| No product-demo GIFs yet | Nothing worth filming until Step 4 | **Done in Step 4 (PR #15):** `docs/crash-and-resume.gif` and `docs/edition-history.gif` are recorded and shown in the README's "See it work" section |
 | The Cloudflare Worker has no job yet, and its Workers Builds check fails | Section 0.2: no wrangler config, Worker entry point or web app exists in the repo | Decide its role when a public surface is chosen (Step 10 / Section 8). Until then its failing builds are expected; pausing the Workers Builds connection is the owner's dashboard call. |
 | `docs/plan.zip` duplicated the 12 SVGs stored beside it in `docs/plan/` and carried `__MACOSX/` metadata files | Tree listing, 2026-11-22 (byte-identical, verified in the takeover review) | **Deleted** in the review round 1 follow-up commit; `docs/plan/` is the only copy now |
 
@@ -117,7 +118,7 @@ Why pause here and not after Step 4:
 - **Feed quirks handled in the code:**
   - TechCrunch returns 403 without a User-Agent header.
   - OpenAI's feed holds 1,421 items and Hugging Face's 915, so `fetchFeed` keeps only items from the last 48 hours, at most 30 per feed.
-- **Edition rendering does not escape model output.** Summaries are interpolated into the edition Markdown as-is: a summary containing `##` or a Markdown link would change the rendered layout. Nothing is published to readers in Phase One, so this does not block it. The escaping rules belong with the Step 4 work, where the renderer and the edition format are next touched.
+- **Edition rendering did not escape model output — fixed in Step 4 (PR #15).** In Phase One, summaries were interpolated into the edition Markdown as-is: a summary containing `##` or a Markdown link would change the rendered layout. Nothing was published to readers in Phase One, so it did not block it, and the escaping rules were deferred to the Step 4 work (PR #14 review, nit 11). Step 4 landed the escaping in `renderEditionMarkdown` (`packages/core/src/render.ts`): the model-produced fields — `headlineEn`, `headlineZh`, `summaryEn`, `summaryZh`, and each vocabulary item's `term`, `definitionEn` and `glossZh` — are backslash-escaped so Markdown structure in model text (headings, links, emphasis) renders inert, while the template's own Markdown, source names/URLs, the date and the missing-sources line are untouched and CJK text passes through unchanged. Unit tests in `packages/core/test/render.test.ts` cover the escaped fields.
 
 ### 0.5 Next actions, in order
 
@@ -241,7 +242,7 @@ nvm use && pnpm install && pnpm check
 - **Keep the toolchain:** Node 24, pnpm, Biome, and no tool that needs TypeScript's compiler API (Section 2.1).
 - **Workflow files may not import the banned list** — key `node:` modules (`node:fs`, `node:crypto`, `node:child_process`), the database, or the LLM and feed libraries. Biome's `noRestrictedImports` enforces exactly that list for `apps/worker/src/workflows/**` (verified in the takeover review). It is a lint rule, not a runtime sandbox, so the discipline still matters.
 
-**Where to continue:** W1–W3 are done and W4 is under way: pull request #14 has had its Round 1 review, the fixes and a follow-up, and awaits re-review and the owner's merge (Section 0.5).
+**Where to continue:** W1–W4 are done: pull request #14 was approved in review round 3 and merged into `master` on 2026-11-22 at the owner's call (Section 0.5). Step 4 is built and in review as pull request #15; continue there, then with the W5 post-merge cleanup.
 
 ---
 
@@ -896,6 +897,27 @@ What the build changed, compared with the plan above:
 - [ ] `pnpm kill-test` passes.
 - [ ] A real edition shows 3–5 vocabulary items per story, each with an English definition and a Chinese gloss, and every term actually appears in that story's sources (spot-check two stories by hand).
 - [ ] `docs/crash-and-resume.gif` and `docs/edition-history.gif` are recorded with `pnpm gifs` and shown in the README's "See it work" section. This step also installs ffmpeg and VHS and adds Playwright.
+
+**Step 4 results (first real edition run 2026-11-22; in review as PR #15):**
+
+| Check | Result |
+|---|---|
+| First real edition (2026-11-22) | 20 stories / 20 summaries, `missingSources` empty (`[]`) |
+| Edition history | 191 history events over a 10m 21s span; the history is committed as a replay fixture and shown in `docs/edition-history.gif` |
+| `llm_calls` timing | Average 30,766 ms/story (min 20,379 / max 40,538) |
+| Kill test (`pnpm kill-test`) | **PASSED ×3**; the completeness re-run matched at 20 == 20 == 20 |
+| Test suite | 43 passed + 1 skipped; typecheck exits 0; Biome lint exits 0 over 63 files |
+| Vocabulary | 3–5 key terms per story, each with an English definition and a Chinese gloss, from the same `summarizeStory` call, printed in the Markdown and JSON editions |
+| Markdown escaping (PR #14 nit 11) | Landed in this step: `renderEditionMarkdown` escapes the model-produced fields (headlines, summaries, vocabulary term / definition / gloss) so model text cannot inject Markdown structure; see Section 0.4 |
+
+What the build changed, compared with the plan above:
+
+- **The `summaries.vocabulary` column and migration `0001` are not mentioned in the plan above.** The vocabulary list is stored on the summary row; the schema change and its generated migration were part of the build even though Step 4's text only describes the schema extension on `StorySummary`.
+- **The kill test runs on deterministic deps.** The scripted kill test injects deterministic dependencies rather than the live model, so its timing and assertions are reproducible.
+- **The sample edition used `qwen3:0.6b`, not `newsroom-qwen`.** The recorded first real edition was produced with the smaller local model, not the Step 0 `newsroom-qwen` model the plan assumes.
+- **The edition-history GIF shows a clean run.** `docs/edition-history.gif` records the successful 2026-11-22 edition, not a run with a deliberately broken feed.
+- **The kill-test assertions read the DB and the activity log** rather than "the database and the history" as item 5 above words it: the completeness and no-redo checks are made against the database plus the recorded activity log.
+- **Playwright is an external prerequisite for `pnpm gifs`, not a devDependency.** Recording the GIFs needs a Playwright Chromium install provided outside the workspace dependencies.
 
 **You learn:** activity options, retries, non-retryable errors, heartbeats, task queues and worker concurrency, fan-out with partial failure, and replay testing. This is the heart of Temporal.
 
