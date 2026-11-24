@@ -18,7 +18,7 @@ The foundation of an AI-first news site in English and Mandarin, built to learn 
 
 *Reader view — sample edition assembled from the repo's real feed fixtures + mock-model summaries; the Web UI itself is not built yet (Step 4 / Phase Two).*
 
-## Status: Phase One (foundation)
+## Status: Phase One + Step 4
 
 **Where it's heading:** every morning, collect AI news from RSS feeds, merge duplicate articles into stories, have an LLM write a short English and Chinese summary of each story, wait for approval, and publish the edition. Each step will run inside a durable Temporal workflow, so a crashed worker picks up where it stopped.
 
@@ -32,7 +32,7 @@ The foundation of an AI-first news site in English and Mandarin, built to learn 
   - write a bilingual summary of a story with a local LLM, sending heartbeats while it generates;
   - render an edition as Markdown, JSON and RSS, and publish it at most once per date.
 - A Temporal worker that hosts those activities, plus a placeholder `ping` workflow that proves the worker, bundler and client are wired up.
-- **Step 4 (this branch): the `dailyEditionWorkflow`** — fetches all feeds in parallel (a broken feed is recorded as missing, not fatal), clusters stories, summarizes them on a separate one-at-a-time `llm` task queue, renders and publishes the edition exactly once per date. A story whose summary keeps failing is skipped; the edition still publishes.
+- **Step 4: the `dailyEditionWorkflow`** — fetches all feeds in parallel (a broken feed is recorded as missing, not fatal), clusters stories, summarizes them on a separate one-at-a-time `llm` task queue, renders and publishes the edition exactly once per date. A story whose summary keeps failing is skipped; the edition still publishes.
 - **Step 4: a key-vocabulary list per story** (the v1 learning feature): 3–5 English terms per story, each with a short English definition and a Chinese gloss, produced by the same `summarizeStory` call and printed in the Markdown and JSON editions.
 - **Step 4: a scripted kill test** (`pnpm kill-test`): starts an edition, SIGKILLs the worker mid-summary, waits past the heartbeat timeout, restarts it, and asserts no finished work was redone and the edition was published exactly once. A replay test replays the first real edition's recorded history in CI.
 

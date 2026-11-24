@@ -22,6 +22,13 @@ describe('StorySummary vocabulary bounds', () => {
     expect(StorySummary.safeParse(summaryWithVocabulary(0)).success).toBe(false);
   });
 
+  test('accepts 3, 4 and 5 vocabulary items', () => {
+    for (const count of [3, 4, 5]) {
+      expect(StorySummary.safeParse(summaryWithVocabulary(count)).success).toBe(true);
+      expect(StorySummary.parse(summaryWithVocabulary(count)).vocabulary).toHaveLength(count);
+    }
+  });
+
   test('rejects more than 5 vocabulary items', () => {
     expect(StorySummary.safeParse(summaryWithVocabulary(6)).success).toBe(false);
     expect(() => StorySummary.parse(summaryWithVocabulary(6))).toThrow();
