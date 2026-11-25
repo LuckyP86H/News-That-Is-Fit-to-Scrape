@@ -1,0 +1,302 @@
+# Step 9 exit day: leaving Temporal Cloud runbook (owner actions)
+
+This is the ordered checklist for the end of the Temporal Cloud window
+(plan.md, Step 9): decide on day 60, and — for the leave options — execute
+on days 75–80, at least 10 days before the 90-day credit expires. It was
+prepared ahead of time, like the Step 7 signup runbook
+(`docs/step-7-cloud-signup.md`), so exit day is execution, not design.
+**Nothing in this runbook has been done yet, and none of it can be:**
+Step 7 was never executed — no Cloud account exists, no namespace was
+created, and the 90-day clock has never started. Every "day N" below is
+counted from a signup day that has not happened.
+
+**Do not start this runbook until all of these hold:**
+
+1. Step 7 was executed: the newsroom is actually running against a
+   Temporal Cloud namespace through the `cloud` profile, and the day-0
+   calendar reminders (days 60, 75, 80, 85, 90) exist.
+2. The day-60 decision below has been made — and for Option C, the owner
+   has approved the measured monthly cost (plan Section 7.2). Staying is
+   the only option that costs anything; it is never the default.
+3. For Options A and B, the work happens inside days 75–80, so the
+   account is deleted at least 10 days before the credit expires
+   (plan Step 9, Verify).
+
+## What already works, and why exit day needs no new code
+
+The exit is the Step 7 cutover run in reverse, over the same machinery:
+
+- Every Temporal call site — the worker, the console, `start-edition`,
+  `schedule:upsert` — connects through `loadClientConnectConfig()` from
+  `@temporalio/envconfig`, reading the profile named by
+  `TEMPORAL_PROFILE` from Temporal's own config file (on macOS:
+  `~/Library/Application Support/temporalio/temporal.toml`, outside this
+  repo). Switching back is setting `TEMPORAL_PROFILE=local` again; no
+  code changes. `apps/worker/test/profile.test.ts` pins both profiles.
+- Schedules do not move between servers. The local schedule is recreated
+  by the same idempotent script as on day 0: `pnpm schedule:upsert`
+  creates it, or updates it in place — and an update also unpauses, which
+  is what the local schedule needs, because the Step 7 cutover paused it.
+  `apps/worker/test/schedule-upsert.test.ts` (added in this prep) pins
+  that sequence against a real server: create → pause → re-upsert →
+  updated and unpaused.
+- Nothing important lives only in Temporal's history: edition content is
+  in the local SQLite database and `.data/published/` (plan Step 9, "You
+  learn"). Deleting the namespace loses workflow history, not editions.
+
+## The one correction this prep makes to the plan
+
+The plan's Step 9 originally offered `temporal cloud namespace delete`
+as a CLI alternative for deleting the namespace. **It does not exist.**
+The pinned Temporal CLI is 1.10.1, verified against the actual binary
+during this prep:
+
+```text
+$ temporal --version
+temporal version 1.10.1 (Server 1.32.2, UI 2.56.4)
+
+$ temporal cloud
+... (top-level help: activity, batch, completion, config, env, help,
+     nexus, operator, options, schedule, server, task-queue, worker,
+     workflow — no `cloud`)
+Error: unknown command            (exit 1)
+```
+
+Namespace deletion is a **Cloud UI operation** (Edit → Delete Namespace,
+type `DELETE`), exactly as the plan's Option A item 4 already listed
+first. The plan text has been corrected in this prep (the Step 9 "Uses:"
+line and item 4; Option B inherits item 4 by reference), and the
+correction is recorded in the Step 9 prep note in plan.md — the same
+correction Step 7's prep made for API-key creation. Every other command
+in this runbook was checked against the same binary: `schedule toggle /
+describe`, `workflow list / describe / terminate` and `config set / get /
+list / delete / delete-profile` all exist in 1.10.1.
+
+## Rehearsed locally — what that proves, and what it doesn't
+
+Every server-agnostic command below was rehearsed on 2026-11-25 against
+**local dev servers and a scratch config file** — no Cloud account, no
+Cloud contact:
+
+- Two dev servers stood in for the two sides: one on `localhost:7239`
+  behind a scratch profile named `cloud`, one on `localhost:7240`
+  behind `local`. The scratch `cloud` profile was first built with the
+  real shape (endpoint `newsroom.scratch-account.tmprl.cloud:7233`,
+  namespace `newsroom.scratch-account`, an `api_key`, `tls`) using the
+  `temporal config set` commands from the signup runbook, then repointed
+  at the stand-in server for the server-contact steps: address and
+  namespace changed to the stand-in's, `api_key` and `tls` removed —
+  a local dev server speaks neither TLS nor API-key auth and has no
+  `newsroom.<account-id>` namespace. **The rehearsal therefore proves
+  profile selection and command shape only, not TLS or API-key auth**
+  (the same caveat the Step 7 prep recorded).
+- `TEMPORAL_PROFILE=cloud pnpm schedule:upsert` printed
+  `Schedule daily-edition created: 06:30 America/Toronto daily, overlap
+  SKIP, catch-up 12 hours`. `temporal schedule toggle --profile cloud
+  --schedule-id daily-edition --pause` then showed `Paused true` with the
+  pause note in `schedule describe`.
+- A stand-in workflow execution (`rehearsal-exit-check`, run
+  `01a212f5-dade-7e13-a81f-cbe79f9c43a8`) was started with no worker
+  running, listed as `Running`, then terminated; afterwards
+  `temporal workflow list --profile cloud --query 'ExecutionStatus = "Running"'`
+  printed nothing, and the full list showed only the closed
+  (`Terminated`) execution.
+- Switch-back: `TEMPORAL_PROFILE=local pnpm schedule:upsert` created the
+  schedule on the local stand-in; after pausing it, a second upsert
+  printed `Schedule daily-edition updated: …` and `schedule describe`
+  showed `Paused false`. `schedule toggle --unpause` was also run and
+  also returns `Paused false`.
+- Profile cleanup: `temporal config delete --profile cloud --prop
+  api_key` removed just the key; `temporal config delete-profile
+  --profile cloud` removed the profile; `temporal config list` then
+  showed only `local`, and the scratch config file contained only the
+  `local` profile.
+
+Steps that exist **only in the Cloud UI** — retention change, namespace
+deletion, the Billing checks, account deletion, the support ticket —
+are marked *(Cloud UI — not executable before signup)* where they
+appear. Nothing about them was rehearsed, because there is nothing to
+rehearse them against; the runbook states what the operator will see
+and do, from the plan and the product's documented flows.
+
+## Day 60: decide
+
+- **Option A (recommended):** move the newsroom back to the local dev
+  server, permanently. $0. Sequence below.
+- **Option B:** shut the project down. $0. Deltas below.
+- **Option C:** stay on Cloud — **owner approval required**, of the
+  monthly cost measured in Step 7 (Billing → Usage, and the Actions-per-
+  edition figure recorded during the Step 7 verify). If approved: record
+  the decision in plan Section 7.3, keep the weekly usage check, and
+  note that the API key created in Step 7 was set to expire on or before
+  day 85 — a replacement key must be created before it lapses, or the
+  worker stops connecting. If not approved: do Option A, inside the
+  same days 75–80 window — so put the measured cost in front of the
+  owner at day 60, not day 79.
+
+## Option A, days 75–80, in order
+
+### 1. Pause the Cloud schedule and drain the namespace
+
+```sh
+temporal schedule toggle --profile cloud --schedule-id daily-edition \
+  --pause --reason "Step 9 exit: returning to the local dev server"
+temporal schedule describe --profile cloud --schedule-id daily-edition
+```
+
+Expect `Paused true` and your reason in `Notes`. Then check what is
+still open in the namespace:
+
+```sh
+temporal workflow list --profile cloud --query 'ExecutionStatus = "Running"'
+```
+
+- If it prints nothing, the namespace is already drained.
+- Otherwise, for each listed execution, either wait for it to finish
+  (an edition takes minutes; check again with `workflow list`, or
+  `temporal workflow describe --profile cloud --workflow-id <id>`), or
+  terminate it — a namespace can only be deleted once every workflow
+  is closed:
+
+  ```sh
+  temporal workflow terminate --profile cloud --workflow-id <id> \
+    --reason "Step 9 exit: draining the namespace before deletion"
+  ```
+
+- Re-run the `ExecutionStatus = "Running"` query until it prints
+  nothing. (`schedule describe`'s `RunningWorkflows` field should also
+  read `[]`.) Only then move on. All commands in this step were
+  rehearsed (see above).
+
+### 2. Set the Cloud namespace's retention to 1 day
+
+*(Cloud UI — not executable before signup.)* In the Cloud UI, open the
+`newsroom` namespace's settings and set retention to **1 day**. Closed
+histories stay in storage until retention expires, even after the
+namespace is deleted, so this shortens the tail. There is no CLI
+command for this in 1.10.1.
+
+### 3. Switch back to local and prove it
+
+1. Make sure the local dev-server LaunchAgent is loaded again (the
+   signup runbook allowed unloading it during the Cloud window), so the
+   persistent server from Step 6 is running with its `--db-filename`
+   database.
+2. Point the worker and console back: set `TEMPORAL_PROFILE=local` in
+   the installed worker LaunchAgent
+   (`~/Library/LaunchAgents/com.newsroom.worker.plist`) and in the shell
+   that runs the console, then reload the worker agent.
+3. Recreate / unpause the local schedule (the script is idempotent; if
+   the schedule still exists from before the cutover, the update also
+   unpauses it — rehearsed, and pinned by
+   `apps/worker/test/schedule-upsert.test.ts`):
+
+   ```sh
+   TEMPORAL_PROFILE=local pnpm schedule:upsert
+   ```
+
+   Expect `Schedule daily-edition created: …` or
+   `Schedule daily-edition updated: …`, with next-run times listed. (If
+   you prefer the explicit form, `temporal schedule toggle --profile
+   local --schedule-id daily-edition --unpause` does the unpause alone;
+   it was rehearsed too — but the upsert also re-pins the spec, so it is
+   the recommended single step.)
+4. Run one manual edition locally:
+
+   ```sh
+   TEMPORAL_PROFILE=local pnpm --filter @newsroom/worker start-edition
+   ```
+
+   Expect it to complete and its file to land in `.data/published/` as
+   usual. Local editions are now flowing again; the Cloud side is idle
+   and paused.
+
+### 4. The next day, delete the namespace
+
+*(Cloud UI — not executable before signup.)* Wait until the day after
+step 3, re-run step 1's `ExecutionStatus = "Running"` query one last
+time (it must still print nothing), then in the Cloud UI: open the
+namespace → **Edit → Delete Namespace**, and type `DELETE` to confirm.
+
+There is **no CLI alternative**: `temporal cloud namespace delete`
+does not exist in the pinned CLI 1.10.1 (see "The one correction"
+above). Do not improvise one, and do not upgrade the CLI on exit day to
+go looking for one.
+
+### 5. Check Billing: no new usage, nothing owed
+
+*(Cloud UI — not executable before signup.)* Billing → Usage: no new
+usage after the deletion. Billing → Credits: credit remaining, nothing
+owed. If either shows a charge, that is what the step 7 ticket is for —
+note the details before opening it.
+
+### 6. Delete the account
+
+*(Cloud UI — not executable before signup.)* Billing → Plan →
+**Delete Account**. The docs say: "Permanently deleted accounts will
+immediately cease billing and be scheduled for full deletion within
+72 hours."
+
+### 7. Get the closure confirmed in writing
+
+Open a ticket at support.temporal.io asking for written confirmation
+that the account is closed and nothing more will be charged. Keep the
+reply with the project's records. This step exists because in
+January 2026 a user on Temporal's forum reported charges continuing
+after deleting their account — the plan's caution, kept verbatim in
+spirit: get it in writing, don't assume the UI flow is the end of it.
+
+### 8. Remove the `cloud` profile and its API key locally
+
+On the owner's Mac, against Temporal's real profile file (the commands
+were rehearsed against a scratch file; `--profile` must be explicit for
+`delete-profile`):
+
+```sh
+temporal config delete --profile cloud --prop api_key
+temporal config delete-profile --profile cloud
+temporal config list
+```
+
+Expect `config list` to show `local` (and whatever else predates the
+Cloud window) but no `cloud`. If the key was supplied through the
+`TEMPORAL_API_KEY` environment variable instead of the profile file
+(the signup runbook's alternative), there is no key in the file to
+delete — unset the variable wherever it was set (shell profile,
+LaunchAgent environment) and still run `delete-profile` for the
+profile's address/namespace entries.
+
+### 9. After day 90, check the card statement
+
+The credit has expired by then and the account is deleted. Check the
+card statement for any Temporal charge. Any charge that appears goes
+to the support ticket from step 7 — which is why the written
+confirmation matters.
+
+## Option B: shut the project down
+
+Do Option A's steps **1, 2, 4, 5, 6, 7, 8, 9** — pause and drain,
+retention to 1 day, delete the namespace, the Billing checks, delete
+the account, the ticket, remove the `cloud` profile, the day-90 card
+check — skipping step 3 (there is no switch back). Then, locally:
+
+- Unload the LaunchAgents so nothing restarts at login:
+
+  ```sh
+  launchctl unload ~/Library/LaunchAgents/com.newsroom.worker.plist
+  launchctl unload ~/Library/LaunchAgents/com.newsroom.temporal-server.plist
+  launchctl unload ~/Library/LaunchAgents/com.newsroom.ollama-nocloud.plist
+  ```
+
+- Add a README note that the project is archived. The editions and the
+  SQLite database in `.data/` are files on the Mac; archiving the repo
+  does not delete them — keep or remove them as a separate, deliberate
+  choice.
+
+## Exit-day checklist (mirrors plan Step 9, Verify)
+
+- [ ] The Cloud account is deleted at least 10 days before the credit
+      expires.
+- [ ] Temporal support has confirmed the closure in writing.
+- [ ] Option A: local editions are running daily again. Option B:
+      everything is stopped cleanly.
