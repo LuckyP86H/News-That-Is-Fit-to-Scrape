@@ -6,6 +6,7 @@
 import Link from 'next/link';
 import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import { approveAction, getProgressAction, rejectAction, runNowAction } from '@/app/actions';
+import { canRunNow } from '@/lib/progress';
 import type { ActionOutcome, ProgressState } from '@/lib/temporal';
 
 const POLL_MS = 3_000;
@@ -127,8 +128,14 @@ export default function EditionPanel({ date, initial }: { date: string; initial:
         </p>
       )}
 
+      {(state.kind === 'running' || state.kind === 'finished') && state.source === 'scheduled' && (
+        <p data-testid="edition-source" className="mt-4 text-sm text-zinc-600 dark:text-zinc-400">
+          This run was started by the daily schedule.
+        </p>
+      )}
+
       <div className="mt-6 flex flex-wrap gap-3">
-        {!isRunning && !isFinished && (
+        {canRunNow(state) && (
           <button
             type="button"
             disabled={busy !== null}

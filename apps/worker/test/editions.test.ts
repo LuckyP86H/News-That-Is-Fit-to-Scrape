@@ -72,6 +72,15 @@ describe('renderEdition and publishEdition', () => {
     const acts = createActivities(testDeps({ now: () => new Date('2026-11-23T03:00:00Z') }));
     expect(await acts.resolveEditionDate()).toBe('2026-11-22');
   });
+
+  test('resolveEditionDate with a scheduled start time editions the slot, not now (Step 6)', async () => {
+    // "Now" is 2026-11-24; the scheduled slot is 06:30 EST on 2026-11-20.
+    const acts = createActivities(testDeps({ now: () => new Date('2026-11-24T15:00:00Z') }));
+    expect(await acts.resolveEditionDate({ scheduledStartTime: '2026-11-20T11:30:00.000Z' })).toBe('2026-11-20');
+    // An empty/absent scheduled time keeps the today-in-Toronto fallback.
+    expect(await acts.resolveEditionDate({})).toBe('2026-11-24');
+    expect(await acts.resolveEditionDate()).toBe('2026-11-24');
+  });
 });
 
 describe('markEditionRejected (Step 5 fix round: rejections are persisted)', () => {
