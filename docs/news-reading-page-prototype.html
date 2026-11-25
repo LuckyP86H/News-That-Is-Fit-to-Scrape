@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AI News Reading Page</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Design prototype for the Phase Four reading page: a bilingual daily brief with themes, language modes and an episode player.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#fbfaf7">
+<script>
+  // Runs before first paint: apply the reader's saved theme and language, so there is no flash.
+  (function () {
+    var root = document.documentElement;
+    if (!root.lang) root.lang = 'en'; // when a host wraps this page in its own <html>
+    function get(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
+    var theme = get('nr-theme');
+    if (theme === 'light' || theme === 'dark' || theme === 'paper') root.setAttribute('data-nr-theme', theme);
+    var q = null;
+    try { q = new URLSearchParams(location.search).get('lang'); } catch (e) {}
+    var lang = q || get('nr-lang');
+    if (lang === 'en' || lang === 'zh') root.setAttribute('data-lang', lang);
+    root.classList.add('js');
+  })();
+</script>
+<style>
+  /* Layout: one fluid column; English | Chinese side by side once the story list is 56rem wide (container query).
+     Themes: system light/dark by default (and the host's light/dark when embedded); the reader's menu
+     choice (data-nr-theme: light, dark, paper) wins over both. Every colour is a token. */
+  :root {
+    color-scheme: light;
+    --bg: #fbfaf7; --surface: #ffffff; --card: #f3f1ec;
+    --ink: #1b1d21; --muted: #5b616b; --line: #e4e1d9;
+    --accent: #2f5bd3; --accent-ink: #ffffff; --accent-soft: #e7edfb;
+    --shadow: 0 1px 2px rgb(20 20 30 / .05), 0 6px 24px rgb(20 20 30 / .05);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: #111317; --surface: #181b20; --card: #1f232a;
+      --ink: #e9eaec; --muted: #a3a9b3; --line: #2b3038;
+      --accent: #8fb0ff; --accent-ink: #0f1115; --accent-soft: #1d2740;
+      --shadow: none;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #111317; --surface: #181b20; --card: #1f232a;
+    --ink: #e9eaec; --muted: #a3a9b3; --line: #2b3038;
+    --accent: #8fb0ff; --accent-ink: #0f1115; --accent-soft: #1d2740;
+    --shadow: none;
+  }
+  /* The reader's own choice comes last, so it wins over the system and the host. */
+  :root[data-nr-theme="light"] {
+    color-scheme: light;
+    --bg: #fbfaf7; --surface: #ffffff; --card: #f3f1ec;
+    --ink: #1b1d21; --muted: #5b616b; --line: #e4e1d9;
+    --accent: #2f5bd3; --accent-ink: #ffffff; --accent-soft: #e7edfb;
+    --shadow: 0 1px 2px rgb(20 20 30 / .05), 0 6px 24px rgb(20 20 30 / .05);
+  }
+  :root[data-nr-theme="dark"] {
+    color-scheme: dark;
+    --bg: #111317; --surface: #181b20; --card: #1f232a;
+    --ink: #e9eaec; --muted: #a3a9b3; --line: #2b3038;
+    --accent: #8fb0ff; --accent-ink: #0f1115; --accent-soft: #1d2740;
+    --shadow: none;
+  }
+  :root[data-nr-theme="paper"] {
+    color-scheme: light;
+    --bg: #f4ecd8; --surface: #fbf5e6; --card: #efe4c9;
+    --ink: #3b2f1e; --muted: #6f5f48; --line: #e0d3b5;
+    --accent: #8a4b16; --accent-ink: #fbf5e6; --accent-soft: #ead9b8;
+    --shadow: 0 1px 2px rgb(60 40 10 / .06);
+  }
+  /* Higher specificity than every theme block above, so "increase contrast" always applies. */
+  @media (prefers-contrast: more) {
+    :root:root:root { --muted: var(--ink); --line: var(--ink); }
+  }
+
+  /* ---------- Base ---------- */
+  *, *::before, *::after { box-sizing: border-box; }
+  :root { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px);
+    -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+      "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif;
+    font-size: clamp(1.0625rem, 1rem + 0.25vw, 1.1875rem);
+    line-height: 1.6;
+    text-rendering: optimizeLegibility;
+  }
+  /* Paints the strip above a sticky header on phones with a notch. */
+  body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
+  :lang(zh) { line-height: 1.8; text-autospace: normal; }
+  h1, h2, h3 { text-wrap: balance; }
+  a { color: var(--accent); text-underline-offset: .18em; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: .4rem; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .skip { position: absolute; left: max(16px, env(safe-area-inset-left, 0px)); top: -4rem; background: var(--accent); color: var(--accent-ink);
+    padding: .6rem 1rem; border-radius: .6rem; z-index: 20; text-decoration: none; }
+  .skip:focus { top: calc(env(safe-area-inset-top, 0px) + .75rem); }
+  .num { font-variant-numeric: tabular-nums; }
+  .wrap { max-width: 76rem; margin-inline: auto;
+    padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  @media (min-width: 48rem) {
+    .wrap { padding-left: max(32px, env(safe-area-inset-left, 0px)); padding-right: max(32px, env(safe-area-inset-right, 0px)); }
+  }
+
+  .proto-note { font-size: .8rem; color: var(--muted); text-align: center; padding-block: .45rem;
+    border-bottom: 1px dashed var(--line); }
+
+  /* ---------- Masthead: sticky on tablets and desktops; on phones it scrolls away so reading gets the screen ---------- */
+  @media (min-width: 40rem) { html { scroll-padding-top: 5.5rem; } }
+  .masthead { position: static; z-index: 5;
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    -webkit-backdrop-filter: saturate(1.4) blur(12px); backdrop-filter: saturate(1.4) blur(12px);
+    border-bottom: 1px solid var(--line); }
+  @media (min-width: 40rem) { .masthead { position: sticky; top: env(safe-area-inset-top, 0px); } }
+  .masthead .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: .5rem 1rem; padding-block: .6rem; }
+  .brand { display: flex; align-items: baseline; gap: .5rem; text-decoration: none; color: var(--ink); }
+  .brand b { font-size: 1.15rem; letter-spacing: -.01em; }
+  .brand span { color: var(--muted); font-size: .95rem; }
+  .controls { display: none; align-items: center; gap: .5rem; flex-wrap: wrap; }
+  .js .controls { display: flex; }
+  .seg { display: inline-flex; padding: 3px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); }
+  .seg button { appearance: none; border: 0; background: transparent; color: var(--ink); font: inherit;
+    font-size: .9rem; min-height: 2.5rem; min-width: 2.75rem; padding: 0 .85rem; border-radius: 999px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+  .seg button:not([aria-pressed="true"]):hover { background: var(--accent-soft); }
+  .select { position: relative; }
+  .select select { appearance: none; -webkit-appearance: none; font: inherit; font-size: .9rem; color: var(--ink);
+    background: var(--surface); border: 1px solid var(--line); border-radius: 999px;
+    min-height: 2.75rem; padding: 0 2.2rem 0 1rem; cursor: pointer; }
+  .select::after { content: ""; position: absolute; right: 1rem; top: 50%; width: .45rem; height: .45rem;
+    border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+    transform: translateY(-70%) rotate(45deg); pointer-events: none; }
+
+  /* ---------- Edition head ---------- */
+  .edition-head { padding-block: clamp(1.5rem, 1rem + 2vw, 3rem) 1.25rem; }
+  .kicker { margin: 0; font-size: .8rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  h1 { margin: .35rem 0 .2rem; font-size: clamp(1.9rem, 1.4rem + 2.2vw, 3rem); line-height: 1.12; letter-spacing: -.02em; }
+  .h1-zh { margin: 0; font-size: clamp(1.1rem, 1rem + .6vw, 1.4rem); color: var(--muted); }
+  .meta { color: var(--muted); font-size: .9rem; }
+  .edition-head .meta { margin-top: .6rem; }
+
+  /* ---------- Player ---------- */
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 1.1rem; box-shadow: var(--shadow); }
+  .player { padding: 1rem; display: grid; gap: .75rem; }
+  @media (min-width: 48rem) { .player { padding: 1.25rem 1.5rem; } }
+  .player-top { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+  .player audio { width: 100%; height: 2.75rem; }
+  .player-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+  .chapters { list-style: none; margin: 0; padding: 0; display: grid; gap: .25rem;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); }
+  .chapters button { appearance: none; width: 100%; display: flex; gap: .75rem; align-items: baseline; text-align: left;
+    font: inherit; font-size: .92rem; color: var(--ink); background: transparent; border: 1px solid transparent;
+    border-radius: .7rem; padding: .55rem .7rem; min-height: 2.75rem; cursor: pointer; }
+  .chapters button:hover { background: var(--card); }
+  .chapters button[aria-current="true"] { background: var(--accent-soft); border-color: var(--accent); }
+  .chapters .ct { color: var(--muted); min-width: 2.6rem; }
+
+  /* ---------- Stories ---------- */
+  .stories { list-style: none; margin: 1.75rem 0 0; padding: 0; container: stories / inline-size; }
+  .story { padding-block: 1.75rem; border-top: 1px solid var(--line); }
+  .story:first-child { border-top: 0; padding-top: .5rem; }
+  .story-head { display: flex; align-items: center; gap: .6rem; margin-bottom: .6rem; color: var(--muted); font-size: .85rem; }
+  .badge { display: inline-grid; place-items: center; width: 1.9rem; height: 1.9rem; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: .9rem; }
+  .story-body { display: grid; gap: 1.1rem; }
+  .story-body > * { min-width: 0; }
+  .story h2 { margin: 0 0 .45rem; font-size: clamp(1.25rem, 1.1rem + .6vw, 1.6rem); line-height: 1.25; letter-spacing: -.012em; }
+  .story h3 { margin: 0 0 .35rem; font-size: clamp(1.1rem, 1rem + .4vw, 1.3rem); line-height: 1.45; }
+  .story p { margin: 0; max-width: 42rem; }
+  .zh { padding-top: 1rem; border-top: 1px dashed var(--line); }
+  .zh p, .zh h3 { color: color-mix(in srgb, var(--ink) 88%, var(--muted)); }
+  .lang-tag { display: inline-block; font-size: .7rem; font-weight: 700; letter-spacing: .06em; color: var(--muted);
+    border: 1px solid var(--line); border-radius: .35rem; padding: 0 .35rem; margin-bottom: .45rem; }
+  [data-lang="en"] .zh, [data-lang="zh"] .en { display: none; }
+  [data-lang="zh"] .zh { padding-top: 0; border-top: 0; }
+  @container stories (min-width: 56rem) {
+    :root:not([data-lang]) .story-body { grid-template-columns: 1fr 1fr; column-gap: 2.75rem; }
+    :root:not([data-lang]) .zh { padding-top: 0; border-top: 0; padding-left: 2.75rem; border-left: 1px dashed var(--line); }
+    :root:not([data-lang]) .zh .lang-tag { display: none; } /* side by side, the column says the language; headlines stay aligned */
+  }
+
+  .vocab { margin-top: 1.25rem; }
+  .vocab-title { margin: 0 0 .55rem; font-size: .8rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .vocab ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); }
+  .vocab li { background: var(--card); border-radius: .8rem; padding: .7rem .85rem; display: grid; gap: .15rem; }
+  .vocab b { font-size: 1rem; }
+  .vocab .def { font-size: .9rem; color: var(--muted); line-height: 1.5; }
+  .vocab .gloss { font-size: .95rem; }
+  .sources { margin-top: 1rem; font-size: .85rem; color: var(--muted); }
+
+  /* ---------- Day nav, archive, footer ---------- */
+  .day-nav { display: flex; justify-content: space-between; gap: 1rem; margin-block: 1rem 2.5rem; }
+  .day-nav a, .day-nav span { display: inline-flex; align-items: center; min-height: 2.75rem; padding: 0 1rem;
+    border: 1px solid var(--line); border-radius: 999px; text-decoration: none; background: var(--surface); }
+  .day-nav span { color: var(--muted); }
+  .archive h2 { font-size: 1.15rem; margin: 0 0 .5rem; }
+  .archive ul { list-style: none; margin: 0; padding: 0; }
+  .archive li { display: flex; justify-content: space-between; align-items: baseline; gap: .25rem 1rem; flex-wrap: wrap;
+    padding-block: .8rem; border-top: 1px solid var(--line); }
+  .archive a { text-decoration: none; font-weight: 600; }
+  .archive .zh-date { color: var(--muted); font-weight: 400; margin-left: .5rem; }
+  .warn { color: var(--accent); }
+  footer { margin-top: 3rem; padding-block: 2rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem; }
+  footer h2 { color: var(--ink); font-size: 1rem; margin: 0 0 .35rem; }
+  footer .cols { display: grid; gap: 1.5rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); }
+  footer p { margin: .25rem 0; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .seg button, .chapters button, .select select { transition: background-color .15s ease, color .15s ease; }
+  }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to stories · 跳到正文</a>
+<div class="proto-note wrap">Design prototype · sample data. Stories are real local-model output from 25 Nov 2026, unreviewed. Audio: free macOS voices.</div>
+
+<header class="masthead">
+  <div class="wrap">
+    <a class="brand" href="#main" aria-label="AI News, today's edition"><b>AI News</b><span lang="zh-Hans">AI 新闻</span></a>
+    <div class="controls">
+      <div class="seg" role="group" aria-label="Language · 语言">
+        <button type="button" data-lang-btn="both" aria-pressed="true" aria-label="English and Chinese">EN+中文</button>
+        <button type="button" data-lang-btn="en" aria-pressed="false" aria-label="English only">EN</button>
+        <button type="button" data-lang-btn="zh" aria-pressed="false" aria-label="Chinese only" lang="zh-Hans">中文</button>
+      </div>
+      <label class="select"><span class="sr">Theme · 主题</span>
+        <select id="theme">
+          <option value="auto">Auto · 自动</option>
+          <option value="light">Light · 浅色</option>
+          <option value="dark">Dark · 深色</option>
+          <option value="paper">Paper · 纸张</option>
+        </select>
+      </label>
+    </div>
+  </div>
+</header>
+
+<main id="main" class="wrap">
+  <section class="edition-head" aria-labelledby="ed-title">
+    <p class="kicker">Today's edition · <span lang="zh-Hans">今日简报</span></p>
+    <h1 id="ed-title">Wednesday, 25 November</h1>
+    <p class="h1-zh" lang="zh-Hans">2026年11月25日 星期三</p>
+    <p class="meta num">3 stories (a real edition has about 20) · 7 of 7 sources fetched</p>
+  </section>
+
+  <section class="card player" aria-labelledby="listen">
+    <div class="player-top">
+      <h2 id="listen" class="kicker">Listen · <span lang="zh-Hans">收听</span></h2>
+      <span class="meta num" id="dur">2:30</span>
+    </div>
+    <audio id="episode" controls preload="metadata" src="news-reading-page-prototype-sample.m4a"
+      aria-label="Today's episode, English and Chinese"></audio>
+    <div class="player-row">
+      <div class="seg" role="group" aria-label="Playback speed · 播放速度">
+        <button type="button" data-rate="1" aria-pressed="true">1×</button>
+        <button type="button" data-rate="1.25" aria-pressed="false">1.25×</button>
+        <button type="button" data-rate="1.5" aria-pressed="false">1.5×</button>
+      </div>
+      <span class="meta">Chapters · <span lang="zh-Hans">章节</span></span>
+    </div>
+    <ol class="chapters" id="chapters"></ol>
+  </section>
+
+  <ol class="stories">
+    <li class="story" id="s1">
+      <div class="story-head"><span class="badge num">1</span><span>OpenAI News</span></div>
+      <div class="story-body">
+        <div class="en" lang="en">
+          <h2>GPT-6 Models Show Intrinsic Protein Design via Reasoning and Code</h2>
+          <p>OpenAI announced that GPT-6 models demonstrate intrinsic capabilities for designing protein structures and sequences using reasoning and code. Lab tests found evidence of binding across five targets.</p>
+        </div>
+        <div class="zh" lang="zh-Hans">
+          <span class="lang-tag">中文</span>
+          <h3>GPT-6 模型展现出通过推理与代码实现内在蛋白质设计能力</h3>
+          <p>OpenAI 宣布，GPT-6 模型展现出利用推理与代码进行蛋白质结构和序列设计的内在能力。实验室测试在五个目标上发现了结合证据。</p>
+        </div>
+      </div>
+      <div class="vocab">
+        <p class="vocab-title">Vocabulary · <span lang="zh-Hans">词汇</span></p>
+        <ul>
+          <li><b lang="en">intrinsic capabilities</b><span class="def" lang="en">innate abilities possessed by an organism or system</span><span class="gloss" lang="zh-Hans">固有/内在能力</span></li>
+          <li><b lang="en">protein design</b><span class="def" lang="en">the process of creating sequences and structures for proteins</span><span class="gloss" lang="zh-Hans">蛋白质设计</span></li>
+          <li><b lang="en">reasoning and code</b><span class="def" lang="en">logical thinking and programming used by the model</span><span class="gloss" lang="zh-Hans">推理与代码</span></li>
+        </ul>
+      </div>
+      <p class="sources">Source · <span lang="zh-Hans">来源</span>: <a href="https://openai.com/index/gpt-6-models-demonstrate-intrinsic-protein-design-capabilities" target="_blank" rel="noopener noreferrer">OpenAI News ↗</a></p>
+    </li>
+
+    <li class="story" id="s2">
+      <div class="story-head"><span class="badge num">2</span><span>Hugging Face Blog</span></div>
+      <div class="story-body">
+        <div class="en" lang="en">
+          <h2>New research details a Sim2Real workflow for Microduck obstacle avoidance using Isaac Lab and Newton</h2>
+          <p>A new approach to sim-to-real transfer is described for the Microduck project, focusing on obstacle avoidance. The workflow involves using Isaac Lab and Newton frameworks. No specific performance metrics or results from testing are provided in the available excerpt.</p>
+        </div>
+        <div class="zh" lang="zh-Hans">
+          <span class="lang-tag">中文</span>
+          <h3>新研究揭示了利用 Isaac Lab 和 Newton 实现 Microduck 项目避障的 Sim2Real 工作流</h3>
+          <p>一项新的方法被提出用于从仿真到现实的迁移，聚焦于 Microduck 项目的避障。该工作流程涉及使用 Isaac Lab 和 Newton 框架。现有摘要中未提供具体的性能指标或测试结果。</p>
+        </div>
+      </div>
+      <div class="vocab">
+        <p class="vocab-title">Vocabulary · <span lang="zh-Hans">词汇</span></p>
+        <ul>
+          <li><b lang="en">Sim2Real</b><span class="def" lang="en">a workflow that transfers behaviors learned in simulation to real-world robotics</span><span class="gloss" lang="zh-Hans">从仿真到现实的迁移工作流</span></li>
+          <li><b lang="en">Isaac Lab</b><span class="def" lang="en">a robotics simulation and development environment developed by NVIDIA</span><span class="gloss" lang="zh-Hans">Isaac Lab</span></li>
+          <li><b lang="en">Newton</b><span class="def" lang="en">a physics engine used for simulating rigid body dynamics in robotics</span><span class="gloss" lang="zh-Hans">Newton</span></li>
+        </ul>
+      </div>
+      <p class="sources">Source · <span lang="zh-Hans">来源</span>: <a href="https://huggingface.co/blog/nvidia/microduck-obstacle-avoidance" target="_blank" rel="noopener noreferrer">Hugging Face Blog ↗</a></p>
+    </li>
+
+    <li class="story" id="s3">
+      <div class="story-head"><span class="badge num">3</span><span lang="zh-Hans">量子位</span></div>
+      <div class="story-body">
+        <div class="en" lang="en">
+          <h2>Google Cloud announces sign-up for China-focused event scheduled for Jan. 14, 2027</h2>
+          <p>Google Cloud is accepting registrations for its outbound expansion summit, which is scheduled to take place on January 14, 2027, at the Zhongguancun International Innovation Center in Beijing.</p>
+        </div>
+        <div class="zh" lang="zh-Hans">
+          <span class="lang-tag">中文</span>
+          <h3>Google Cloud 出海峰会报名开启，将于 2027 年 1 月 14 日在北京举行</h3>
+          <p>Google Cloud 已开放其出海峰会的报名，该活动定于 2027 年 1 月 14 日在北京中关村国际创新中心举办。</p>
+        </div>
+      </div>
+      <div class="vocab">
+        <p class="vocab-title">Vocabulary · <span lang="zh-Hans">词汇</span></p>
+        <ul>
+          <li><b lang="en">outbound expansion</b><span class="def" lang="en">a company extending its business operations into foreign markets</span><span class="gloss" lang="zh-Hans">出海</span></li>
+          <li><b lang="en">summit</b><span class="def" lang="en">a high-level meeting attended by senior figures or representatives</span><span class="gloss" lang="zh-Hans">峰会</span></li>
+          <li><b lang="en">registration</b><span class="def" lang="en">the formal process of signing up to attend an event</span><span class="gloss" lang="zh-Hans">报名</span></li>
+          <li><b lang="en">Innovation Center</b><span class="def" lang="en">a facility focused on supporting research and technological advancement</span><span class="gloss" lang="zh-Hans">创新中心</span></li>
+        </ul>
+      </div>
+      <p class="sources">Source · <span lang="zh-Hans">来源</span>: <a href="https://qbitai.com/2026/11/512370.html" target="_blank" rel="noopener noreferrer"><span lang="zh-Hans">量子位</span> ↗</a></p>
+    </li>
+  </ol>
+
+  <nav class="day-nav" aria-label="Other days · 其他日期">
+    <a href="#main" rel="prev">← <span class="num">Tue 24 Nov</span></a>
+    <span aria-disabled="true">Thu 26 Nov →</span>
+  </nav>
+
+  <section class="archive" aria-labelledby="past">
+    <h2 id="past">Past editions · <span lang="zh-Hans">往期</span></h2>
+    <ul class="num">
+      <li><a href="#main">Tue 24 Nov <span class="zh-date" lang="zh-Hans">11月24日 周二</span></a><span class="meta">20 stories · listen 18 min</span></li>
+      <li><a href="#main">Mon 23 Nov <span class="zh-date" lang="zh-Hans">11月23日 周一</span></a><span class="meta">20 stories · <span class="warn">1 source unavailable</span></span></li>
+      <li><a href="#main">Fri 20 Nov <span class="zh-date" lang="zh-Hans">11月20日 周五</span></a><span class="meta">20 stories</span></li>
+    </ul>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap cols">
+    <div>
+      <h2>Subscribe to the podcast · <span lang="zh-Hans">订阅播客</span></h2>
+      <p>Apple Podcasts: Library → ⋯ → Follow a Show by URL. Android: Pocket Casts or AntennaPod → add by URL.</p>
+      <p>Keep the feed link private: anyone with it can listen.</p>
+    </div>
+    <div>
+      <h2>Install on your devices · <span lang="zh-Hans">添加到设备</span></h2>
+      <p>iPhone and iPad: Share → Add to Home Screen. Android: Install app. Mac: Safari → Add to Dock.</p>
+    </div>
+    <div>
+      <h2>About this edition · <span lang="zh-Hans">关于</span></h2>
+      <p>Private edition. Summaries are written by a local model and can be wrong. <span lang="zh-Hans">私享版。摘要由本地模型生成，可能有误。</span></p>
+    </div>
+  </div>
+</footer>
+
+<script>
+  (function () {
+    var root = document.documentElement;
+    function save(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+    function load(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+
+    // Theme: Auto follows the system (or the host); Light, Dark and Paper are the reader's override.
+    var themeSel = document.getElementById('theme');
+    var themeMeta = document.querySelector('meta[name="theme-color"]');
+    function applyTheme(t) {
+      if (t === 'light' || t === 'dark' || t === 'paper') root.setAttribute('data-nr-theme', t);
+      else { root.removeAttribute('data-nr-theme'); t = 'auto'; }
+      themeSel.value = t;
+      themeMeta.setAttribute('content', getComputedStyle(root).getPropertyValue('--bg').trim() || '#fbfaf7');
+    }
+    applyTheme(root.getAttribute('data-nr-theme') || 'auto');
+    themeSel.addEventListener('change', function () { applyTheme(themeSel.value); save('nr-theme', themeSel.value); });
+    if (window.matchMedia) {
+      var mq = window.matchMedia('(prefers-color-scheme: dark)');
+      var onScheme = function () { applyTheme(root.getAttribute('data-nr-theme') || 'auto'); };
+      if (mq.addEventListener) mq.addEventListener('change', onScheme); else if (mq.addListener) mq.addListener(onScheme);
+    }
+
+    // Language: EN+中文 (no attribute: also the no-JavaScript rendering) / EN / 中文.
+    var langBtns = document.querySelectorAll('[data-lang-btn]');
+    function applyLang(l) {
+      if (l === 'en' || l === 'zh') root.setAttribute('data-lang', l); else { root.removeAttribute('data-lang'); l = 'both'; }
+      langBtns.forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-lang-btn') === l)); });
+    }
+    applyLang(root.getAttribute('data-lang') || 'both');
+    langBtns.forEach(function (b) {
+      b.addEventListener('click', function () { var l = b.getAttribute('data-lang-btn'); applyLang(l); save('nr-lang', l); });
+    });
+
+    // Player: chapters, speed, remembered position, lock-screen metadata.
+    var audio = document.getElementById('episode');
+    var EPISODE = '2026-11-25';
+    var CHAPTERS = [
+      { t: 0.0, title: 'Intro · 开场' },
+      { t: 7.82, title: '1 · GPT-6 protein design' },
+      { t: 46.69, title: '2 · Microduck Sim2Real' },
+      { t: 92.99, title: '3 · Google Cloud summit' },
+      { t: 130.95, title: 'Words of the day · 今日词汇' },
+      { t: 146.92, title: 'Outro · 结束' }
+    ];
+    function fmt(s) { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+    var list = document.getElementById('chapters');
+    CHAPTERS.forEach(function (c, i) {
+      var li = document.createElement('li');
+      var b = document.createElement('button');
+      var time = document.createElement('span');
+      var label = document.createElement('span');
+      b.type = 'button';
+      time.className = 'ct num';
+      time.textContent = fmt(c.t);
+      label.textContent = c.title;
+      b.appendChild(time);
+      b.appendChild(label);
+      b.addEventListener('click', function () { seekTo(i); });
+      li.appendChild(b);
+      list.appendChild(li);
+    });
+    var chapterBtns = list.querySelectorAll('button');
+    function currentIndex() {
+      var t = audio.currentTime, idx = 0;
+      CHAPTERS.forEach(function (c, i) { if (t + 0.25 >= c.t) idx = i; });
+      return idx;
+    }
+    function markCurrent() {
+      var idx = currentIndex();
+      chapterBtns.forEach(function (b, i) { b.setAttribute('aria-current', String(i === idx)); });
+    }
+    function seekTo(i) {
+      i = Math.max(0, Math.min(CHAPTERS.length - 1, i));
+      audio.currentTime = CHAPTERS[i].t;
+      var p = audio.play();
+      if (p && p.catch) p.catch(function () {});
+      markCurrent();
+    }
+    audio.addEventListener('timeupdate', markCurrent);
+    audio.addEventListener('loadedmetadata', function () {
+      if (isFinite(audio.duration)) document.getElementById('dur').textContent = fmt(audio.duration);
+      var saved = parseFloat(load('nr-pos:' + EPISODE) || '');
+      if (saved > 5 && saved < audio.duration - 5) audio.currentTime = saved;
+      markCurrent();
+    });
+    var lastSave = 0;
+    audio.addEventListener('timeupdate', function () {
+      var now = Date.now();
+      if (now - lastSave > 5000) { lastSave = now; save('nr-pos:' + EPISODE, String(audio.currentTime)); }
+    });
+    audio.addEventListener('pause', function () { save('nr-pos:' + EPISODE, String(audio.currentTime)); });
+    markCurrent();
+
+    var rateBtns = document.querySelectorAll('[data-rate]');
+    function showRate(r) {
+      rateBtns.forEach(function (b) { b.setAttribute('aria-pressed', String(Number(b.getAttribute('data-rate')) === r)); });
+    }
+    rateBtns.forEach(function (b) {
+      b.addEventListener('click', function () {
+        var r = Number(b.getAttribute('data-rate'));
+        audio.playbackRate = r; showRate(r); save('nr-rate', String(r));
+      });
+    });
+    var savedRate = Number(load('nr-rate'));
+    if (savedRate === 1.25 || savedRate === 1.5) { audio.playbackRate = savedRate; showRate(savedRate); }
+    audio.addEventListener('ratechange', function () { showRate(audio.playbackRate); });
+
+    if ('mediaSession' in navigator && window.MediaMetadata) {
+      var cover = 'data:image/svg+xml,' + encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="96" fill="#2f5bd3"/>' +
+        '<text x="256" y="250" font-family="-apple-system,Helvetica,Arial" font-size="120" font-weight="700" fill="#fff" text-anchor="middle">AI</text>' +
+        '<text x="256" y="380" font-family="PingFang SC,Noto Sans SC,sans-serif" font-size="96" fill="#fff" text-anchor="middle">新闻</text></svg>');
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: 'AI News · 25 Nov 2026', artist: 'AI News · AI 新闻', album: 'Daily bilingual brief',
+        artwork: [{ src: cover, sizes: '512x512', type: 'image/svg+xml' }]
+      });
+      var handlers = {
+        previoustrack: function () { seekTo(currentIndex() - (audio.currentTime - CHAPTERS[currentIndex()].t > 3 ? 0 : 1)); },
+        nexttrack: function () { seekTo(currentIndex() + 1); },
+        seekbackward: function () { audio.currentTime = Math.max(0, audio.currentTime - 15); },
+        seekforward: function () { audio.currentTime = Math.min(audio.duration || 0, audio.currentTime + 30); }
+      };
+      Object.keys(handlers).forEach(function (k) { try { navigator.mediaSession.setActionHandler(k, handlers[k]); } catch (e) {} });
+    }
+  })();
+</script>
+</body>
+</html>
