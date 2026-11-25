@@ -32,6 +32,25 @@ beforeAll(async () => {
     .insert(schema.editions)
     .values({ date: '2026-11-21', status: 'draft', missingSources: [], storyCount: 5 })
     .run();
+  // Step 10: one summarized story on the rejected date, for the story-refs read.
+  const story = writer
+    .insert(schema.stories)
+    .values({ editionDate: '2026-11-22', headline: 'Nvidia posts record revenue' })
+    .returning({ id: schema.stories.id })
+    .get();
+  writer
+    .insert(schema.summaries)
+    .values({
+      storyId: story.id,
+      promptVersion: 'v2',
+      headlineEn: 'Nvidia posts record revenue',
+      summaryEn: 'A summary.',
+      headlineZh: '标题',
+      summaryZh: '摘要。',
+      vocabulary: [],
+      model: 'mock-model',
+    })
+    .run();
   editions = await import('../lib/editions.ts');
 });
 
@@ -59,5 +78,13 @@ describe('console edition reads', () => {
     const view = editions.getEditionView('2026-11-22');
     expect(view?.row.status).toBe('rejected');
     expect(view?.row.rejectionReason).toBe('not today');
+  });
+
+  test('listEditionStoryRefs returns the summarized stories with their IDs (Step 10 deep dive)', () => {
+    const refs = editions.listEditionStoryRefs('2026-11-22');
+    expect(refs).toHaveLength(1);
+    expect(refs[0]?.headlineEn).toBe('Nvidia posts record revenue');
+    expect(typeof refs[0]?.storyId).toBe('number');
+    expect(editions.listEditionStoryRefs('2026-11-21')).toEqual([]);
   });
 });

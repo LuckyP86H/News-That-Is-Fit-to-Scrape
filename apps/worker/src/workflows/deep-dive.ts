@@ -1,0 +1,85 @@
+// Step 10: the deep-dive agent workflow.
+//
+// This file is the one deliberate exception to the workflow import guard
+// (see the biome.json override for this path): Temporal's AI SDK plugin
+// (@temporalio/vercel-ai-sdk) is designed for workflow code to call the AI
+// SDK directly — the plugin turns every model call into an activity behind
+// the scenes, and the tools below call ordinary activities for their I/O.
+// Determinism still holds: the model call's result is recorded in history
+// by the plugin's activity, and replay re-runs the tool wrappers against
+// the recorded activity results.
+import { type DeepDiveInput, type DeepDiveProgress, deepDiveQuery } from '@newsroom/core';
+import { temporalProvider } from '@temporalio/vercel-ai-sdk/workflow';
+import { proxyActivities, setHandler } from '@temporalio/workflow';
+import { generateText, stepCountIs, tool } from 'ai';
+import { z } from 'zod';
+import type { Activities } from '../activities/index.ts';
+
+const research = proxyActivities<
+  Pick<Activities, 'getStoryForDeepDive' | 'fetchArticlePage' | 'findRelatedStories' | 'saveDeepDiveResult'>
+>({
+  taskQueue: 'newsroom',
+  startToCloseTimeout: '2 minutes',
+  retry: { maximumAttempts: 3 },
+});
+
+export interface DeepDiveResult extends DeepDiveProgress {
+  stage: 'done';
+  /** Where the briefing was stored (the saveDeepDiveResult activity's file). */
+  path: string;
+}
+
+/**
+ * An on-demand research briefing for one story (Step 10). The agent loop is
+ * the AI SDK's `generateText` with two tools — fetch the article page, find
+ * related stories in SQLite — both of which are activities; the model calls
+ * themselves become activities through the worker's AiSdkPlugin. Progress
+ * (stage, tools invoked, steps) is exposed through `deepDiveQuery` while the
+ * loop runs, and the finished briefing is both the workflow result and a
+ * stored file the console can show.
+ */
+export async function deepDiveWorkflow(input: DeepDiveInput): Promise<DeepDiveResult> {
+  const progress: DeepDiveProgress = { storyId: input.storyId, stage: 'starting', toolCalls: [], steps: 0 };
+  setHandler(deepDiveQuery, () => ({ ...progress, toolCalls: [...progress.toolCalls] }));
+
+  const story = await research.getStoryForDeepDive({ storyId: input.storyId });
+  progress.stage = 'researching';
+
+  const result = await generateText({
+    model: temporalProvider.languageModel(input.modelId ?? 'newsroom-qwen'),
+    system:
+      "You are a newsroom research assistant. Before writing, use BOTH tools: fetch at least one of the story's source article pages, and find related stories. Then write a short briefing (at most 200 words) that adds context to the story, using only facts from the story, the fetched page and the related stories. Say plainly when a source adds nothing.",
+    prompt: [
+      `Story: ${story.headline}`,
+      `Summary (EN): ${story.summaryEn}`,
+      `Summary (ZH): ${story.summaryZh}`,
+      `Sources: ${story.sources.map((s) => `${s.name} <${s.url}>`).join('; ') || '(none)'}`,
+    ].join('\n'),
+    tools: {
+      fetchArticlePage: tool({
+        description: 'Fetch the readable text of one article page by URL',
+        inputSchema: z.object({ url: z.string().describe('The article URL to fetch') }),
+        execute: async ({ url }) => {
+          progress.toolCalls.push('fetchArticlePage');
+          return research.fetchArticlePage({ url });
+        },
+      }),
+      findRelatedStories: tool({
+        description: 'Find stories in the newsroom database related to this story',
+        inputSchema: z.object({}),
+        execute: async () => {
+          progress.toolCalls.push('findRelatedStories');
+          return research.findRelatedStories({ storyId: input.storyId });
+        },
+      }),
+    },
+    stopWhen: stepCountIs(5),
+  });
+
+  progress.steps = result.steps.length;
+  progress.stage = 'writing';
+  progress.result = result.text;
+  const saved = await research.saveDeepDiveResult({ storyId: input.storyId, text: result.text });
+  progress.stage = 'done';
+  return { ...progress, stage: 'done', path: saved.path };
+}

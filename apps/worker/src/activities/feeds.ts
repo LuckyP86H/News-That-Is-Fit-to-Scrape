@@ -1,7 +1,7 @@
-import { canonicalizeUrl, SOURCES } from '@newsroom/core';
+import { canonicalizeUrl, hackerNewsItemUrl, SOURCES } from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
 import { ApplicationFailure } from '@temporalio/activity';
-import { eq, notInArray } from 'drizzle-orm';
+import { and, eq, isNull, notInArray } from 'drizzle-orm';
 import { parseFeed } from 'feedsmith';
 import { type ActivityDeps, USER_AGENT } from './deps.ts';
 
@@ -102,8 +102,107 @@ export function normalizeFeed(xml: string): FeedItem[] {
   return items;
 }
 
+/** Parses the Hacker News top-stories response (a JSON array of item IDs). Non-numeric entries are dropped. */
+export function parseHackerNewsTopStories(text: string): number[] {
+  const parsed: unknown = JSON.parse(text);
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+}
+
+/**
+ * Normalizes one Hacker News API item into a feed item (Step 10). Only live
+ * stories with a title survive: jobs, comments, deleted and dead items are
+ * dropped. An item without its own URL links to its Hacker News page.
+ */
+export function normalizeHackerNewsItem(raw: unknown): FeedItem | null {
+  if (!isObj(raw)) return null;
+  if (raw.deleted === true || raw.dead === true) return null;
+  if (raw.type !== undefined && raw.type !== 'story') return null;
+  const title = plainText(typeof raw.title === 'string' ? raw.title : '', 300);
+  if (!title) return null;
+  const id = typeof raw.id === 'number' ? raw.id : 0;
+  const link = typeof raw.url === 'string' && raw.url !== '' ? raw.url : `https://news.ycombinator.com/item?id=${id}`;
+  let url: string;
+  try {
+    url = canonicalizeUrl(link);
+  } catch {
+    return null;
+  }
+  const excerpt = plainText(typeof raw.text === 'string' ? raw.text : '', 600);
+  const publishedAt =
+    typeof raw.time === 'number' && Number.isFinite(raw.time) ? new Date(raw.time * 1000).toISOString() : null;
+  return { url, title, excerpt, publishedAt };
+}
+
 export function feedActivities(deps: ActivityDeps) {
   const { db } = deps;
+
+  /**
+   * The Hacker News branch of `fetchFeed` (Step 10), following the feed
+   * branch's discipline: same result shape, same recency window and per-source
+   * cap, articles inserted once per canonical URL, 404/410 non-retryable and
+   * 429/5xx retryable. The API has no ETag contract worth honouring here, and
+   * an item that fails to load is skipped, not fatal — the top list churns.
+   * Relevance ("is this about AI?") is NOT decided here: these articles are
+   * candidates until the llm queue's `checkHackerNewsArticle` has run, which
+   * the edition workflow does before clustering (see workflows/index.ts).
+   */
+  async function fetchHackerNews(sourceId: string, feedUrl: string): Promise<FetchFeedResult> {
+    const res = await deps.fetch(feedUrl, {
+      headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
+      signal: AbortSignal.timeout(20_000),
+    });
+    const fetchedAt = deps.now().toISOString();
+    if (res.status === 404 || res.status === 410) {
+      throw ApplicationFailure.nonRetryable(`${feedUrl} returned HTTP ${res.status}`, 'FeedNotFound');
+    }
+    if (res.status === 429 || res.status >= 500) {
+      throw new Error(`${feedUrl} returned HTTP ${res.status}`);
+    }
+    if (!res.ok) {
+      throw ApplicationFailure.nonRetryable(`${feedUrl} returned HTTP ${res.status}`, 'FeedRejected');
+    }
+    let ids: number[];
+    try {
+      ids = parseHackerNewsTopStories(await res.text());
+    } catch (err) {
+      throw ApplicationFailure.nonRetryable(`Could not parse ${feedUrl}: ${String(err)}`, 'FeedParseError');
+    }
+    const items: FeedItem[] = [];
+    for (const id of ids.slice(0, deps.maxItemsPerFeed)) {
+      try {
+        const itemRes = await deps.fetch(hackerNewsItemUrl(id), {
+          headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
+          signal: AbortSignal.timeout(20_000),
+        });
+        if (!itemRes.ok) continue;
+        const item = normalizeHackerNewsItem(await itemRes.json());
+        if (item) items.push(item);
+      } catch {}
+    }
+    const cutoff = deps.now().getTime() - deps.maxItemAgeHours * 3_600_000;
+    const recent = items.filter((i) => i.publishedAt === null || Date.parse(i.publishedAt) >= cutoff);
+    let inserted = 0;
+    db.transaction((tx) => {
+      for (const item of recent) {
+        const r = tx
+          .insert(schema.articles)
+          .values({
+            sourceId,
+            canonicalUrl: item.url,
+            title: item.title,
+            excerpt: item.excerpt,
+            publishedAt: item.publishedAt,
+            firstSeenAt: fetchedAt,
+          })
+          .onConflictDoNothing({ target: schema.articles.canonicalUrl })
+          .run();
+        inserted += r.changes;
+      }
+      tx.update(schema.sources).set({ lastFetchedAt: fetchedAt }).where(eq(schema.sources.id, sourceId)).run();
+    });
+    return { sourceId, notModified: false, itemsInFeed: items.length, itemsRecent: recent.length, inserted };
+  }
 
   return {
     /**
@@ -145,6 +244,10 @@ export function feedActivities(deps: ActivityDeps) {
     async fetchFeed({ sourceId }: { sourceId: string }): Promise<FetchFeedResult> {
       const source = db.select().from(schema.sources).where(eq(schema.sources.id, sourceId)).get();
       if (!source) throw ApplicationFailure.nonRetryable(`Unknown source "${sourceId}"`, 'FeedNotFound');
+      // Step 10: Hacker News is an API, not a feed — it has its own branch below.
+      if (SOURCES.find((s) => s.id === sourceId)?.kind === 'hackernews') {
+        return fetchHackerNews(sourceId, source.feedUrl);
+      }
 
       const headers: Record<string, string> = {
         'User-Agent': USER_AGENT,
@@ -211,6 +314,22 @@ export function feedActivities(deps: ActivityDeps) {
       });
 
       return { sourceId, notModified: false, itemsInFeed: items.length, itemsRecent: recent.length, inserted };
+    },
+
+    /**
+     * IDs of Hacker News candidate articles that are not in any story yet
+     * (Step 10). The edition workflow runs the llm relevance check on each of
+     * these before clustering; the check deletes the non-AI ones, so what
+     * remains is exactly what `clusterStories` may group.
+     */
+    async listHackerNewsArticleIds(): Promise<number[]> {
+      return db
+        .select({ id: schema.articles.id })
+        .from(schema.articles)
+        .leftJoin(schema.storyArticles, eq(schema.storyArticles.articleId, schema.articles.id))
+        .where(and(eq(schema.articles.sourceId, 'hackernews'), isNull(schema.storyArticles.articleId)))
+        .all()
+        .map((r) => r.id);
     },
   };
 }

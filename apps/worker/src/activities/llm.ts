@@ -1,4 +1,4 @@
-import { PROMPT_VERSION, StorySummary, SummaryCheck } from '@newsroom/core';
+import { type AiRelevanceVerdict, PROMPT_VERSION, parseAiRelevance, StorySummary, SummaryCheck } from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
 import { Context } from '@temporalio/activity';
 import { Output, streamText } from 'ai';
@@ -61,6 +61,25 @@ function buildCheckPrompt(
     `Headline (ZH): ${summary.headlineZh}`,
     `Summary (ZH): ${summary.summaryZh}`,
   ].join('\n');
+}
+
+/** The Step 10 relevance prompt. The marker phrase "relevance filter" is what test mocks dispatch on. */
+function buildRelevancePrompt(title: string, excerpt: string): string {
+  return [
+    'You are a Hacker News relevance filter for an AI news digest.',
+    'Is this story about AI? "AI" means artificial intelligence, machine learning, large language models, or the companies and research labs building them, as the story\'s main subject — not a passing mention.',
+    'Answer with exactly one word: yes or no.',
+    '',
+    `Title: ${title}`,
+    `Excerpt: ${excerpt || '(none)'}`,
+  ].join('\n');
+}
+
+export interface HackerNewsRelevanceResult {
+  articleId: number;
+  verdict: AiRelevanceVerdict;
+  /** True only on a clear 'yes'. 'no' and 'ambiguous' both exclude the article. */
+  isAi: boolean;
 }
 
 export function llmActivities(deps: ActivityDeps) {
@@ -144,6 +163,66 @@ export function llmActivities(deps: ActivityDeps) {
           .values({
             storyId,
             purpose: 'summarize',
+            model: deps.modelName,
+            inputTokens: usage.inputTokens ?? null,
+            outputTokens: usage.outputTokens ?? null,
+            ms: Date.now() - started,
+            ok,
+            workflowId: ctx.info.workflowExecution?.workflowId ?? null,
+          })
+          .run();
+      }
+    },
+
+    /**
+     * Step 10: the cheap "is this about AI?" check for one Hacker News
+     * candidate article, on the llm queue like every model call. A clear
+     * 'yes' keeps the article; 'no' — and 'ambiguous' (any answer that is not
+     * a clear yes/no; see `parseAiRelevance`) — deletes it, so a non-AI story
+     * can never reach clustering. Deleting is safe here because candidates
+     * are by construction not in any story yet, and the workflow runs this
+     * before `clusterStories`. Every call is recorded in `llm_calls` with
+     * purpose 'hn-filter' (storyId null: the article is not a story yet).
+     * A missing article is a no-op 'no' — a retry after a successful delete
+     * must not fail.
+     */
+    async checkHackerNewsArticle({ articleId }: { articleId: number }): Promise<HackerNewsRelevanceResult> {
+      const article = db.select().from(schema.articles).where(eq(schema.articles.id, articleId)).get();
+      if (!article) return { articleId, verdict: 'no', isAi: false };
+      const ctx = Context.current();
+      const started = Date.now();
+      let ok = false;
+      let usage: { inputTokens?: number; outputTokens?: number } = {};
+      try {
+        const result = streamText({
+          model: deps.model,
+          prompt: buildRelevancePrompt(article.title, article.excerpt),
+          providerOptions: { ollama: { think: false } },
+          abortSignal: ctx.cancellationSignal,
+        });
+        let partials = 0;
+        for await (const _partial of result.textStream) {
+          partials++;
+          ctx.heartbeat({ partials });
+        }
+        const verdict = parseAiRelevance(await result.text);
+        ok = true;
+        try {
+          const u = await result.usage;
+          usage = { inputTokens: u.inputTokens, outputTokens: u.outputTokens };
+        } catch {
+          usage = {};
+        }
+        const isAi = verdict === 'yes';
+        if (!isAi) {
+          db.delete(schema.articles).where(eq(schema.articles.id, articleId)).run();
+        }
+        return { articleId, verdict, isAi };
+      } finally {
+        db.insert(schema.llmCalls)
+          .values({
+            storyId: null,
+            purpose: 'hn-filter',
             model: deps.modelName,
             inputTokens: usage.inputTokens ?? null,
             outputTokens: usage.outputTokens ?? null,

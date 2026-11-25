@@ -6,16 +6,22 @@ import {
   type DailyEditionResult,
   DEFAULT_APPROVAL_TIMEOUT,
   type EditionProgress,
+  type NewsDeskInput,
+  type NewsDeskState,
+  newsDeskQuery,
   PROMPT_VERSION,
   parseApprovalTimeoutMs,
   progressQuery,
   rejectUpdate,
   SCHEDULED_START_TIME_ATTRIBUTE,
+  scanEditionsSignal,
   validateDailyEditionInput,
+  watchTopicSignal,
 } from '@newsroom/core';
 import {
   ApplicationFailure,
   condition,
+  continueAsNew,
   deprecatePatch,
   executeChild,
   ParentClosePolicy,
@@ -40,7 +46,13 @@ export async function ping(message: string): Promise<string> {
 const io = proxyActivities<
   Pick<
     Activities,
-    'listSources' | 'resolveEditionDate' | 'clusterStories' | 'renderEdition' | 'publishEdition' | 'markEditionRejected'
+    | 'listSources'
+    | 'resolveEditionDate'
+    | 'clusterStories'
+    | 'renderEdition'
+    | 'publishEdition'
+    | 'markEditionRejected'
+    | 'listHackerNewsArticleIds'
   >
 >({
   taskQueue: 'newsroom',
@@ -57,7 +69,9 @@ const feeds = proxyActivities<Pick<Activities, 'fetchFeed'>>({
     nonRetryableErrorTypes: ['FeedNotFound', 'FeedParseError'],
   },
 });
-const llm = proxyActivities<Pick<Activities, 'summarizeStory' | 'checkSummary' | 'discardSummary'>>({
+const llm = proxyActivities<
+  Pick<Activities, 'summarizeStory' | 'checkSummary' | 'discardSummary' | 'checkHackerNewsArticle'>
+>({
   taskQueue: 'llm',
   // About 3x the per-story time measured in Step 0 (plan Section 4.4); heartbeats prove liveness meanwhile.
   startToCloseTimeout: '5 minutes',
@@ -271,6 +285,19 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
   const fetched = await Promise.allSettled(sources.map((sourceId) => feeds.fetchFeed({ sourceId })));
   state.missingSources = sources.filter((_, i) => fetched[i]?.status === 'rejected');
 
+  // Step 10: Hacker News candidates are filtered before clustering. Behind
+  // the 'hackernews-filter' patch gate for the same reason as the Step 8
+  // gates: histories recorded before this deploy (the Step 4 fixture above
+  // all) contain no such commands, so the old branch — straight to
+  // clustering — must remain what those histories replay. New runs record
+  // the marker, list the un-clustered HN candidates, and run the llm
+  // queue's yes/no relevance check on each; the check deletes non-AI
+  // articles, so only AI stories can be clustered from HN.
+  if (patched('hackernews-filter')) {
+    const hnCandidateIds = await io.listHackerNewsArticleIds();
+    await Promise.allSettled(hnCandidateIds.map((articleId) => llm.checkHackerNewsArticle({ articleId })));
+  }
+
   state.stage = 'clustering';
   const storyIds = await io.clusterStories({ editionDate });
   state.storiesTotal = storyIds.length;
@@ -362,4 +389,88 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
   state.stage = 'published';
 
   return { ...state, stage: 'published', storyCount: rendered.storyCount };
+}
+
+export { type DeepDiveResult, deepDiveWorkflow } from './deep-dive.ts';
+
+// ---------------------------------------------------------------------------
+// Step 10: the news-desk entity workflow.
+// ---------------------------------------------------------------------------
+
+const desk = proxyActivities<Pick<Activities, 'scanWatchedTopics'>>({
+  taskQueue: 'newsroom',
+  startToCloseTimeout: '1 minute',
+  retry: { maximumAttempts: 3 },
+});
+
+/**
+ * One long-lived "news desk" (Step 10): it holds a watchlist of topics, and
+ * whenever it is signalled to scan, an activity reads the published editions
+ * in SQLite and the desk records the matching stories. Its whole state —
+ * watchlist, matches, seen story IDs — is queryable at any time, and it is
+ * carried across continue-as-new, which fires after `continueAfterEvents`
+ * handled signals (default 25) so the history stays small no matter how long
+ * the desk lives. Interpretation recorded in plan.md: the bullet asks for the
+ * workflow, not a UI — a CLI or test-level client drives it; matches live in
+ * workflow state (the query is the read API), not in a new table.
+ */
+export async function newsDeskWorkflow(input: NewsDeskInput = {}): Promise<void> {
+  const threshold = input.continueAfterEvents ?? 25;
+  const state: NewsDeskState = input.state ?? {
+    topics: [],
+    matches: [],
+    seenStoryIds: [],
+    eventsHandled: 0,
+    generation: 0,
+    lastScanMatches: null,
+  };
+  let scanRequested = false;
+
+  setHandler(watchTopicSignal, (cmd) => {
+    const topic = typeof cmd?.topic === 'string' ? cmd.topic.trim() : '';
+    if (topic === '') return;
+    const key = topic.toLowerCase();
+    if (cmd.action === 'add') {
+      if (!state.topics.some((t) => t.toLowerCase() === key)) state.topics.push(topic);
+    } else if (cmd.action === 'remove') {
+      state.topics = state.topics.filter((t) => t.toLowerCase() !== key);
+    } else {
+      return;
+    }
+    state.eventsHandled++;
+  });
+  setHandler(scanEditionsSignal, () => {
+    scanRequested = true;
+    state.eventsHandled++;
+  });
+  setHandler(newsDeskQuery, () => ({
+    ...state,
+    topics: [...state.topics],
+    matches: [...state.matches],
+    seenStoryIds: [...state.seenStoryIds],
+  }));
+
+  // The desk lives until terminated: wait for work, do it, and continue as
+  // new once this run has handled its bounded share of signals.
+  for (;;) {
+    await condition(() => scanRequested || state.eventsHandled >= threshold);
+    if (scanRequested) {
+      scanRequested = false;
+      const found = await desk.scanWatchedTopics({
+        topics: [...state.topics],
+        excludeStoryIds: [...state.seenStoryIds],
+      });
+      for (const match of found) {
+        if (!state.seenStoryIds.includes(match.storyId)) state.seenStoryIds.push(match.storyId);
+        state.matches.push(match);
+      }
+      state.lastScanMatches = found.length;
+    }
+    if (state.eventsHandled >= threshold) {
+      await continueAsNew<typeof newsDeskWorkflow>({
+        continueAfterEvents: threshold,
+        state: { ...state, eventsHandled: 0, generation: state.generation + 1 },
+      });
+    }
+  }
 }

@@ -3,18 +3,76 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SOURCES } from '@newsroom/core';
 import { openDb } from '@newsroom/core/db';
+import { AiSdkPlugin } from '@temporalio/vercel-ai-sdk';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
+import { ollama } from 'ollama-ai-provider-v2';
 import type { ActivityDeps } from '../src/activities/index.ts';
+
+/**
+ * Step 10: every worker hosting the workflows bundle needs the AI SDK
+ * plugin — its bundler hook prepends the Web-API polyfills the `ai` package
+ * requires at module load in the workflow isolate (`TransformStream` and
+ * friends). Without it the bundle fails to load and every workflow task
+ * fails. The provider is never invoked by non-deep-dive workflows.
+ */
+export function aiSdkTestPlugin(): AiSdkPlugin {
+  return new AiSdkPlugin({ modelProvider: ollama as never });
+}
 
 export const NOW = new Date('2026-11-22T12:00:00Z');
 const FIXTURES = new URL('./fixtures/', import.meta.url);
+
+/**
+ * The Step 10 Hacker News fixture set: three API items served for the
+ * top-stories and item endpoints (the API is JSON, so unlike the RSS sources
+ * there is no `.xml` fixture file; the raw item JSON also lives in
+ * `fixtures/hackernews-item-101.json` for the parser tests).
+ */
+export const HN_FIXTURE_ITEMS: Record<number, unknown> = {
+  101: {
+    id: 101,
+    type: 'story',
+    by: 'fixture',
+    time: 1795341600,
+    title: 'OpenAI releases a new AI model for science',
+    url: 'https://example.com/openai-ai-model',
+    text: 'A new model for research.',
+  },
+  102: {
+    id: 102,
+    type: 'story',
+    by: 'fixture',
+    time: 1795338000,
+    title: 'Show HN: an LLM eval harness in Rust',
+    url: 'https://example.com/llm-eval-harness',
+    text: 'An eval harness for language models.',
+  },
+  103: {
+    id: 103,
+    type: 'story',
+    by: 'fixture',
+    time: 1795334400,
+    title: 'Machine learning inference gets cheaper',
+    url: 'https://example.com/ml-inference-cheaper',
+    text: 'Inference costs keep falling.',
+  },
+};
 
 /** fetch() that serves the trimmed feed fixtures, with per-URL overrides for error cases. */
 export function fixtureFetch(overrides: Record<string, () => Response> = {}): typeof fetch {
   return (async (input: string | URL | Request) => {
     const url = String(input instanceof Request ? input.url : input);
     if (overrides[url]) return overrides[url]();
+    // Step 10: the Hacker News API endpoints (top stories, then one JSON per item).
+    if (url === 'https://hacker-news.firebaseio.com/v0/topstories.json') {
+      return Response.json(Object.keys(HN_FIXTURE_ITEMS).map(Number));
+    }
+    const itemMatch = /^https:\/\/hacker-news\.firebaseio\.com\/v0\/item\/(\d+)\.json$/.exec(url);
+    if (itemMatch) {
+      const item = HN_FIXTURE_ITEMS[Number(itemMatch[1])];
+      return item ? Response.json(item) : new Response('not found', { status: 404 });
+    }
     const source = SOURCES.find((s) => s.feedUrl === url);
     if (!source) return new Response('not found', { status: 404 });
     return new Response(readFileSync(new URL(`${source.id}.xml`, FIXTURES)), {
@@ -74,10 +132,14 @@ export const CHECK_OK = JSON.stringify({ ok: true, problems: [] });
 export function newsroomModel(): MockLanguageModelV4 {
   const summary = mockModel(GOOD_SUMMARY);
   const check = mockModel(CHECK_OK);
+  const relevance = mockModel('yes');
   return new MockLanguageModelV4({
     modelId: 'mock-model',
     doStream: async (options) => {
-      if (JSON.stringify(options.prompt).includes('fact-checker')) return check.doStream(options);
+      const prompt = JSON.stringify(options.prompt);
+      if (prompt.includes('fact-checker')) return check.doStream(options);
+      // Step 10: the HN relevance check — the fixture HN stories are all AI stories.
+      if (prompt.includes('relevance filter')) return relevance.doStream(options);
       return summary.doStream(options);
     },
   });
