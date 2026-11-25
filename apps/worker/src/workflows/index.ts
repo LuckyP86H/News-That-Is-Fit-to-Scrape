@@ -304,7 +304,15 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
       hnCandidateIds.map((articleId) => llm.checkHackerNewsArticle({ articleId })),
     );
     const failedIds = hnCandidateIds.filter((_, i) => settled[i]?.status === 'rejected');
-    await Promise.allSettled(failedIds.map((articleId) => io.discardHackerNewsArticle({ articleId })));
+    const discarded = await Promise.allSettled(
+      failedIds.map((articleId) => io.discardHackerNewsArticle({ articleId })),
+    );
+    const discardFailedIds = failedIds.filter((_, i) => discarded[i]?.status === 'rejected');
+    if (discardFailedIds.length > 0) {
+      throw new Error(
+        `Failed to discard ${discardFailedIds.length} Hacker News article(s) after a failed relevance check: ${discardFailedIds.join(', ')}`,
+      );
+    }
   }
 
   state.stage = 'clustering';
