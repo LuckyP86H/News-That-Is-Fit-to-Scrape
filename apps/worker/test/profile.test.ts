@@ -1,10 +1,12 @@
 // Connection-profile resolution (plan Sections 2.3 #3 and 5, Step 7 prep).
 //
-// Every Temporal call site in this repo — the worker (apps/worker/src/main.ts),
+// Every production Temporal call site in this repo — the worker (apps/worker/src/main.ts),
 // the console (apps/console/lib/temporal.ts), start-edition and
 // schedule:upsert — connects through `loadClientConnectConfig()` from
 // @temporalio/envconfig, which reads the profile named by TEMPORAL_PROFILE
-// from Temporal's own config file (outside this repo). Step 7's move to
+// from Temporal's own config file (outside this repo). The one exception is
+// the Step 4 kill-test harness scripts in apps/worker/scripts/, which connect
+// directly to their local test server by design. Step 7's move to
 // Temporal Cloud is therefore a profile change, not a code change — but until
 // now nothing pinned that. These tests feed the loader an in-memory TOML
 // document (no file, no network, no account) and pin both profile shapes:
