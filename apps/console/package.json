@@ -1,0 +1,28 @@
+{
+  "dependencies": {
+    "@newsroom/core": "workspace:*",
+    "@temporalio/client": "catalog:",
+    "@temporalio/envconfig": "catalog:",
+    "drizzle-orm": "catalog:",
+    "next": "16.4.6",
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/node": "catalog:",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "tailwindcss": "4.3.3",
+    "typescript": "catalog:"
+  },
+  "name": "@newsroom/console",
+  "private": true,
+  "scripts": {
+    "build": "next build",
+    "dev": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} next dev",
+    "start": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} next start",
+    "typecheck": "tsc --noEmit"
+  },
+  "version": "0.1.0"
+}

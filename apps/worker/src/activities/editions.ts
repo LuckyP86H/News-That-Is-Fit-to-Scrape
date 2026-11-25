@@ -1,9 +1,9 @@
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PROMPT_VERSION, type RenderedStory, renderEditionMarkdown } from '@newsroom/core';
-import { schema } from '@newsroom/core/db';
+import { renderEditionMarkdown } from '@newsroom/core';
+import { getEditionStories, schema } from '@newsroom/core/db';
 import { ApplicationFailure } from '@temporalio/activity';
-import { and, asc, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { generateRssFeed } from 'feedsmith';
 import type { ActivityDeps } from './deps.ts';
 
@@ -19,35 +19,8 @@ export function editionActivities(deps: ActivityDeps) {
   const editionsDir = join(deps.dataDir, 'editions');
   const publishedDir = join(deps.dataDir, 'published');
 
-  function loadStories(editionDate: string): RenderedStory[] {
-    const rows = db
-      .select({
-        storyId: schema.stories.id,
-        headlineEn: schema.summaries.headlineEn,
-        summaryEn: schema.summaries.summaryEn,
-        headlineZh: schema.summaries.headlineZh,
-        summaryZh: schema.summaries.summaryZh,
-        vocabulary: schema.summaries.vocabulary,
-      })
-      .from(schema.stories)
-      .innerJoin(
-        schema.summaries,
-        and(eq(schema.summaries.storyId, schema.stories.id), eq(schema.summaries.promptVersion, PROMPT_VERSION)),
-      )
-      .where(eq(schema.stories.editionDate, editionDate))
-      .orderBy(asc(schema.stories.id))
-      .all();
-    return rows.map(({ storyId, ...summary }) => ({
-      ...summary,
-      sources: db
-        .select({ name: schema.sources.name, url: schema.articles.canonicalUrl })
-        .from(schema.storyArticles)
-        .innerJoin(schema.articles, eq(schema.articles.id, schema.storyArticles.articleId))
-        .innerJoin(schema.sources, eq(schema.sources.id, schema.articles.sourceId))
-        .where(eq(schema.storyArticles.storyId, storyId))
-        .all(),
-    }));
-  }
+  // The story read is shared with the console: getEditionStories in @newsroom/core/db.
+  const loadStories = (editionDate: string) => getEditionStories(db, editionDate);
 
   return {
     /** Today's date in the edition time zone. Step 6 replaces this with the schedule's scheduled time. */
@@ -90,11 +63,17 @@ export function editionActivities(deps: ActivityDeps) {
         }),
       );
 
+      // A re-render must not resurrect a rejected edition: if this date was
+      // already rejected, the rejection (status and reason) survives the new
+      // run's render; the run's own approval wait decides what happens next,
+      // and a fresh rejection or a publish supersedes it from there.
+      const wasRejected = current?.status === 'rejected';
       const values = {
         date: editionDate,
-        status: 'draft' as const,
+        status: wasRejected ? ('rejected' as const) : ('draft' as const),
         missingSources,
         storyCount: stories.length,
+        rejectionReason: wasRejected ? (current?.rejectionReason ?? null) : null,
         updatedAt: deps.now().toISOString(),
       };
       db.insert(schema.editions).values(values).onConflictDoUpdate({ target: schema.editions.date, set: values }).run();
@@ -121,10 +100,53 @@ export function editionActivities(deps: ActivityDeps) {
         throw err;
       }
       db.update(schema.editions)
-        .set({ status: 'published', publishedAt: deps.now().toISOString(), updatedAt: deps.now().toISOString() })
+        .set({
+          status: 'published',
+          publishedAt: deps.now().toISOString(),
+          // A published edition carries no rejection reason, even if an
+          // earlier run of the same date was rejected before this one.
+          rejectionReason: null,
+          updatedAt: deps.now().toISOString(),
+        })
         .where(eq(schema.editions.date, editionDate))
         .run();
       return { alreadyPublished: false };
+    },
+
+    /**
+     * Records a rejection (Step 5 fix round, PR #16 review): the editions row
+     * flips to 'rejected' with the reject update's reason, so a rejected
+     * edition no longer sits in the database as a 'draft' forever with its
+     * reason trapped in the workflow result. Idempotent per decision: a retry
+     * with the same reason changes nothing, a later rejection with a new
+     * reason supersedes the old one, and a published edition can never be
+     * flipped to rejected.
+     */
+    async markEditionRejected({
+      editionDate,
+      reason,
+    }: {
+      editionDate: string;
+      reason: string;
+    }): Promise<{ alreadyRejected: boolean }> {
+      const edition = db.select().from(schema.editions).where(eq(schema.editions.date, editionDate)).get();
+      if (!edition) {
+        throw ApplicationFailure.nonRetryable(`Edition ${editionDate} has not been rendered`, 'EditionNotRendered');
+      }
+      if (edition.status === 'published') {
+        throw ApplicationFailure.nonRetryable(
+          `Edition ${editionDate} is already published and cannot be rejected`,
+          'EditionAlreadyPublished',
+        );
+      }
+      if (edition.status === 'rejected' && edition.rejectionReason === reason) {
+        return { alreadyRejected: true };
+      }
+      db.update(schema.editions)
+        .set({ status: 'rejected', rejectionReason: reason, updatedAt: deps.now().toISOString() })
+        .where(eq(schema.editions.date, editionDate))
+        .run();
+      return { alreadyRejected: false };
     },
   };
 }

@@ -1,8 +1,21 @@
 // Workflow code runs in Temporal's deterministic sandbox:
 // no I/O, no Node APIs, no database. Import only @newsroom/core contracts and activity *types*.
-import { PROMPT_VERSION } from '@newsroom/core';
-import { proxyActivities } from '@temporalio/workflow';
+import {
+  approveUpdate,
+  type DailyEditionInput,
+  type DailyEditionResult,
+  DEFAULT_APPROVAL_TIMEOUT,
+  type EditionProgress,
+  PROMPT_VERSION,
+  parseApprovalTimeoutMs,
+  progressQuery,
+  rejectUpdate,
+  validateDailyEditionInput,
+} from '@newsroom/core';
+import { ApplicationFailure, condition, proxyActivities, setHandler } from '@temporalio/workflow';
 import type { Activities } from '../activities/index.ts';
+
+export type { DailyEditionInput, DailyEditionResult } from '@newsroom/core';
 
 const { echo } = proxyActivities<Activities>({ startToCloseTimeout: '10 seconds' });
 
@@ -12,9 +25,12 @@ export async function ping(message: string): Promise<string> {
 }
 
 // Step 4 (plan Section 4.4): three activity proxies, each with its own options.
-// Approval (progress query, approve/reject updates) is Step 5 and deliberately not here.
+// Step 5 adds the interaction pieces below: progress query, approve/reject updates, approval wait.
 const io = proxyActivities<
-  Pick<Activities, 'listSources' | 'resolveEditionDate' | 'clusterStories' | 'renderEdition' | 'publishEdition'>
+  Pick<
+    Activities,
+    'listSources' | 'resolveEditionDate' | 'clusterStories' | 'renderEdition' | 'publishEdition' | 'markEditionRejected'
+  >
 >({
   taskQueue: 'newsroom',
   startToCloseTimeout: '1 minute',
@@ -39,34 +55,110 @@ const llm = proxyActivities<Pick<Activities, 'summarizeStory'>>({
   retry: { maximumAttempts: 3 },
 });
 
-export interface DailyEditionInput {
-  /** Edition date (YYYY-MM-DD). Defaults to today in the edition time zone. */
-  editionDate?: string;
-}
-
-export interface DailyEditionResult {
-  editionDate: string;
-  stage: 'published';
-  missingSources: string[];
-  storiesTotal: number;
-  storiesDone: number;
-  storyCount: number;
-}
-
 /**
  * One day's edition, end to end. Partial failure is normal: a feed that fails is recorded
  * as missing, and a story whose summary keeps failing is left out — the edition still publishes.
  * Publishing is idempotent per date, so the edition is published exactly once.
+ *
+ * Step 5: when `input.approval` is 'required', the workflow waits in `awaiting-approval`
+ * between rendering and publishing for an approve/reject update. On timeout it
+ * auto-publishes (plan Section 2.3 decision 10). When `approval` is absent the
+ * workflow defaults to 'auto' and publishes straight away — the Step 4 behaviour,
+ * which is what keeps the recorded Step 4 history replayable.
  */
 export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promise<DailyEditionResult> {
-  const state = {
+  // Validate the approval inputs before anything else (PR #16 review): an
+  // unrecognized approval value must be refused here, not silently treated
+  // as 'auto', and an invalid approvalTimeout must fail now, not after the
+  // edition has rendered. Pure and command-free, and absent fields stay
+  // valid — the Step 4 history (only `{ editionDate }`) replays unchanged.
+  // The refusal is rethrown as a non-retryable ApplicationFailure: a plain
+  // error escaping a workflow is a workflow *task* failure, which Temporal
+  // retries forever — the run would wedge, not fail (proven by the fix
+  // round's first local run of the tests below, which timed out instead of
+  // failing). An ApplicationFailure ends the run as failed, with the
+  // validator's message as the cause the client sees.
+  try {
+    validateDailyEditionInput(input);
+  } catch (err) {
+    throw ApplicationFailure.nonRetryable(err instanceof Error ? err.message : String(err), 'InvalidDailyEditionInput');
+  }
+  const state: EditionProgress = {
+    editionDate: input.editionDate ?? '',
     stage: 'starting',
-    missingSources: [] as string[],
+    missingSources: [],
     storiesDone: 0,
     storiesTotal: 0,
   };
+  let decision: 'approved' | 'rejected' | undefined;
+
+  // Handlers are registered before the first await, so a client can query progress
+  // (or be refused by a validator) from the moment the workflow starts.
+  setHandler(progressQuery, () => ({ ...state, missingSources: [...state.missingSources] }));
+  const refuseUnlessAwaiting = (action: string): void => {
+    if (decision !== undefined) {
+      throw new Error(
+        `Cannot ${action}: edition ${state.editionDate || '(date pending)'} already decided (${decision})`,
+      );
+    }
+    if (state.stage !== 'awaiting-approval') {
+      throw new Error(
+        `Cannot ${action}: edition ${state.editionDate || '(date pending)'} is not awaiting approval (stage: ${state.stage})`,
+      );
+    }
+  };
+  // Runtime argument validation (Step 5 fix round): the defineUpdate type
+  // parameters in @newsroom/core are compile-time only, so a client can still
+  // send missing, wrong-typed or extra arguments at runtime (proven in CI,
+  // workflow run 45407237049: the shipped workflow accepted all three).
+  // Temporal update validators receive the update's arguments, so these pure
+  // checks run in the validators below, before any handler or state change.
+  const refuseBadApproveArgs = (...args: unknown[]): void => {
+    if (args.length !== 0) {
+      throw new Error(
+        `Cannot approve: edition ${state.editionDate || '(date pending)'} approve takes no arguments (received ${args.length})`,
+      );
+    }
+  };
+  const refuseBadRejectReason = (reason: unknown): void => {
+    if (typeof reason !== 'string' || reason.trim() === '') {
+      throw new Error(
+        `Cannot reject: edition ${state.editionDate || '(date pending)'} rejection reason must be a non-empty string`,
+      );
+    }
+  };
+  setHandler(
+    approveUpdate,
+    () => {
+      decision = 'approved';
+      state.decision = decision;
+    },
+    {
+      validator: (...args: unknown[]) => {
+        refuseUnlessAwaiting('approve');
+        refuseBadApproveArgs(...args);
+      },
+    },
+  );
+  // Explicit type arguments: with a [string] update and an options object, TypeScript 7
+  // cannot infer setHandler's generics and rejects the call (verified against SDK 1.26).
+  setHandler<void, [string], typeof rejectUpdate>(
+    rejectUpdate,
+    (reason: string) => {
+      decision = 'rejected';
+      state.decision = decision;
+      state.rejectionReason = reason;
+    },
+    {
+      validator: (reason: unknown) => {
+        refuseUnlessAwaiting('reject');
+        refuseBadRejectReason(reason);
+      },
+    },
+  );
 
   const editionDate = input.editionDate ?? (await io.resolveEditionDate());
+  state.editionDate = editionDate;
 
   state.stage = 'fetching';
   const sources = await io.listSources();
@@ -89,16 +181,32 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
   state.stage = 'rendering';
   const rendered = await io.renderEdition({ editionDate, missingSources: state.missingSources });
 
+  if ((input.approval ?? 'auto') === 'required') {
+    state.stage = 'awaiting-approval';
+    const decided = await condition(
+      () => decision !== undefined,
+      parseApprovalTimeoutMs(input.approvalTimeout ?? DEFAULT_APPROVAL_TIMEOUT),
+    );
+    if (!decided && decision === undefined) {
+      // Timeout rule (plan Section 2.3 #10): nobody decided, so auto-publish.
+      decision = 'approved';
+      state.decision = decision;
+    }
+    if (decision === 'rejected') {
+      state.stage = 'rejected';
+      // Persist the rejection (status + reason) on the editions row: without
+      // this the row stayed 'draft' forever and the reason lived only in the
+      // workflow result (PR #16 review). This call is unreachable for Step 4
+      // histories — it needs approval 'required' plus a reject update — so
+      // replay of the recorded history issues no new commands.
+      await io.markEditionRejected({ editionDate, reason: state.rejectionReason ?? '' });
+      return { ...state, stage: 'rejected', storyCount: rendered.storyCount };
+    }
+  }
+
   state.stage = 'publishing';
   await io.publishEdition({ editionDate }); // does nothing if this date is already published
   state.stage = 'published';
 
-  return {
-    editionDate,
-    stage: 'published',
-    missingSources: state.missingSources,
-    storiesTotal: state.storiesTotal,
-    storiesDone: state.storiesDone,
-    storyCount: rendered.storyCount,
-  };
+  return { ...state, stage: 'published', storyCount: rendered.storyCount };
 }

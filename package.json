@@ -14,7 +14,7 @@
     "test": "vitest run",
     "kill-test": "pnpm --filter @newsroom/worker kill-test",
     "gifs": "sh scripts/gifs/record.sh",
-    "check": "pnpm typecheck && pnpm lint && pnpm test"
+    "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm --filter @newsroom/console build"
   },
   "devDependencies": {
     "@biomejs/biome": "catalog:",

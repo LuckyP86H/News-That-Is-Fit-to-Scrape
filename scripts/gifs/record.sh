@@ -1,12 +1,16 @@
 #!/bin/sh
-# Records the Step 4 demo GIFs from the real system (never mocked):
+# Records the demo GIFs from the real system (never mocked):
 #   docs/crash-and-resume.gif  — a real `pnpm kill-test` run, recorded with VHS at 12x speed
 #   docs/edition-history.gif   — the real edition's event history in the Temporal Web UI, via Playwright + ffmpeg
+#   docs/approve-edition.gif   — a real edition approved in the console (Step 5), via Playwright + ffmpeg
 #
 # Prerequisites: ffmpeg and VHS (+ ttyd) on PATH; a Temporal dev server on localhost:7233;
-# pnpm on PATH; for the history GIF, Playwright + Chromium installed somewhere and
+# pnpm on PATH; for the Playwright GIFs, Playwright + Chromium installed somewhere and
 # PLAYWRIGHT_MODULE pointing at that directory, plus the run ID of a completed edition:
 #   PLAYWRIGHT_MODULE=/path/to/playwright-install pnpm gifs -- <runId>
+# For the approve GIF, the worker (with a local model) and the console on
+# localhost:3000 must also be running and today's edition not yet started:
+#   APPROVE_GIF=1 PLAYWRIGHT_MODULE=/path/to/playwright-install pnpm gifs
 set -e
 cd "$(dirname "$0")/../.."
 
@@ -21,4 +25,14 @@ if [ -n "$1" ] && [ -n "$PLAYWRIGHT_MODULE" ]; then
     -loop 0 docs/edition-history.gif
 else
   echo "skipping edition-history.gif: pass a run ID and set PLAYWRIGHT_MODULE (see header)"
+fi
+
+if [ -n "$APPROVE_GIF" ] && [ -n "$PLAYWRIGHT_MODULE" ]; then
+  FRAMES="$(mktemp -d)/frames"
+  node scripts/gifs/approve-edition.mjs "$FRAMES"
+  ffmpeg -y -v error -framerate 3 -i "$FRAMES/f%d.png" \
+    -vf "scale=800:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer" \
+    -loop 0 docs/approve-edition.gif
+else
+  echo "skipping approve-edition.gif: set APPROVE_GIF=1 and PLAYWRIGHT_MODULE (see header)"
 fi
