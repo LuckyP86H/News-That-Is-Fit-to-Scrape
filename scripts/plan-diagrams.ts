@@ -179,6 +179,58 @@ const STEPS: StepDiagram[] = [
     flow: ['LEARNING.md\nCelery → Temporal', 'Patterns that\ntransfer to work', 'Annotate the\nresearch files'],
     check: 'Check: explain each mechanism you used through a failure it prevents',
   },
+  {
+    n: 12,
+    title: 'Give the Worker a job — editions on Cloudflare',
+    status: 'planned',
+    phase: 'Phase Four',
+    flow: [
+      'Owner setup (dashboard)\nR2 bucket + Access',
+      'apps/site Worker\nR2 binding, fail-closed',
+      'exportEdition\nafter publishEdition',
+      'Backfill\nall published dates',
+    ],
+    check: 'Check: builds green; the edition reads behind the PIN login; a rejected edition never appears',
+  },
+  {
+    n: 13,
+    title: 'A reading page worth opening',
+    status: 'planned',
+    phase: 'Phase Four',
+    flow: [
+      'One fluid layout\ncontainer queries',
+      'Light · Dark · Paper\n+ Auto themes',
+      'EN · 中文 · both\nlanguage modes',
+      'Installable app\nmanifest in /pub/static',
+    ],
+    check: 'Check: read on phone, tablet and desktop in every theme and mode; the reading feed validates',
+  },
+  {
+    n: 14,
+    title: 'The podcast: script, voices, audio',
+    status: 'planned',
+    phase: 'Phase Four',
+    flow: [
+      'buildEpisodeScript\nno new facts',
+      'macOS voices\n$0 build + verify',
+      'synthesizeEpisode\nheartbeats, segment cache',
+      'Audition, then\nChirp 3: HD switch',
+    ],
+    check: 'Check: kill mid-synthesis resumes; episode plays end to end; budget guard refuses over cap',
+  },
+  {
+    n: 15,
+    title: 'The episode feed and the player',
+    status: 'planned',
+    phase: 'Phase Four',
+    flow: [
+      'podcast.xml\nstable GUIDs, chapters',
+      'Token path\n/pub/<token>/…',
+      'Web player\nchapters + speed',
+      'Subscribe once\nApple Podcasts / Pocket Casts',
+    ],
+    check: 'Check: episode appears, downloads and plays in a real podcast app; token rotation 404s old URLs',
+  },
 ];
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
