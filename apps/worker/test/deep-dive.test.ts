@@ -149,6 +149,9 @@ describe('deepDiveWorkflow (Step 10)', () => {
       },
       findRelatedStories: async (input: { storyId: number }) => {
         toolCallsSeen.push('findRelatedStories');
+        // Slow on purpose: the mid-run progress poll below needs a window in
+        // which step 1 has finished but the run has not.
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
         return acts.findRelatedStories(input);
       },
     };
@@ -173,7 +176,31 @@ describe('deepDiveWorkflow (Step 10)', () => {
         workflowId: 'deep-dive-test',
         args: [{ storyId, modelId: 'mock-model' }],
       });
-      const result = await handle.result();
+      // Mid-run progress: poll the query while the run is in flight and keep
+      // every snapshot — the step count must advance during the run (via
+      // onStepFinish), not only appear at the end.
+      const snapshots: { stage: string; steps: number }[] = [];
+      const resultPromise = handle.result();
+      let settled = false;
+      void resultPromise.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        },
+      );
+      while (!settled) {
+        try {
+          const p = await handle.query(deepDiveQuery);
+          snapshots.push({ stage: p.stage, steps: p.steps });
+        } catch {
+          // Query can race workflow start; keep polling.
+        }
+        if (!settled) await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      const result = await resultPromise;
+      expect(snapshots.some((s) => s.stage === 'researching' && s.steps >= 1)).toBe(true);
       expect(result.stage).toBe('done');
       expect(result.result).toBe('Briefing: Nvidia revenue, in context.');
       expect(result.steps).toBeGreaterThanOrEqual(3);

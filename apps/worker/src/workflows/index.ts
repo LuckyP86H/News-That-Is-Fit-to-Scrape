@@ -53,6 +53,7 @@ const io = proxyActivities<
     | 'publishEdition'
     | 'markEditionRejected'
     | 'listHackerNewsArticleIds'
+    | 'discardHackerNewsArticle'
   >
 >({
   taskQueue: 'newsroom',
@@ -291,11 +292,19 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
   // all) contain no such commands, so the old branch — straight to
   // clustering — must remain what those histories replay. New runs record
   // the marker, list the un-clustered HN candidates, and run the llm
-  // queue's yes/no relevance check on each; the check deletes non-AI
-  // articles, so only AI stories can be clustered from HN.
+  // queue's yes/no relevance check on each. The gate's semantics are exact:
+  // a completed check's verdict rules (the check itself deletes non-AI
+  // articles); a check that fails outright — retries exhausted — is
+  // treated as a 'no': the workflow discards that article itself, so an
+  // unchecked HN article can never reach clustering, and one flaky check
+  // never fails the edition.
   if (patched('hackernews-filter')) {
     const hnCandidateIds = await io.listHackerNewsArticleIds();
-    await Promise.allSettled(hnCandidateIds.map((articleId) => llm.checkHackerNewsArticle({ articleId })));
+    const settled = await Promise.allSettled(
+      hnCandidateIds.map((articleId) => llm.checkHackerNewsArticle({ articleId })),
+    );
+    const failedIds = hnCandidateIds.filter((_, i) => settled[i]?.status === 'rejected');
+    await Promise.allSettled(failedIds.map((articleId) => io.discardHackerNewsArticle({ articleId })));
   }
 
   state.stage = 'clustering';

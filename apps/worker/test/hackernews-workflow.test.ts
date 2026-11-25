@@ -3,6 +3,7 @@ import { schema } from '@newsroom/core/db';
 import { TestWorkflowEnvironment } from '@temporalio/testing';
 import { Worker } from '@temporalio/worker';
 import { MockLanguageModelV4 } from 'ai/test';
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { type ActivityDeps, createActivities } from '../src/activities/index.ts';
 import { dailyEditionWorkflow } from '../src/workflows/index.ts';
@@ -116,6 +117,68 @@ describe('dailyEditionWorkflow Hacker News filter (Step 10)', () => {
         .filter((c) => c.purpose === 'hn-filter');
       expect(filterCalls).toHaveLength(2);
       expect(filterCalls.every((c) => c.ok)).toBe(true);
+    } finally {
+      newsroom.shutdown();
+      llmWorker.shutdown();
+      await runs;
+    }
+  });
+
+  test('a relevance check that keeps failing is treated as a no: article discarded, edition still publishes', async () => {
+    const summary = mockModel(GOOD_SUMMARY);
+    const check = mockModel(CHECK_OK);
+    const yes = mockModel('yes');
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) => {
+        const prompt = JSON.stringify(options.prompt);
+        if (prompt.includes('fact-checker')) return check.doStream(options);
+        if (prompt.includes('relevance filter')) return yes.doStream(options);
+        return summary.doStream(options);
+      },
+    });
+    const deps: ActivityDeps = testDeps({ fetch: hnFetch(), model });
+    const { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, ...newsroomActivities } =
+      createActivities(deps);
+    // The hiking article's check throws on every attempt (retries exhaust);
+    // the AI article's check runs normally.
+    const flakyCheck = async ({ articleId }: { articleId: number }) => {
+      const article = deps.db.select().from(schema.articles).where(eq(schema.articles.id, articleId)).get();
+      if (article?.title.includes('hiking')) throw new Error('model unavailable');
+      return checkHackerNewsArticle({ articleId });
+    };
+    const newsroom = await Worker.create({
+      connection: env.nativeConnection,
+      taskQueue: 'newsroom',
+      workflowsPath: WORKFLOWS_PATH,
+      plugins: [aiSdkTestPlugin()],
+      activities: newsroomActivities,
+    });
+    const llmWorker = await Worker.create({
+      connection: env.nativeConnection,
+      taskQueue: 'llm',
+      activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle: flakyCheck },
+      maxConcurrentActivityTaskExecutions: 1,
+    });
+    const runs = Promise.all([newsroom.run(), llmWorker.run()]);
+    try {
+      const result = await env.client.workflow.execute(dailyEditionWorkflow, {
+        taskQueue: 'newsroom',
+        workflowId: 'edition-hackernews-flaky-check-test',
+        args: [{ editionDate: '2026-11-22' }],
+      });
+      // One flaky check did not fail the edition.
+      expect(result.stage).toBe('published');
+      // The unchecked article was discarded by the workflow, not clustered.
+      const articles = deps.db.select().from(schema.articles).all();
+      expect(articles.some((a) => a.title.includes('hiking'))).toBe(false);
+      const stories = deps.db.select().from(schema.stories).all();
+      expect(stories.some((s) => s.headline.includes('hiking'))).toBe(false);
+      // The checked AI story went through as usual.
+      const aiArticle = articles.find((a) => a.title.includes('Anthropic'));
+      expect(aiArticle).toBeDefined();
+      const links = deps.db.select().from(schema.storyArticles).all();
+      expect(links.some((l) => l.articleId === aiArticle?.id)).toBe(true);
     } finally {
       newsroom.shutdown();
       llmWorker.shutdown();

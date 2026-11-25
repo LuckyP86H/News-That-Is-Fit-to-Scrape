@@ -82,6 +82,38 @@ describe('fetchFeed for Hacker News', () => {
     expect(rows.every((r) => r.sourceId === 'hackernews')).toBe(true);
   });
 
+  test('recency filters before the cap: stale items at the top cannot crowd out recent ones', async () => {
+    // Top list: two stale stories first, then two recent ones. With a cap of
+    // 2 and the RSS order (filter, then slice) the recent pair is inserted;
+    // the old slice-then-filter order would have inserted nothing.
+    const stale = Math.floor(Date.parse('2026-11-10T12:00:00Z') / 1000);
+    const fresh = Math.floor(Date.parse('2026-11-22T10:00:00Z') / 1000);
+    const items: Record<number, unknown> = {
+      301: { id: 301, type: 'story', title: 'Stale AI story one', url: 'https://example.com/stale-1', time: stale },
+      302: { id: 302, type: 'story', title: 'Stale AI story two', url: 'https://example.com/stale-2', time: stale },
+      303: { id: 303, type: 'story', title: 'Fresh AI story one', url: 'https://example.com/fresh-1', time: fresh },
+      304: { id: 304, type: 'story', title: 'Fresh AI story two', url: 'https://example.com/fresh-2', time: fresh },
+    };
+    const fetchFn = (async (input: string | URL | Request) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.endsWith('/topstories.json')) return Response.json([301, 302, 303, 304]);
+      const m = url.match(/\/item\/(\d+)\.json$/);
+      if (m) return Response.json(items[Number(m[1])]);
+      throw new Error(`unexpected fetch ${url}`);
+    }) as typeof fetch;
+    const deps = testDeps({ fetch: fetchFn, maxItemsPerFeed: 2, maxItemAgeHours: 48 });
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const result = await acts.fetchFeed({ sourceId: 'hackernews' });
+    expect(result).toMatchObject({ itemsInFeed: 4, itemsRecent: 2, inserted: 2 });
+    const titles = deps.db
+      .select()
+      .from(schema.articles)
+      .all()
+      .map((a) => a.title);
+    expect(titles).toEqual(['Fresh AI story one', 'Fresh AI story two']);
+  });
+
   test('listHackerNewsArticleIds returns exactly the un-clustered HN candidates', async () => {
     const deps = testDeps();
     const acts = createActivities(deps);

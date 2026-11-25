@@ -74,6 +74,13 @@ export async function deepDiveWorkflow(input: DeepDiveInput): Promise<DeepDiveRe
       }),
     },
     stopWhen: stepCountIs(5),
+    // Live step progress for the Query: the plugin invokes this in workflow
+    // code each time a step's model-call activity completes, so the count
+    // derives only from recorded activity results — no clocks, replay-safe.
+    // (Tool calls already update live via the tool wrappers above.)
+    onStepFinish: () => {
+      progress.steps += 1;
+    },
   });
 
   progress.steps = result.steps.length;

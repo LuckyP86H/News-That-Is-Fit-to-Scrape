@@ -168,8 +168,16 @@ export function feedActivities(deps: ActivityDeps) {
     } catch (err) {
       throw ApplicationFailure.nonRetryable(`Could not parse ${feedUrl}: ${String(err)}`, 'FeedParseError');
     }
-    const items: FeedItem[] = [];
-    for (const id of ids.slice(0, deps.maxItemsPerFeed)) {
+    // The RSS branch's discipline, in its order: the recency filter applies
+    // BEFORE the per-source cap, so the cap counts recent items only.
+    // Items are walked in the API's ranked order and the walk stops once
+    // the cap is filled — a stale item at the top of the list can no longer
+    // crowd out a recent one below it. `itemsInFeed` counts the top-stories
+    // list itself, the analogue of the RSS branch's parsed-item count.
+    const cutoff = deps.now().getTime() - deps.maxItemAgeHours * 3_600_000;
+    const recent: FeedItem[] = [];
+    for (const id of ids) {
+      if (recent.length >= deps.maxItemsPerFeed) break;
       try {
         const itemRes = await deps.fetch(hackerNewsItemUrl(id), {
           headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
@@ -177,11 +185,11 @@ export function feedActivities(deps: ActivityDeps) {
         });
         if (!itemRes.ok) continue;
         const item = normalizeHackerNewsItem(await itemRes.json());
-        if (item) items.push(item);
+        if (!item) continue;
+        if (item.publishedAt !== null && Date.parse(item.publishedAt) < cutoff) continue;
+        recent.push(item);
       } catch {}
     }
-    const cutoff = deps.now().getTime() - deps.maxItemAgeHours * 3_600_000;
-    const recent = items.filter((i) => i.publishedAt === null || Date.parse(i.publishedAt) >= cutoff);
     let inserted = 0;
     db.transaction((tx) => {
       for (const item of recent) {
@@ -201,7 +209,7 @@ export function feedActivities(deps: ActivityDeps) {
       }
       tx.update(schema.sources).set({ lastFetchedAt: fetchedAt }).where(eq(schema.sources.id, sourceId)).run();
     });
-    return { sourceId, notModified: false, itemsInFeed: items.length, itemsRecent: recent.length, inserted };
+    return { sourceId, notModified: false, itemsInFeed: ids.length, itemsRecent: recent.length, inserted };
   }
 
   return {
@@ -330,6 +338,19 @@ export function feedActivities(deps: ActivityDeps) {
         .where(and(eq(schema.articles.sourceId, 'hackernews'), isNull(schema.storyArticles.articleId)))
         .all()
         .map((r) => r.id);
+    },
+
+    /**
+     * Discards one Hacker News candidate article (Step 10): the same
+     * end-state `checkHackerNewsArticle` produces on a 'no' verdict — the
+     * article row is deleted before clustering, so it can never be grouped
+     * into a story. The edition workflow calls this when a relevance check
+     * fails outright (retries exhausted): a failed check is treated as a
+     * 'no', never as a pass. A missing article is a no-op, so a discard
+     * racing a successful check delete is harmless.
+     */
+    async discardHackerNewsArticle({ articleId }: { articleId: number }): Promise<void> {
+      db.delete(schema.articles).where(eq(schema.articles.id, articleId)).run();
     },
   };
 }
