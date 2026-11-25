@@ -1,7 +1,7 @@
 # Phase Four (draft): The surface and the sound — published editions and the podcast
 
-**Status: DRAFT 3, APPROVED by the owner on 2026-11-25 — Decisions 1–6 as drafted. Fold-in to `plan.md` pending: PRs #16, #17 and #18 are approved but not yet merged.**
-The phase becomes committed scope when it is folded into `plan.md` by the route Section 8 prescribes: a one-sentence goal row, the revisit rows it touches, the phase drafted in Do/Verify format, owner approval (done), then a row in Section 1. Appendix C lists the fold-in edits. Until then this file is the draft of record and `plan.md` is untouched.
+**Status: DRAFT 3, APPROVED by the owner on 2026-11-25 — Decisions 1–6 as drafted. PRs #16, #17 and #18 merged on 2026-11-25, and the fold-in landed in `plan.md` via PR #21; `plan.md` is now the document of record and this file remains as the design record.**
+The phase became committed scope when it was folded into `plan.md` by the route Section 8 prescribes: a one-sentence goal row, the revisit rows it touches, the phase drafted in Do/Verify format, owner approval (done), then a row in Section 1. Appendix C lists the fold-in edits. This draft and the reading-page prototype merged via PR #20.
 
 **Approval record (2026-11-25, owner: "Approve as drafted"), to copy into Section 7.3 at fold-in:**
 
@@ -51,8 +51,8 @@ Three things in the current plan point here:
 
 **Dependencies, stated plainly.**
 
-- **Building can start** once the owner approves this phase and PRs #16 and #17 have merged (Step 12 extends the workflow after `publishEdition`; it shouldn't be built on a moving Step 5/6 stack). It builds and verifies against editions already published locally.
-- **Folding this draft into `plan.md`** waits until #18 has merged too: #16, #17 and #18 all edit `plan.md`. Do it on a fresh branch from `master`.
+- **Building can start** now that the owner has approved this phase and PRs #16 and #17 have merged (2026-11-25) (Step 12 extends the workflow after `publishEdition`; it shouldn't be built on a moving Step 5/6 stack). It builds and verifies against editions already published locally.
+- **Folding this draft into `plan.md`** is done: #16, #17 and #18 all edited `plan.md` and merged on 2026-11-25; the fold-in landed via PR #21, on a fresh branch from `master`.
 - **Daily use** depends on what was already true: the merge chain (#16 → #17 → #18), the three LaunchAgents installed on the owner's Mac, and Step 6 running unattended for two mornings. Until then, exports run by hand against existing editions.
 - **No dependency on Step 7 (Temporal Cloud).** Everything runs on the local dev server. If the Cloud window happens later, only the worker's profile changes. On Cloud, activities (and, per Temporal's pricing, heartbeats *(viable)*) are billed Actions; Step 14 keeps the count small (one long activity, with SDK-throttled heartbeats).
 - **Step 8 first is the natural order.** Step 12 changes a live workflow with `patched()`, and Step 14 adds a child workflow; Step 8 teaches both. If Step 12 lands before Step 8, Step 12 introduces `patched()` itself.
@@ -109,7 +109,7 @@ The Worker never renders anything: the Mac writes finished files, the Worker ser
    - **Fail closed.** Outside `/pub/`, the Worker validates the Access JWT (`Cf-Access-Jwt-Assertion`) with `jose`, as Cloudflare's docs recommend *(verified: one-click Access changelog)*. Missing or invalid means `403`. So no ordering of "deploy" and "enable Access" can leak a page.
    - **No rendering, no database, no per-request computation** beyond headers and the token check. The free plan's 10 ms CPU limit is ample.
 3. **The export, `exportEdition({ editionDate })`,** in `apps/worker`, with the page templates as pure functions in `packages/core` (unit-tested).
-   - **Refuses unless `editions.status` is exactly `'published'`.** This check is load-bearing: a rejected edition's row stays `draft` forever, because nothing writes `rejected` *(verified: Step 5 results and the code)*. "Not draft" or "latest" would leak rejected work. The workflow's reject path returns before `publishEdition`, so export isn't even reached on a rejection; the status check is a second lock on the same door. A refusal is non-retryable (`EditionNotPublished`).
+   - **Refuses unless `editions.status` is exactly `'published'`.** This check is load-bearing: a rejected edition's row reads `'rejected'` — `markEditionRejected` has written it, with the reason, since Step 5's fix round 2 (PR #16) — and a run that never reached a decision leaves its row at `'draft'`. Neither passes an exact-`'published'` test; "not draft" would leak rejected work, and "latest" would leak both. The workflow's reject path returns before `publishEdition`, so export isn't even reached on a rejection; the status check is a second lock on the same door. A refusal is non-retryable (`EditionNotPublished`). *(Post-merge correction, 2026-11-25, following Lily's review of PR #20: Draft 3's text said a rejected row "stays `draft` forever, because nothing writes `rejected`" — true when the draft was written, stale once PR #16 merged. The rule is unchanged; the rationale is corrected. The same correction is folded into `plan.md` by PR #21.)*
    - **Renders** the edition page (plain and correct in this step; Step 13 restyles the templates, not the pipeline), `editions/<date>.json`, and the archive index (`index.html`, `index.json`) regenerated from all published dates.
    - **Rendering is safe.** It HTML-escapes every interpolated field, because feed text and model output are untrusted. It emits links only for `http:` and `https:` URLs: today's `canonicalizeUrl` passes `javascript:` and `data:` URLs through unchanged *(verified locally)*. React protects the console; a static export has no such guard.
    - **Rendering is deterministic.** The same inputs give the same bytes: no wall-clock times in output, and stable ordering. So re-exports are byte-identical.
@@ -134,7 +134,7 @@ The Worker never renders anything: the Mac writes finished files, the Worker ser
 - [ ] In a private browser window, `/` shows the Access login, and after the PIN the edition renders. `curl -sI` on `/` returns a redirect to the Access login, and on `/pub/static/robots.txt` returns `200`.
 - [ ] Unit tests: the Worker returns `403` without a valid JWT (pages, JSON and `/audio/` alike), `404` for a wrong token, `206` with the right `Content-Range` for `Range: bytes=0-99`, and `304` for a matching `If-None-Match`.
 - [ ] **Durable path:** kill the worker after `publishEdition` completes and before `exportEdition` finishes. Restart it: the same workflow finishes the export by itself, with no manual step, and the history shows it. Then run `pnpm export:edition <date>`: the downloaded objects are byte-identical (SHA-256), and the index lists each date once.
-- [ ] An edition run with `approval: 'required'` and **rejected** produces no page, no JSON and no index entry, and its row staying `draft` in SQLite is confirmed by hand.
+- [ ] An edition run with `approval: 'required'` and **rejected** produces no page, no JSON and no index entry, and its row reading `rejected` in SQLite, with the reason recorded, is confirmed by hand.
 - [ ] The Step 4 replay test passes with the patched workflow, and the new fixture passes too.
 - [ ] Hostile input renders inert: a test item whose link is `javascript:alert(1)` shows as plain text, and a summary containing `<script>` shows escaped.
 - [ ] `docs/published-edition.gif` is recorded (phone-width viewport), added as a row in `plan.md`'s Section 5 GIF table, and embedded in the README's "See it work" section.
