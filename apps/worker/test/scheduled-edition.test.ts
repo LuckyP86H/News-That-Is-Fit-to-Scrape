@@ -34,7 +34,7 @@ async function runUndatedEdition(
   workflowId: string,
   scheduledStartTime?: Date,
 ): Promise<DailyEditionResult> {
-  const { summarizeStory, checkSummary, ...newsroomActivities } = createActivities(deps);
+  const { summarizeStory, checkSummary, discardSummary, ...newsroomActivities } = createActivities(deps);
   const newsroom = await Worker.create({
     connection: env.nativeConnection,
     taskQueue: 'newsroom',
@@ -44,7 +44,7 @@ async function runUndatedEdition(
   const llmWorker = await Worker.create({
     connection: env.nativeConnection,
     taskQueue: 'llm',
-    activities: { summarizeStory, checkSummary },
+    activities: { summarizeStory, checkSummary, discardSummary },
     maxConcurrentActivityTaskExecutions: 1,
   });
   const runs = Promise.all([newsroom.run(), llmWorker.run()]);

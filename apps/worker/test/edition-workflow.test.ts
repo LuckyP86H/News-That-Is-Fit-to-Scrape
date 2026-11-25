@@ -28,7 +28,7 @@ async function runEdition(
   wrap?: (acts: ReturnType<typeof createActivities>) => ReturnType<typeof createActivities>,
 ): Promise<DailyEditionResult> {
   const acts = wrap ? wrap(createActivities(deps)) : createActivities(deps);
-  const { summarizeStory, checkSummary, ...newsroomActivities } = acts;
+  const { summarizeStory, checkSummary, discardSummary, ...newsroomActivities } = acts;
   const newsroom = await Worker.create({
     connection: env.nativeConnection,
     taskQueue: 'newsroom',
@@ -38,7 +38,7 @@ async function runEdition(
   const llmWorker = await Worker.create({
     connection: env.nativeConnection,
     taskQueue: 'llm',
-    activities: { summarizeStory, checkSummary },
+    activities: { summarizeStory, checkSummary, discardSummary },
     maxConcurrentActivityTaskExecutions: 1,
   });
   const runs = Promise.all([newsroom.run(), llmWorker.run()]);
@@ -125,5 +125,51 @@ describe('dailyEditionWorkflow', () => {
     expect(publishCalls).toBe(1);
     const [edition] = deps.db.select().from(schema.editions).all();
     expect(edition?.status).toBe('published');
+  });
+  test('(d) self-check fails twice for one story: it is re-summarized once, then skipped; edition still published', async () => {
+    // Only The Verge AI succeeds (3 stories, one about "killer robots"). The
+    // fact-checker verdict fails for that story on both attempts; the others
+    // pass. This exercises the child's full fail-twice path — including
+    // discardSummary on the llm queue — through this harness's worker split.
+    const overrides: Record<string, () => Response> = {};
+    for (const s of SOURCES) if (s.id !== 'verge-ai') overrides[s.feedUrl] = notFound;
+    const good = mockModel(GOOD_SUMMARY);
+    const checkOk = mockModel(CHECK_OK);
+    const checkFail = mockModel(
+      JSON.stringify({ ok: false, problems: ['the summary states a claim the excerpts do not support'] }),
+    );
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) => {
+        const prompt = JSON.stringify(options.prompt);
+        if (prompt.includes('fact-checker')) {
+          return prompt.includes('killer robots') ? checkFail.doStream(options) : checkOk.doStream(options);
+        }
+        return good.doStream(options);
+      },
+    });
+    const deps = testDeps({ fetch: fixtureFetch(overrides), model });
+
+    const result = await runEdition(deps, 'edition-workflow-test-d');
+
+    expect(result.stage).toBe('published');
+    expect(result.storiesTotal).toBe(3);
+    expect(result.storiesDone).toBe(2);
+    expect(result.storyCount).toBe(2);
+    const summaries = deps.db.select().from(schema.summaries).all();
+    expect(summaries).toHaveLength(2);
+    // The skipped story's trail: 2 summarize + 2 check calls, and no summary
+    // row left behind (the child discards it before failing).
+    const calls = deps.db.select().from(schema.llmCalls).all();
+    const byStory = new Map<number, typeof calls>();
+    for (const c of calls) {
+      if (c.storyId == null) continue;
+      byStory.set(c.storyId, [...(byStory.get(c.storyId) ?? []), c]);
+    }
+    const skipped = [...byStory.entries()].filter(([, cs]) => cs.filter((c) => c.purpose === 'check').length === 2);
+    expect(skipped).toHaveLength(1);
+    const [skippedId, skippedCalls] = skipped[0] as [number, typeof calls];
+    expect(skippedCalls.filter((c) => c.purpose === 'summarize')).toHaveLength(2);
+    expect(summaries.some((s) => s.storyId === skippedId)).toBe(false);
   });
 });
