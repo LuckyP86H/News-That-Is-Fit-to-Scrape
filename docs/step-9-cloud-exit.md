@@ -112,12 +112,16 @@ Cloud contact:
   showed only `local`, and the scratch config file contained only the
   `local` profile.
 
-Steps that exist **only in the Cloud UI** — retention change, namespace
-deletion, the Billing checks, account deletion, the support ticket —
-are marked *(Cloud UI — not executable before signup)* where they
-appear. Nothing about them was rehearsed, because there is nothing to
-rehearse them against; the runbook states what the operator will see
-and do, from the plan and the product's documented flows.
+Steps that cannot be rehearsed are marked where they appear, each with
+its reason. The ones that exist **only in the Cloud UI** — retention
+change, namespace deletion, the Billing checks, account deletion —
+carry *(Cloud UI — not executable before signup)*. The support ticket
+(step 7) and the card-statement check (step 9) carry their own
+markers: neither is a Cloud UI screen, and each is tied to a point in
+the Cloud window that has not happened. Nothing about the marked steps
+was rehearsed, because there is nothing to rehearse them against; the
+runbook states what the operator will see and do, from the plan and
+the product's documented flows.
 
 ## Day 60: decide
 
@@ -239,6 +243,8 @@ immediately cease billing and be scheduled for full deletion within
 
 ### 7. Get the closure confirmed in writing
 
+*(Support ticket — not executable before signup: it asks for written
+confirmation that an account is closed, and no account exists yet.)*
 Open a ticket at support.temporal.io asking for written confirmation
 that the account is closed and nothing more will be charged. Keep the
 reply with the project's records. This step exists because in
@@ -268,7 +274,9 @@ profile's address/namespace entries.
 
 ### 9. After day 90, check the card statement
 
-The credit has expired by then and the account is deleted. Check the
+*(Card-statement check — not executable before signup: it falls after
+day 90 of a Cloud window that has not started.)* The credit has
+expired by then and the account is deleted. Check the
 card statement for any Temporal charge. Any charge that appears goes
 to the support ticket from step 7 — which is why the written
 confirmation matters.
