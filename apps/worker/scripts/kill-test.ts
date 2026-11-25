@@ -95,12 +95,14 @@ if (result.stage !== 'published') fail(`expected stage published, got ${result.s
 const summaries = db.select().from(schema.summaries).all();
 const calls = db.select().from(schema.llmCalls).all();
 for (const s of summaries) {
-  const okCalls = calls.filter((c) => c.storyId === s.storyId && c.ok);
+  // Step 8: each story also records a 'check' llm_calls row (the self-check);
+  // the exactly-once claim is about the summarize calls that produce summaries.
+  const okCalls = calls.filter((c) => c.storyId === s.storyId && c.ok && c.purpose === 'summarize');
   if (okCalls.length !== 1)
-    fail(`story ${s.storyId} has ${okCalls.length} successful llm_calls rows, expected exactly 1`);
+    fail(`story ${s.storyId} has ${okCalls.length} successful summarize llm_calls rows, expected exactly 1`);
 }
 console.log(
-  `✓ each of the ${summaries.length} summarized stories has exactly one summary and one successful llm_calls row`,
+  `✓ each of the ${summaries.length} summarized stories has exactly one summary and one successful summarize llm_calls row`,
 );
 
 const afterRestart = logLines().filter((l) => new Date(l.slice(0, 24)) >= restartAt && !l.includes('WORKER_READY'));

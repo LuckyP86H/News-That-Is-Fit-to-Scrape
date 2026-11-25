@@ -16,6 +16,11 @@
 # local model) and the daily schedule must be running, and the backfilled
 # date's edition must not exist yet (the tape waits for it to publish):
 #   MORNING_GIF=1 pnpm gifs
+# For the safe-deploy GIF (Step 8), the dev server must be running with the
+# final proof edition (2026-11-20) and its story children completed, and
+# CHILD_ID may name the completed child whose history is shown (default
+# story-3):
+#   SAFE_DEPLOY_GIF=1 pnpm gifs
 set -e
 cd "$(dirname "$0")/../.."
 
@@ -46,4 +51,10 @@ if [ -n "$MORNING_GIF" ]; then
   vhs scripts/gifs/morning-schedule.tape
 else
   echo "skipping morning-schedule.gif: set MORNING_GIF=1 (see header)"
+fi
+
+if [ -n "$SAFE_DEPLOY_GIF" ]; then
+  vhs scripts/gifs/safe-deploy.tape
+else
+  echo "skipping safe-deploy.gif: set SAFE_DEPLOY_GIF=1 (see header)"
 fi

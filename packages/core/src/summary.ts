@@ -23,3 +23,17 @@ export const StorySummary = z.object({
     .describe('3-5 key terms from the story, each with an English definition and a Chinese gloss'),
 });
 export type StorySummary = z.infer<typeof StorySummary>;
+
+/**
+ * The Step 8 self-check verdict: does a story's summary mention only facts
+ * stated in the story's excerpts? `problems` names each unsupported claim
+ * (empty when `ok` is true); the child workflow feeds it back into one
+ * re-summarize attempt before giving up on the story.
+ */
+export const SummaryCheck = z.object({
+  ok: z.boolean().describe('True only if every claim in the summary is supported by the excerpts'),
+  problems: z
+    .array(z.string())
+    .describe('Each unsupported or invented claim, quoted or paraphrased; empty when ok is true'),
+});
+export type SummaryCheck = z.infer<typeof SummaryCheck>;

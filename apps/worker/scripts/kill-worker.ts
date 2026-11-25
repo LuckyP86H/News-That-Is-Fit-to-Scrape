@@ -10,7 +10,7 @@ import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { type ActivityDeps, createActivities } from '../src/activities/index.ts';
 import { LLM_TASK_QUEUE, TASK_QUEUE } from '../src/queues.ts';
-import { fixtureFetch, GOOD_SUMMARY, NOW } from '../test/helpers.ts';
+import { CHECK_OK, fixtureFetch, GOOD_SUMMARY, NOW } from '../test/helpers.ts';
 
 // Keep the test output to the script's own lines: the SDK's INFO logs (webpack bundle
 // details, worker state changes) bury the kill-test narration.
@@ -21,11 +21,14 @@ if (!logFile || !process.env.KILL_TEST_DB || !process.env.KILL_TEST_DATA_DIR) {
   throw new Error('KILL_TEST_LOG, KILL_TEST_DB and KILL_TEST_DATA_DIR must be set');
 }
 
-const deltas = GOOD_SUMMARY.match(/.{1,12}/gs) ?? [];
+const summaryDeltas = GOOD_SUMMARY.match(/.{1,12}/gs) ?? [];
+const checkDeltas = CHECK_OK.match(/.{1,12}/gs) ?? [];
 const slowMockModel = new MockLanguageModelV4({
   modelId: 'mock-model',
-  doStream: async () => {
+  doStream: async (options) => {
     await new Promise((resolve) => setTimeout(resolve, 900)); // long enough to be killed mid-edition
+    // Step 8: the self-check is a second model call per story; answer it with the passing verdict.
+    const deltas = JSON.stringify(options.prompt).includes('fact-checker') ? checkDeltas : summaryDeltas;
     return {
       stream: simulateReadableStream({
         chunks: [
@@ -67,7 +70,7 @@ for (const [name, fn] of Object.entries(acts)) {
     return (fn as (...a: never[]) => Promise<unknown>)(...args);
   };
 }
-const { summarizeStory, ...newsroomActivities } = logged;
+const { summarizeStory, checkSummary, discardSummary, ...newsroomActivities } = logged;
 
 const connection = await NativeConnection.connect({ address: process.env.TEMPORAL_ADDRESS ?? 'localhost:7233' });
 const newsroom = await Worker.create({
@@ -79,7 +82,7 @@ const newsroom = await Worker.create({
 const llmWorker = await Worker.create({
   connection,
   taskQueue: LLM_TASK_QUEUE,
-  activities: { summarizeStory },
+  activities: { summarizeStory, checkSummary, discardSummary },
   maxConcurrentActivityTaskExecutions: 1,
 });
 appendFileSync(logFile, `${new Date().toISOString()} WORKER_READY\n`);

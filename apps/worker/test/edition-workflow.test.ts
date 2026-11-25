@@ -9,7 +9,7 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { type ActivityDeps, createActivities } from '../src/activities/index.ts';
 import { type DailyEditionResult, dailyEditionWorkflow } from '../src/workflows/index.ts';
-import { fixtureFetch, GOOD_SUMMARY, mockModel, testDeps } from './helpers.ts';
+import { CHECK_OK, fixtureFetch, GOOD_SUMMARY, mockModel, testDeps } from './helpers.ts';
 
 let env: TestWorkflowEnvironment;
 beforeAll(async () => {
@@ -28,7 +28,7 @@ async function runEdition(
   wrap?: (acts: ReturnType<typeof createActivities>) => ReturnType<typeof createActivities>,
 ): Promise<DailyEditionResult> {
   const acts = wrap ? wrap(createActivities(deps)) : createActivities(deps);
-  const { summarizeStory, ...newsroomActivities } = acts;
+  const { summarizeStory, checkSummary, ...newsroomActivities } = acts;
   const newsroom = await Worker.create({
     connection: env.nativeConnection,
     taskQueue: 'newsroom',
@@ -38,7 +38,7 @@ async function runEdition(
   const llmWorker = await Worker.create({
     connection: env.nativeConnection,
     taskQueue: 'llm',
-    activities: { summarizeStory },
+    activities: { summarizeStory, checkSummary },
     maxConcurrentActivityTaskExecutions: 1,
   });
   const runs = Promise.all([newsroom.run(), llmWorker.run()]);
@@ -79,10 +79,15 @@ describe('dailyEditionWorkflow', () => {
     const overrides: Record<string, () => Response> = {};
     for (const s of SOURCES) if (s.id !== 'verge-ai') overrides[s.feedUrl] = notFound;
     const good = mockModel(GOOD_SUMMARY);
+    const checkOk = mockModel(CHECK_OK);
     const model = new MockLanguageModelV4({
       modelId: 'mock-model',
       doStream: async (options) => {
-        if (JSON.stringify(options.prompt).includes('killer robots')) throw new Error('model is down');
+        const prompt = JSON.stringify(options.prompt);
+        // Step 8: the self-check is a second model call per story; it passes here —
+        // this test's subject is the summarize failure, not the check.
+        if (prompt.includes('fact-checker')) return checkOk.doStream(options);
+        if (prompt.includes('killer robots')) throw new Error('model is down');
         return good.doStream(options);
       },
     });

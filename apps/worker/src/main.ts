@@ -10,7 +10,7 @@ export { LLM_TASK_QUEUE, TASK_QUEUE } from './queues.ts';
 const config = loadClientConnectConfig();
 const connection = await NativeConnection.connect(config.connectionOptions);
 try {
-  const { summarizeStory, ...newsroomActivities } = createActivities(defaultDeps());
+  const { summarizeStory, checkSummary, discardSummary, ...newsroomActivities } = createActivities(defaultDeps());
   // Newsroom worker: workflows plus every activity except the LLM one.
   const newsroom = await Worker.create({
     connection,
@@ -19,12 +19,14 @@ try {
     workflowsPath: fileURLToPath(new URL('./workflows/index.ts', import.meta.url)),
     activities: newsroomActivities,
   });
-  // LLM worker: one summary at a time — the local model is the bottleneck (plan Section 4.4).
+  // LLM worker: one model call at a time — the local model is the bottleneck (plan Section 4.4).
+  // Step 8 adds the storyWorkflow child's other two activities on this queue: the
+  // self-check (checkSummary) and discardSummary.
   const llmWorker = await Worker.create({
     connection,
     namespace: config.namespace ?? 'default',
     taskQueue: LLM_TASK_QUEUE,
-    activities: { summarizeStory },
+    activities: { summarizeStory, checkSummary, discardSummary },
     maxConcurrentActivityTaskExecutions: 1,
   });
   await Promise.all([newsroom.run(), llmWorker.run()]);

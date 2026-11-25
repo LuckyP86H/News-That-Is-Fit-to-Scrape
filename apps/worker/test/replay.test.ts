@@ -18,3 +18,66 @@ test('replays the first real edition history (edition-2026-11-22)', async () => 
     'edition-2026-11-22',
   );
 });
+
+// Step 8: the edition that was started BEFORE the render-v2 deploy and was still
+// waiting for approval when the patched worker took over. Its history contains
+// no 'render-v2' (or 'story-workflows') patch marker, and it rendered the v1
+// layout; replaying it through the current code proves in-flight runs keep
+// their original commands across the patch — the property item 1's failure
+// showed does not hold for arbitrary code changes.
+test('replays the pre-patch edition history (edition-2026-11-24-prepatch)', async () => {
+  const history: unknown = JSON.parse(
+    readFileSync(new URL('./histories/edition-2026-11-24-prepatch.json', import.meta.url), 'utf8'),
+  );
+  await Worker.runReplayHistory(
+    { workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)) },
+    history,
+    'edition-2026-11-24',
+  );
+});
+
+// Step 8: the first edition run entirely on the patched code. Its history
+// records the 'render-v2' patch marker and it rendered the v2 layout
+// (contents block); replay pins the post-patch command shape.
+test('replays the render-v2 edition history (edition-2026-11-23-render-v2)', async () => {
+  const history: unknown = JSON.parse(
+    readFileSync(new URL('./histories/edition-2026-11-23-render-v2.json', import.meta.url), 'utf8'),
+  );
+  await Worker.runReplayHistory(
+    { workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)) },
+    history,
+    'edition-2026-11-23',
+  );
+});
+
+// Step 8: the first edition whose per-story work ran in `storyWorkflow`
+// children. 20 children were initiated, 19 completed and 1 failed (story-7's
+// summary failed the self-check twice and the story was skipped; the edition
+// still published 19/20). The history records both patch markers. Replaying
+// it replays the child workflows from their own recorded histories too.
+test('replays the child-workflow edition history (edition-2026-11-21-child-workflows)', async () => {
+  const history: unknown = JSON.parse(
+    readFileSync(new URL('./histories/edition-2026-11-21-child-workflows.json', import.meta.url), 'utf8'),
+  );
+  await Worker.runReplayHistory(
+    { workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)) },
+    history,
+    'edition-2026-11-21',
+  );
+});
+
+// Step 8: the first edition run on the final code — 'render-v2' deprecated
+// (its history records the marker with `deprecated: true`), 'story-workflows'
+// still a `patched` gate. Replaying it pins the shipped command shape, and
+// replaying the four histories above through this same code is the step's
+// command-compatibility proof.
+test('replays the final-code edition history (edition-2026-11-20-final)', async () => {
+  const history: unknown = JSON.parse(
+    readFileSync(new URL('./histories/edition-2026-11-20-final.json', import.meta.url), 'utf8'),
+  );
+  await Worker.runReplayHistory(
+    { workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)) },
+    history,
+    'edition-2026-11-20',
+  );
+});

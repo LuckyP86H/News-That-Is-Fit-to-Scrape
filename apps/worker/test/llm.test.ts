@@ -1,9 +1,10 @@
 import { PROMPT_VERSION } from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
 import { MockActivityEnvironment } from '@temporalio/testing';
+import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, test } from 'vitest';
 import { createActivities } from '../src/activities/index.ts';
-import { mockModel, NOW, testDeps } from './helpers.ts';
+import { GOOD_SUMMARY, mockModel, NOW, testDeps } from './helpers.ts';
 
 function seedStory(deps: ReturnType<typeof testDeps>): number {
   const article = deps.db
@@ -66,5 +67,76 @@ describe('summarizeStory', () => {
     await expect(new MockActivityEnvironment().run(acts.summarizeStory, { storyId })).rejects.toThrow();
     expect(deps.db.select().from(schema.summaries).all()).toHaveLength(0);
     expect(deps.db.select().from(schema.llmCalls).all()).toMatchObject([{ ok: false }]);
+  });
+});
+
+describe('checkSummary (Step 8 self-check)', () => {
+  test('returns the checker verdict for a stored summary and records a check call', async () => {
+    const deps = testDeps();
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const storyId = seedStory(deps);
+    const env = new MockActivityEnvironment();
+    await env.run(acts.summarizeStory, { storyId });
+
+    // testDeps' model answers fact-check prompts with { ok: true, problems: [] }.
+    expect(await env.run(acts.checkSummary, { storyId })).toEqual({ ok: true, problems: [] });
+    const checks = deps.db
+      .select()
+      .from(schema.llmCalls)
+      .all()
+      .filter((c) => c.purpose === 'check');
+    expect(checks).toMatchObject([{ storyId, ok: true }]);
+  });
+
+  test('a failing verdict comes back with its problems, and the summary is left in place', async () => {
+    const summary = mockModel(GOOD_SUMMARY);
+    const checkFail = mockModel(JSON.stringify({ ok: false, problems: ['invented: a $10B revenue figure'] }));
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) =>
+        JSON.stringify(options.prompt).includes('fact-checker')
+          ? checkFail.doStream(options)
+          : summary.doStream(options),
+    });
+    const deps = testDeps({ model });
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const storyId = seedStory(deps);
+    const env = new MockActivityEnvironment();
+    await env.run(acts.summarizeStory, { storyId });
+
+    expect(await env.run(acts.checkSummary, { storyId })).toEqual({
+      ok: false,
+      problems: ['invented: a $10B revenue figure'],
+    });
+    // The check is read-only: discarding is the child workflow's decision.
+    expect(deps.db.select().from(schema.summaries).all()).toHaveLength(1);
+  });
+
+  test('no stored summary fails closed without calling the model', async () => {
+    const deps = testDeps();
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const storyId = seedStory(deps);
+
+    expect(await new MockActivityEnvironment().run(acts.checkSummary, { storyId })).toEqual({
+      ok: false,
+      problems: [`no summary stored for story ${storyId}`],
+    });
+    expect(deps.db.select().from(schema.llmCalls).all()).toHaveLength(0);
+  });
+
+  test('discardSummary removes the stored summary (the child\u2019s skip path)', async () => {
+    const deps = testDeps();
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const storyId = seedStory(deps);
+    const env = new MockActivityEnvironment();
+    await env.run(acts.summarizeStory, { storyId });
+    expect(deps.db.select().from(schema.summaries).all()).toHaveLength(1);
+
+    await env.run(acts.discardSummary, { storyId });
+    expect(deps.db.select().from(schema.summaries).all()).toHaveLength(0);
   });
 });

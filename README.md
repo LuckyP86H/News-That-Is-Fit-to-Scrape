@@ -42,7 +42,11 @@ The foundation of an AI-first news site in English and Mandarin, built to learn 
 
 **Known limits:** the local model sometimes states things the source doesn't say, and story grouping only compares headlines. Both are tracked in `plan.md`.
 
-## See it work (Steps 4–6)
+## See it work (Steps 4–8)
+
+![Safe deploy on the local dev server: the final-code edition completed, one story child's own separate history (summarize and self-check only), the v2 contents block in its published Markdown, and the replay suite passing over the histories from before and after the patch](docs/safe-deploy.gif)
+
+*Changing code safely on a live system (Step 8) — recorded with VHS from the real local runs: `edition-2026-11-20` COMPLETED on the final code, story-3's own 17-event history (its summarize + self-check activities and nothing of the parent's), the `## Contents · 目录` block the render-v2 layout added, and the replay suite passing over all five committed histories — including the Step 4 history recorded before any patch existed. Re-record with `pnpm gifs` (see `scripts/gifs/record.sh`).*
 
 ![The daily schedule and a backfill: the schedule's description (06:30 America/Toronto, next runs listed), a backfill over a past morning, and the published edition carrying that past date](docs/morning-schedule.gif)
 
