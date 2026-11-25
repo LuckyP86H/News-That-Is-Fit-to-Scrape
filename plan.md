@@ -1,9 +1,9 @@
 # News-That-Is-Fit-to-Scrape: plan and handoff
 
-**Updated:** 2026-11-24.
+**Updated:** 2026-11-25.
 **Where it's heading:** an AI-first news site that works well in English and Mandarin, grown out of this repo's 2019 news app.
 **How it gets there:** by learning Temporal hands-on, one verified step at a time.
-**Where it stands:** Phase One, the TypeScript foundation (Steps 0–3), is built, committed and its GitHub Actions checks pass. Pull request #14 was approved in review round 3 and merged into `master` on 2026-11-22 at the owner's call, closing Phase One. Step 4 — the daily edition workflow and the v1 vocabulary feature — was merged into `master` on 2026-11-24 (pull request #15, merge commit `5fe3a8f`). Step 5 — progress, approval and the console — is built on branch `step-5-console-approval` and is in review as pull request #16. Step 6 — the daily schedule, unattended and local — is built on branch `step-6-daily-schedule`, stacked on Step 5, and is in review as pull request #17. One deployment check is failing — the Cloudflare Workers Builds check, for reasons recorded in Section 0.2; it is not a code failure. Section 0 has the exact state and the next actions. The state was independently re-verified in the takeover review of 2026-11-22 (Section 0.2, last rows).
+**Where it stands:** Phase One, the TypeScript foundation (Steps 0–3), is built, committed and its GitHub Actions checks pass. Pull request #14 was approved in review round 3 and merged into `master` on 2026-11-22 at the owner's call, closing Phase One. Step 4 — the daily edition workflow and the v1 vocabulary feature — was merged into `master` on 2026-11-24 (pull request #15, merge commit `5fe3a8f`). Step 5 — progress, approval and the console — was merged into `master` on 2026-11-25 (pull request #16), and Step 6 — the daily schedule, unattended and local — the same day (pull request #17), as was the Step 7 prep (pull request #18). Phase Four (Steps 12–15: the published surface and the podcast) was approved by the owner on 2026-11-25 and is folded into this plan; none of its steps is started. One deployment check is failing — the Cloudflare Workers Builds check, for reasons recorded in Section 0.2; it is not a code failure. Section 0 has the exact state and the next actions. The state was independently re-verified in the takeover review of 2026-11-22 (Section 0.2, last rows).
 **Cost rule:** $0 by default. On 2026-11-22 the owner relaxed the old zero-cost constraint: paid experiments are allowed, but only after the owner approves each one. Nothing paid has been started (Sections 6 and 7).
 
 A fact is stated plainly only where it was checked, and each results table says how. Assumptions and unverified items are marked **(verify in Step N)** or listed in Section 6.
@@ -63,8 +63,9 @@ Why pause here and not after Step 4:
 | Review rounds 1-3 (lil-b-luv-coding) | **Approved** in round 3; merged (W4) | README images use relative paths; `listSources` deactivates sources dropped from the code list; `summarizeStory` saves the summary before reading token usage; feed text decodes numeric entities; unused `@temporalio/client` and `zod` removed from the worker. Two new tests (37 in all). A follow-up commit the same day deleted `docs/plan.zip` and made a missing edition draft fail non-retryably (`EditionNotRendered`); Markdown escaping of model output is recorded in 0.4 and deferred to Step 4. Round 2 found the fix-round texts overstated the CI history; the owner's correction commit and the round-3 approval closed the review |
 | Merge into `master` | **Done:** PR #14 merged 2026-11-22 (see the Pull request row above) | GitHub API, 2026-11-22 |
 | Step 4 (edition workflow + vocabulary) | **Merged:** PR #15 into `master` 2026-11-24 (merge commit `5fe3a8f`) | PR #15 and the Step 4 results table in Section 5: the first real edition (2026-11-22) produced 20 stories / 20 summaries with `missingSources` empty, over 191 history events in 10m 21s; `llm_calls` averaged 30,766 ms/story (min 20,379 / max 40,538); the kill test passed ×3 with the completeness re-run at 20 == 20 == 20; the test suite stands at 56 passed + 1 skipped |
-| Step 5 (progress, approval, console) | Built on branch `step-5-console-approval`; **in review as PR #16** | PR #16 and the Step 5 results table in Section 5: three real editions run through the console/CLI against the local dev server (approve → published; reject → not published; 45-second timeout → auto-published, 20 stories each); the Step 4 replay test still passes via the 'auto' default; the test suite stands at 86 passed + 1 skipped (local `createLocal` frame after the Lily-review fix round below; CI is the arbiter for the committed `createTimeSkipping` frame) |
-| Step 6 (daily schedule, unattended, local) | Built on branch `step-6-daily-schedule`, stacked on Step 5; **in review as PR #17** | PR #17 and the Step 6 results table in Section 5: the schedule upsert created then updated the `daily-edition` schedule (06:30 America/Toronto, SKIP, 12-hour catch-up) on a persistent dev server; a 1-minute test schedule fired on its own and published that day's edition; two backfills produced the 2026-11-20 and 2026-11-19 editions (20 stories each) while running on 2026-11-24; the schedule and history survived a server kill/restart on the same `--db-filename`; the test suite stands at 106 passed + 1 skipped (local `createLocal` frame after the stack merge and the Lily-review fix round below; CI is the arbiter for the committed frame). The LaunchAgent install on the owner's Mac and the two-mornings check are still pending owner action |
+| Step 5 (progress, approval, console) | **Merged:** PR #16 into `master` 2026-11-25 (merge commit `5cb19acb`) | PR #16 and the Step 5 results table in Section 5: three real editions run through the console/CLI against the local dev server (approve → published; reject → not published; 45-second timeout → auto-published, 20 stories each); the Step 4 replay test still passes via the 'auto' default; the test suite stands at 86 passed + 1 skipped (local `createLocal` frame after the Lily-review fix round below; CI is the arbiter for the committed `createTimeSkipping` frame) |
+| Step 6 (daily schedule, unattended, local) | **Merged:** PR #17 into `master` 2026-11-25 (merge commit `643f4757`) | PR #17 and the Step 6 results table in Section 5: the schedule upsert created then updated the `daily-edition` schedule (06:30 America/Toronto, SKIP, 12-hour catch-up) on a persistent dev server; a 1-minute test schedule fired on its own and published that day's edition; two backfills produced the 2026-11-20 and 2026-11-19 editions (20 stories each) while running on 2026-11-24; the schedule and history survived a server kill/restart on the same `--db-filename`; the test suite stands at 106 passed + 1 skipped (local `createLocal` frame after the stack merge and the Lily-review fix round below; CI is the arbiter for the committed frame). The LaunchAgent install on the owner's Mac and the two-mornings check are still pending owner action |
+| Phase Four (Steps 12–15: the surface and the sound) | **Approved 2026-11-25** (Draft 3, Decisions 1–6, Section 7.3) and folded into this plan; **not started** — no accounts created, nothing signed up for | Owner approval recorded 2026-11-25; the draft of record (`docs/news-publish-podcast-phase-plan.md`, with the reading-page prototype and the sample episode) reaches `master` through PR #20. Building waits on the gates inside Steps 12–15 |
 
 **The same state, in the five categories the takeover review (2026-11-22) used:**
 
@@ -100,7 +101,7 @@ Why pause here and not after Step 4:
 | The repo has no license | `gh repo view` | **Done:** the W6 decision was MIT; the LICENSE was added 2026-11-22 (`f8f0b3d`) |
 | Two stale Dependabot branches on GitHub | `git ls-remote` | Cleanup after merging (W5) |
 | No product-demo GIFs yet | Nothing worth filming until Step 4 | **Done in Step 4 (PR #15):** `docs/crash-and-resume.gif` and `docs/edition-history.gif` are recorded and shown in the README's "See it work" section |
-| The Cloudflare Worker has no job yet, and its Workers Builds check fails | Section 0.2: no wrangler config, Worker entry point or web app exists in the repo | Decide its role when a public surface is chosen (Step 10 / Section 8). Until then its failing builds are expected; pausing the Workers Builds connection is the owner's dashboard call. |
+| The Cloudflare Worker has no job yet, and its Workers Builds check fails | Section 0.2: no wrangler config, Worker entry point or web app exists in the repo | **Role decided 2026-11-25:** it is the publishing surface (Phase Four, Step 12; Decision 1, Section 7.3). Until Step 12 lands the Worker code its failing builds are expected, and the owner directed on 2026-11-25 not to disconnect it or touch the dashboard to clear the check. |
 | `docs/plan.zip` duplicated the 12 SVGs stored beside it in `docs/plan/` and carried `__MACOSX/` metadata files | Tree listing, 2026-11-22 (byte-identical, verified in the takeover review) | **Deleted** in the review round 1 follow-up commit; `docs/plan/` is the only copy now |
 
 ### 0.4 Known limits, with evidence
@@ -279,8 +280,9 @@ Every step runs inside Temporal workflows. A small Next.js console on your Mac s
 | Phase | Steps | What it delivers | State |
 |---|---|---|---|
 | **One: foundation** | 0–3 | Toolchain, TypeScript workspace, data model, tested newsroom activities | Built; wrap-up in Section 0.5 |
-| **Two: the Temporal core, local** (proposed) | 4–6 | The edition workflow, approval through a small console, a daily schedule — v1's first usable version (Section 7.1) | Step 4 merged (PR #15); Step 5 built, in PR #16; Step 6 built, in PR #17 (LaunchAgent install + two-mornings check pending owner action on the Mac) |
+| **Two: the Temporal core, local** (proposed) | 4–6 | The edition workflow, approval through a small console, a daily schedule — v1's first usable version (Section 7.1) | Steps 4–6 merged (PRs #15, #16, #17); LaunchAgent install + two-mornings check pending owner action on the Mac |
 | **Three: running live** (proposed) | 7–9 | Temporal Cloud, changing code safely, and the decision to leave or stay | Not started. Step 7 needs your go-ahead, because sign-up puts a card on file. |
+| **Four: the surface and the sound** | 12–15 | A private, installable reading surface for every published edition (Cloudflare Worker + R2 + Access), and a bilingual podcast episode per edition, with its feed and player | Approved by the owner 2026-11-25 (Decisions 1–6, Section 7.3); not started. Steps 12–13 build once this fold-in lands; Steps 14–15 wait for two unattended mornings (Decision 6) |
 | **Later** | 10–11, plus Section 8 | Stretch goals, the retrospective, and goals not yet defined | Not committed |
 
 Effort is an estimate: Phase Two is about two weeks of evenings, and the core Temporal skills (Steps 1 and 4–8) about four.
@@ -310,8 +312,10 @@ One recommendation per area. "Health" means the project is maintained, used, and
 | Console UI | **Next.js 16** (App Router), local only | It's in the company stack. Server actions make a natural Temporal client, and Temporal has an official Next.js sample. Supports TS 7. Huge community. $0 locally. | Local only after you leave Cloud. Keep it to 3–4 pages. |
 | Observability | **Temporal Web UI** + an `llm_calls` table | Built in, $0 | Add Langfuse Cloud Hobby (free, no card) only if you start iterating on prompts (Step 10). |
 | CI | **GitHub Actions** | The repo is public, and standard GitHub-hosted runners are free for public repos | Public repo: never commit API keys. |
-| Public edition (optional) | **GitHub Pages** | Free for public repos | Publish short summaries and links only (copyright). |
-| Worker placeholder | **Cloudflare Worker `news-that-is-fit-to-scrape`** (created by hand in the dashboard, connected to this repo through Workers Builds) | It reserves the service name and the repo connection for a possible future public surface, if GitHub Pages isn't the choice. | It is **not** the Temporal worker, and never can be: Temporal workers need real Node.js and cannot run on Cloudflare Workers. With no Worker code or wrangler config in the repo, its builds fail (Section 0.2) — expected until it has a job, at Step 10 at the earliest. Don't debug the builds before then. |
+| Public edition (optional) | **GitHub Pages** | Free for public repos | Publish short summaries and links only (copyright). **Superseded by Phase Four (Step 12):** the published surface is a Cloudflare Worker + R2 behind Access (Decision 1, Section 7.3) — Pages serves a public repo's site to everyone, and daily MP3s don't belong in git. |
+| Worker placeholder | **Cloudflare Worker `news-that-is-fit-to-scrape`** (created by hand in the dashboard, connected to this repo through Workers Builds) | It reserves the service name and the repo connection for the published surface. GitHub Pages wasn't the choice (see the row above). | It is **not** the Temporal worker, and never can be: Temporal workers need real Node.js and cannot run on Cloudflare Workers. With no Worker code or wrangler config in the repo, its builds fail (Section 0.2). **Role decided 2026-11-25: the publishing surface (Phase Four, Step 12; Decision 1).** Its builds go green when Step 12 lands the Worker code; don't debug the builds before then, and don't disconnect the service to clear the check (owner's direction, 2026-11-25). |
+| Published surface: storage and gate | **Cloudflare R2 + Cloudflare Access** (Zero Trust Free) | R2 holds the exported edition pages, JSON, feeds and episode MP3s (the 10 GB-month free tier lasts about 3 years at ~0.27 GB/month growth; egress is free). Access gates the reading pages with an email one-time PIN (free for up to 50 users). The Worker serves everything through its R2 binding; feeds and audio take a token path instead, because podcast apps and feed readers can't complete a PIN login (Steps 12 and 15). | Both need a payment method on file even at $0 (Section 6; Decisions 1–2). Pages are login-private; feeds and audio are obscurity-private (an unguessable token in the URL). |
+| Text-to-speech | **A provider module** (`apps/worker/src/tts/`): the Mac's built-in `say` voices → **Google Cloud TTS, Chirp 3: HD** → Gemini 2.5 Flash TTS (optional, separate approval) | One interface, three providers: build and verify the whole podcast pipeline at $0 on the local voices (Samantha for English, Tingting for Mandarin), then switch production to Chirp 3: HD inside its 1M-characters/month free allowance — this project's measured volume is about 0.31M characters a month typical, 0.47M at worst — with a 900,000-character monthly cap enforced in code (Step 14). Chirp 3: HD's voice names work across locales, so one bilingual host is possible. | A native Mandarin voice is a hard requirement. The Google billing account is created only at Step 14's switch, after the audition (Decision 5). Candidate evidence: Appendix A of the Phase Four draft. |
 | README demo GIFs | **VHS** (terminal recordings) + **Playwright + ffmpeg** (browser recordings), driven by one `pnpm gifs` script | Recorded from the real running system, so they can't drift from reality. Re-run after each feature step. VHS is MIT-licensed and scripts recordings as text "tapes". Playwright + ffmpeg is the pattern Burger-Logger already uses. All free. | ffmpeg and VHS aren't installed yet (Homebrew). Playwright downloads a browser on first run. The GIFs go into a public repo (see the README GIFs section). |
 
 **Deliberately left out** (chosen under the original zero-cost rule; Section 7 revisits the cost-based exclusions now that the rule is relaxed):
@@ -556,6 +560,27 @@ await Promise.all([newsroom.run(), llmWorker.run()]);
 
 ---
 
+### 4.5 The published surface and the episode (Phase Four, approved 2026-11-25, not built)
+
+Section 4.1 shows the system as built. Phase Four adds a second, deliberately separate half: the Mac writes finished files, and a Cloudflare Worker serves them. Content — uploaded each morning by the export activities — never goes through git or a code deploy.
+
+```mermaid
+flowchart LR
+  subgraph Mac["Owner's Mac (unchanged: Temporal, SQLite, Ollama)"]
+    WF["dailyEditionWorkflow<br/>… publishEdition"] --> EX["exportEdition<br/>(Step 12)"]
+    WF -. "child, Step 14" .-> EP["episodeWorkflow<br/>script → synthesize → exportEpisode"]
+  end
+  EX -- "S3 API, bucket-scoped token" --> R2[("R2 bucket<br/>newsroom-editions")]
+  EP -- "S3 API" --> R2
+  R2 -- "binding" --> W["Worker on workers.dev<br/>(apps/site)"]
+  W -- "pages: behind Access (email PIN)" --> B["Phone · tablet · desktop<br/>browser or installed app"]
+  W -- "/pub/TOKEN/… feeds + MP3 (Range)" --> P["Podcast app"]
+```
+
+The Worker never renders anything: the Mac writes finished files, the Worker serves them. Pages sit behind Cloudflare Access. One path prefix, `/pub/`, bypasses Access: under it, the Worker serves public static files (icons, the web app manifest, podcast artwork) and, behind an unguessable token it checks itself, the feeds and the audio. The episode is an `episodeWorkflow` child of the edition workflow (Step 14). Steps 12–15 in Section 5 have the detail; Decisions 1–6 are logged in Section 7.3.
+
+---
+
 ## 5. Steps
 
 Each step has a goal, what to do, what to check before moving on, and what you learn. Work on a branch, in small commits.
@@ -565,6 +590,7 @@ Each step has a goal, what to do, what to check before moving on, and what you l
 - **Phase One:** Steps 0–3. Built, with results recorded under each step.
 - **Phase Two (proposed):** Steps 4–6.
 - **Phase Three (proposed):** Steps 7–9.
+- **Phase Four:** Steps 12–15. Approved 2026-11-25; not started, with results to be recorded under each step.
 - **Later:** Steps 10–11.
 
 **Step diagrams.** Each step opens with an overview diagram: its status, its main actions in order, and the check that finishes it. The diagrams are generated from `scripts/plan-diagrams.ts` into `docs/plan/`.
@@ -584,6 +610,10 @@ A first-time visitor should *see* each major feature working. Each GIF is record
 | `docs/morning-schedule.gif` | The daily schedule, plus a backfill that produces a past date's edition | VHS | Step 6 |
 | `docs/safe-deploy.gif` | A code change deployed while an edition waits for approval: the old edition keeps the old layout, the new one gets the new layout | VHS + Playwright | Step 8 |
 | `docs/deep-dive.gif` (optional) | The on-demand research agent | Playwright | Step 10 |
+| `docs/published-edition.gif` | A published edition read on the gated site, phone width | Playwright | Step 12 |
+| `docs/reading-page.gif` | The reading page on phone and desktop, in light and dark themes | Playwright | Step 13 |
+| `docs/podcast-episode.gif` | Episode generation progress, then playback | Playwright | Step 14 |
+| `docs/podcast-feed.gif` | Subscribing to the episode feed and playing an episode, phone viewport | Playwright | Step 15 |
 
 **How:**
 
@@ -1229,9 +1259,9 @@ Temporal Cloud has no budget alerts in the docs checked, so these checks are you
 ![Step 10 overview: Stretch goals](docs/plan/step-10.svg)
 
 - **On-demand "deep dive" agent.** A console button starts a `deepDiveWorkflow` built with Temporal's AI SDK plugin (`@temporalio/vercel-ai-sdk` 2.0, generally available). The model's calls automatically become activities, and its tools (fetch the article page, find related stories in SQLite) are activities too. Stream progress back with Queries or Updates. Teaches the durable-agent pattern Temporal is pushing in 2026.
-- **Public edition.** `publishEdition` also pushes `editions/<date>.md` and the RSS feed to a `gh-pages` branch, served free by GitHub Pages. Short summaries plus links only.
+- **Public edition.** `publishEdition` also pushes `editions/<date>.md` and the RSS feed to a `gh-pages` branch, served free by GitHub Pages. Short summaries plus links only. **Superseded by Phase Four (Step 12)** — the published surface is the Cloudflare Worker + R2 behind Access, not a `gh-pages` push (Decision 1, Section 7.3); don't build this bullet.
 - **Hacker News source.** Add a yes/no "is this about AI?" check as a cheap local LLM activity, for continuity with the 2019 scraper.
-- **Audio edition.** Local text-to-speech as a long activity with heartbeats that resumes from its last progress.
+- **Audio edition.** Local text-to-speech as a long activity with heartbeats that resumes from its last progress. **Absorbed into Phase Four Step 14**, which builds exactly this — first on a local voice — as a child workflow with an episode feed (Step 15); don't build this bullet separately.
 - **News-desk entity workflow.** A long-lived workflow that receives Signals such as "watch topic X" and uses continue-as-new to keep its history small.
 - **LLM traces.** Langfuse Cloud Hobby (free, no card) while you iterate on prompts.
 
@@ -1242,6 +1272,253 @@ Temporal Cloud has no budget alerts in the docs checked, so these checks are you
 - Write `LEARNING.md`: each mechanism you used, mapped to its Celery/RabbitMQ equivalent (Appendix A), plus one failure it would have prevented in your old Celery systems.
 - List what transfers to Temporal use at work: patterns and judgment only. No code, data or accounts cross between the projects.
 - Annotate the 17 November research files with the corrections in Appendix B.
+
+### Step 12: Give the Worker a job — editions on Cloudflare (2 evenings)
+
+![Step 12 overview: Give the Worker a job](docs/plan/step-12.svg)
+
+**Goal:** a published edition is on the web, behind a login, minutes after it publishes locally — and the Workers Builds check is green for the first time.
+**Uses:** Cloudflare Workers (free plan), R2, Cloudflare Access, `wrangler` (pinned), `@aws-sdk/client-s3`, `jose`, Temporal `patched()`. **Needs:** PRs #16 and #17 (merged 2026-11-25); Decisions 1–3 (approved 2026-11-25, Section 7.3); the owner's dashboard setup (item 1).
+
+**Do:**
+
+1. **Owner setup, in the dashboard (about 20 minutes; agents don't enter the dashboard).** The step writes this checklist into its results:
+   - enable R2 through its checkout flow *(verified: R2 "Get started")*, which asks for a payment method *(viable)*; $0 within the free tier. Create the bucket `newsroom-editions`, and create an R2 API token scoped to that one bucket with object read and write;
+   - create the Zero Trust organization on the **Free** plan (onboarding asks for payment details even on the Free plan, "but you will not be charged" *(verified: Cloudflare One setup docs)*);
+   - set an account budget alert at $1. Cloudflare's hard spending limits cover only Workers and Durable Objects; R2 gets an alert *(verified: Billing FAQ)*.
+2. **The Worker, `apps/site`.** A new workspace package with one entry file, `apps/site/src/index.ts`.
+   - **Config where the existing build can find it.** Put `wrangler.jsonc` at the repo root, with `main` pointing at `apps/site/src/index.ts`. Workers Builds runs from the repo root unless the dashboard says otherwise, so the existing connection needs no dashboard change *(verified: Workers Builds configuration; confirm the root directory in the first build log)*. Also set `name: "news-that-is-fit-to-scrape"`, the R2 binding `EDITIONS`, `workers_dev: true`, `preview_urls: false`, and `keep_vars: true`, so the variables set in item 6 survive deploys *(viable)*. Pin `wrangler` in the root `package.json`: Workers Builds uses the version found there. The build image runs Node 24 from `.nvmrc` and pnpm 12.18 through Corepack from `packageManager` *(verified: build image docs)*.
+   - **Why `preview_urls: false`.** Non-production branches upload versions, and version URLs are public when enabled *(verified: Version URLs docs)*. They would read the same bucket.
+   - **What it serves.** `GET` and `HEAD` for R2 objects:
+     - **behind Access:**
+       - `/` maps to `index.html`, and `/editions/<date>/` maps to `editions/<date>/index.html`;
+       - other paths map to keys of the same name: the JSON files and the hashed assets under `/assets/`;
+       - `/audio/*`, for the web player, so no page ever carries the podcast token;
+     - **outside Access:**
+       - `/pub/static/*` (no token);
+       - `/pub/<token>/feeds/*` and `/pub/<token>/audio/*`, with the token checked in constant time against the secret `PODCAST_TOKEN`. The token route serves only those two prefixes, so it can never expose a gated page.
+   - **Byte ranges and conditional requests.** Pass the request headers to `EDITIONS.get(key, { range, onlyIf })`, which accepts them directly *(verified: R2 Workers API)*. Answer `206` with `Content-Range`, `304`, `412` or `416` as appropriate, always send `Accept-Ranges: bytes`, and answer `HEAD` with `Content-Length`. iOS Safari and podcast apps rely on ranges for audio. Workers static assets would answer a range request with a full `200` *(verified: static-assets limitations)* — one more reason the audio lives in R2.
+   - **Headers.**
+     - `Cache-Control`: pages, feeds and JSON get `no-cache` (revalidated by ETag, so a repeat visit costs a `304`); hashed assets and MP3s get `public, max-age=31536000, immutable`.
+     - A strict `Content-Security-Policy`: `default-src 'self'`, no inline script, `frame-ancestors 'none'`.
+     - `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `X-Robots-Tag: noindex, nofollow` on everything.
+   - **Fail closed.** Outside `/pub/`, the Worker validates the Access JWT (`Cf-Access-Jwt-Assertion`) with `jose`, as Cloudflare's docs recommend *(verified: one-click Access changelog)*. Missing or invalid means `403`. So no ordering of "deploy" and "enable Access" can leak a page.
+   - **No rendering, no database, no per-request computation** beyond headers and the token check. The free plan's 10 ms CPU limit is ample.
+3. **The export, `exportEdition({ editionDate })`,** in `apps/worker`, with the page templates as pure functions in `packages/core` (unit-tested).
+   - **Refuses unless `editions.status` is exactly `'published'`.** This check is load-bearing: a rejected edition's row reads `'rejected'` — `markEditionRejected` has written it, with the reason, since Step 5's fix round 2 (PR #16) — and a run that never reached a decision leaves its row at `'draft'`. Neither passes an exact-`'published'` test; "not draft" would leak rejected work, and "latest" would leak both. The workflow's reject path returns before `publishEdition`, so export isn't even reached on a rejection; the status check is a second lock on the same door. A refusal is non-retryable (`EditionNotPublished`). *(Fold-in correction, 2026-11-25: Draft 3's text said a rejected row "stays `draft` forever, because nothing writes `rejected`" — true when the draft was written, stale once PR #16 merged. The rule is unchanged; the rationale is corrected.)*
+   - **Renders** the edition page (plain and correct in this step; Step 13 restyles the templates, not the pipeline), `editions/<date>.json`, and the archive index (`index.html`, `index.json`) regenerated from all published dates.
+   - **Rendering is safe.** It HTML-escapes every interpolated field, because feed text and model output are untrusted. It emits links only for `http:` and `https:` URLs: today's `canonicalizeUrl` passes `javascript:` and `data:` URLs through unchanged *(verified locally)*. React protects the console; a static export has no such guard.
+   - **Rendering is deterministic.** The same inputs give the same bytes: no wall-clock times in output, and stable ordering. So re-exports are byte-identical.
+   - **Uploads** with the S3 API through `@aws-sdk/client-s3` (the official SDK; Cloudflare's R2 docs use it), as plain PUTs to fixed keys. The edition's objects go first and the index last, so the index never links to a missing page.
+   - **Credentials** come from a secrets file outside the repo, `~/Library/Application Support/newsroom/secrets.env` (mode 600), loaded with Node's built-in `process.loadEnvFile()`. The worker runs under a LaunchAgent that reads no shell profile, so the file path is explicit. This is decision #8's pattern.
+4. **Wire it into the workflow durably.**
+   - After `publishEdition`, inside `if (patched('export-edition'))`, call `exportEdition` on the `newsroom` queue with bounded retries (about 10 s initial backoff, ×2, 6 attempts).
+   - Catch its failure: the result gains `exportStatus: 'exported' | 'failed'`. Publishing is never undone or blocked.
+   - **Why `patched()`.** The Step 4 replay test in CI replays a history that ends `publishEdition` → completed. An unconditional new activity there is a nondeterminism error — in that test, and when anyone queries an old, closed run. `patched()` keeps old histories replaying identically *(viable: Temporal's replay rules applied to the committed fixture)*.
+   - Record a new replay fixture from a run with the export.
+   - Add a manual `pnpm export:edition <date>` that runs the same activity code, for backfills and for runs where the export gave up.
+5. **Backfill.** Run the manual export for every already-published date, so the archive opens with the full history.
+6. **Gate it (owner, dashboard).** The checklist goes in the results:
+   - **Enable Access.** Worker → Settings → Domains & Routes: **Enable Cloudflare Access** for `workers.dev` and for Preview URLs (the one-click feature, available since 2025-10-03 *(verified)*).
+   - **Policy and login.** Allow the owner's email, plus Lily's if Lily wants the link (the owner's call; no plan change). Login method: one-time PIN. Session duration: one month, so the daily read doesn't start with a PIN email *(viable: check the options list)*.
+   - **The bypass.** Add a second, path-scoped Access application for `<host>/pub/*` with a **Bypass** policy (Include: Everyone). This is Cloudflare's documented pattern for endpoints that must stay public *(verified: Common Policies; confirm it applies to a `workers.dev` host in this step)*.
+   - **Worker variables and secret.** Set the variables `TEAM_DOMAIN` and `POLICY_AUD` for the JWT check, and the secret `PODCAST_TOKEN` (Step 15 uses it; set it now so `/pub/<token>` fails closed until then).
+
+**Verify before moving on:**
+
+- [ ] The Workers Builds check on this step's PR is **green**. The build log shows Node 24, pnpm 12.18 and the pinned wrangler; production deploys when the PR merges (if the connection's production branch is `master`). If installing the whole workspace in the build image fails or crawls, the fallback is the `SKIP_DEPENDENCY_INSTALL` build variable plus a filtered install (a dashboard build setting, the owner's call).
+- [ ] In a private browser window, `/` shows the Access login, and after the PIN the edition renders. `curl -sI` on `/` returns a redirect to the Access login, and on `/pub/static/robots.txt` returns `200`.
+- [ ] Unit tests: the Worker returns `403` without a valid JWT (pages, JSON and `/audio/` alike), `404` for a wrong token, `206` with the right `Content-Range` for `Range: bytes=0-99`, and `304` for a matching `If-None-Match`.
+- [ ] **Durable path:** kill the worker after `publishEdition` completes and before `exportEdition` finishes. Restart it: the same workflow finishes the export by itself, with no manual step, and the history shows it. Then run `pnpm export:edition <date>`: the downloaded objects are byte-identical (SHA-256), and the index lists each date once.
+- [ ] An edition run with `approval: 'required'` and **rejected** produces no page, no JSON and no index entry, and its row reading `rejected` in SQLite is confirmed by hand.
+- [ ] The Step 4 replay test passes with the patched workflow, and the new fixture passes too.
+- [ ] Hostile input renders inert: a test item whose link is `javascript:alert(1)` shows as plain text, and a summary containing `<script>` shows escaped.
+- [ ] `docs/published-edition.gif` is recorded (phone-width viewport), added as a row in `plan.md`'s Section 5 GIF table, and embedded in the README's "See it work" section.
+
+**You learn:** patching a live workflow; that "publish" now means two idempotent steps, each safe to retry and neither able to corrupt the other; and the difference between a deployment placeholder and a deployment.
+
+### Step 13: A reading page worth opening — every device, every theme (2–3 evenings)
+
+![Step 13 overview: A reading page worth opening](docs/plan/step-13.svg)
+
+**Goal:** a modern, simple bilingual reading page you want to open with coffee. It works at any window size on phones, tablets and desktops, installs like an app on each, and offers light, dark and paper themes.
+**Uses:** the Step 12 templates, plain HTML and CSS, two tiny scripts, a web app manifest. No framework, no webfonts, no build step. **Needs:** Step 12.
+**Design reference:** `news-reading-page-prototype.html`, a working prototype delivered with the Phase Four draft and committed alongside it (PR #20), with a 2½-minute sample episode read by the free macOS voices; a private copy for checking on a real phone and tablet is at https://claude.ai/artifact/NkcWtK9NC27E3UbVsJZM1D (owner only). It was checked at widths from 320 to 1440 px, across Light, Dark and Paper and all three language modes, though not every combination (Appendix D of the draft). This step ports its CSS and markup into the export templates.
+
+The console's reader page (`/editions/[date]`) was built as an operator's view: correct, plain and finished. It stays the ops and approval tool. The published page is the product.
+
+**Do:**
+
+1. **One fluid layout, no device detection.**
+   - Phones get one column.
+   - When the story list is at least about 56rem wide, each story shows English and Chinese **side by side** — read the English, check the Chinese right next to it. This is a container query, not a device check, so a narrow desktop window gets the phone layout and an iPad in landscape gets the parallel one.
+   - The column is capped near 76rem, with a comfortable line length in each language.
+   - The header with the language and theme controls stays pinned on tablets and desktops. On phones it scrolls away, because the prototype showed a pinned two-row header covering headlines and taking about 110 px of a 812 px screen.
+   - Type is fluid with `clamp()`: a 17–19 px base.
+   - Safe-area insets apply in the installed app.
+   - No horizontal scroll from 320 px up, and the page still reflows at 200% zoom.
+2. **Typography.**
+   - System font stacks.
+   - Han falls back through `"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC"`.
+   - Chinese blocks carry `lang="zh-Hans"` and English blocks `lang="en"`, so phones, Windows and Linux all pick Chinese (not Japanese) glyphs, and screen readers switch voices.
+   - Line height is about 1.6 for English and 1.8 for Chinese.
+   - Dates and durations use tabular figures.
+   - `text-autospace` adds Han–Latin spacing where the browser supports it.
+3. **Language modes:** EN+中文 (both, the default, and what renders without JavaScript), EN, or 中文, as a segmented control. The choice is remembered (`localStorage`, wrapped in try/catch), and `?lang=` overrides it for shared links.
+4. **Themes: Auto (follows the system), Light, Dark, Paper.**
+   - Each theme is a designed token set, not an inversion, with body text, muted text, links and the vocabulary card all at WCAG AA contrast or better.
+   - `color-scheme` is set per theme, so scrollbars and form controls match, and the `theme-color` meta follows the theme, so the phone's browser bar matches.
+   - The choice is remembered and applied by a tiny blocking script in `<head>` before first paint, so there's no flash of the wrong theme. It's an external file, because the CSP allows no inline script.
+   - `prefers-contrast: more` strengthens ink and borders, and `prefers-reduced-motion` removes transitions. The contrast override must out-rank every theme block in CSS specificity; the prototype's first version got this wrong.
+5. **The story block.**
+   - A story number and the English headline (the headline of record).
+   - The English summary, and the Chinese headline and summary in a quieter register.
+   - Vocabulary as small cards: the term in bold, its English definition, and its Chinese gloss. This is v1's one learning feature, so it should look like the lesson it is.
+   - Sources as links.
+6. **Front page and archive.**
+   - Today's edition comes first: its date in both languages, the story count, and "Unavailable today:" with source **names** (the console shows raw source IDs).
+   - Past editions follow, newest first.
+   - Every edition page links to the previous and next day.
+   - Dates show the weekday and use America/Toronto time, never raw ISO strings.
+7. **Installable as an app (a web app manifest, no app store).**
+   - **The manifest:** name, short name, 192 and 512 px icons plus a maskable icon, `display: standalone`, theme and background colors, and `start_url` and `scope` both set to `/` explicitly. The manifest, the icons and the `apple-touch-icon` live under `/pub/static/`, outside Access, because browsers fetch manifests *without* cookies unless told otherwise *(verified: MDN)* and the OS fetches icons on its own.
+   - **Where it installs:** iPhone and iPad (Safari → Share → Add to Home Screen), Android (Chrome → Install app), macOS (Safari → Add to Dock, or Chrome → Install), and Windows (Edge or Chrome → Install).
+   - **No service worker in this step.** That keeps Access out of cached responses; offline reading is a later option.
+8. **Accessibility:** landmarks and a skip link, visible focus rings, touch targets of at least 44 px, controls labelled in both languages, `aria-pressed` on the toggles, and a sensible reading order in every mode.
+9. **The reading RSS feed, on the token path.** Feed readers can't complete an email-PIN login, any more than podcast apps can, so the feed lives at `/pub/<token>/feeds/reading.xml`. It's built at export time with **feedsmith** (chosen in Section 2.1 partly for this): one cumulative feed, one item per published edition, a stable GUID per date, `lastBuildDate` equal to the newest edition's publish time (deterministic), and short summaries plus a link to the gated page. The existing per-edition RSS from `renderEdition` stays a draft artifact (its link is hardcoded to the repo, with no GUIDs or dates *(verified)*).
+10. **Performance budget:** at most 60 KB of HTML, CSS and JavaScript per page (uncompressed), and zero third-party requests. Target Lighthouse mobile scores of 95 or more for performance and accessibility.
+
+**Verify before moving on (device matrix):**
+
+- [ ] **Phones:** iPhone Safari (about 390 px) and Android Chrome (360–412 px) — one real phone at least, the rest emulated.
+- [ ] **Tablets:** iPad portrait (768–820 px) and landscape (1024 px and up), plus a split-view narrow window.
+- [ ] **Desktops:** 1280, 1440 and 1920 px windows, a narrow window of about 500 px, and 200% zoom.
+- [ ] Every case above in Light, Dark and Paper × Both, EN and 中文: no horizontal scroll, no clipped Han, and AA contrast (automated check).
+- [ ] **Installed:** on iPhone, iPad, Android and macOS the app opens standalone with the right icon and name. The Access login completes inside the installed app and survives a relaunch the next day. *(Uncertain on iOS: home-screen apps keep their own cookie store. If the login loops, record it; the fallback is reading in Safari.)*
+- [ ] With JavaScript off, Both mode is complete and the toggles are hidden.
+- [ ] The reading feed validates and opens in a real feed reader.
+- [ ] `docs/reading-page.gif` is recorded (phone and desktop, light and dark) and added like Step 12's.
+
+**You learn:** that in this project the presentation layer is a rendering of stored facts, so design work is safe to redo — and that container queries, a manifest and three token sets cover phones, tablets and desktops without a framework.
+
+### Step 14: The podcast — script, voices, audio (2–3 evenings)
+
+![Step 14 overview: The podcast](docs/plan/step-14.svg)
+
+**Goal:** one bilingual episode per published edition, generated by Temporal, resumable when (not if) something interrupts it — and $0, with the cap enforced in code.
+**Uses:** a text-to-speech provider behind one module, ffmpeg, a Temporal child workflow, heartbeats. **Needs:** Step 12, and the decision-#11 gate (Decision 6) or the owner's waiver. Decision 5's Google account is needed only at item 3's switch. Step 13 isn't a dependency: audio doesn't wait for pretty pages.
+
+**Do:**
+
+1. **Free first: build everything on a local voice.**
+   - One module, `apps/worker/src/tts/`, with three providers behind one interface:
+     - `fake`, for tests and CI: deterministic silent audio;
+     - `macos-say`, for development and as the $0 fallback. Its voices Samantha (en_US) and Tingting (zh_CN) are already on this Mac, and they rendered a 150-second, three-story sample in 9.5 s, about 16 times faster than real time *(verified)*. Quality is below neural cloud voices;
+     - `google-chirp3hd`, for production after Decision 5.
+   - The whole step — script, synthesis, resume, export, feed — is built and verified on `macos-say` with no account and no card.
+2. **The script is assembled, not written.**
+   - `buildEpisodeScript({ editionDate })` builds the script deterministically from the stored edition. It uses the same headlines and summaries the reader sees, with no model call and no new facts. A summary defect skimmed past on a page sounds like authority when spoken, so the script invents nothing.
+   - **The rules:**
+     - an intro: the date, the story count and the top 3 headlines in English;
+     - per story: the English headline and summary in the English voice, then the Chinese headline and summary in the Mandarin voice;
+     - a vocabulary spotlight: five terms, each the first term of one of the top five stories, de-duplicated without regard to case, spoken as the term, its English definition and its Chinese gloss;
+     - a one-line outro.
+   - **Storage:** a list of segments `{ index, language, text, chapter? }`, keyed on (edition date, script version), the way summaries key on (story, prompt version).
+   - **Size limit:** every segment stays under 4,500 UTF-8 bytes, because Cloud TTS caps a request at 5,000 bytes *(verified: quotas page)* and a Chinese character is 3 bytes.
+   - **Expected size** *(estimate, from summaries measured on 2026-11-25; Appendix A of the Phase Four draft)*: typically about 7,800 English and 2,400 Chinese characters, roughly **18 minutes**; at worst about 11,900 and 3,700, roughly **28 minutes**. Both lean long: the sample episode ran faster than the assumed speaking rates.
+3. **Audition, then switch (one sitting, owner present).** Use one three-minute sample script: two stories, one with English brand names inside the Chinese text, and one vocabulary block.
+   - **Listen to:** the macOS voices (already rendered by item 1); Google Chirp 3: HD and Azure Neural through their public web demos, so neither needs an account *(viable: confirm the demos offer these voices)*; and Kokoro locally, if wanted.
+   - **Judge:**
+     - Mandarin naturalness;
+     - how English names inside Chinese sentences sound. The v2 prompt keeps brand and product names in English, so nearly every Chinese segment contains some *(verified: prompt text)*. Chirp 3: HD supports custom pronunciations for stubborn names (its docs don't list `cmn-CN` among the exceptions *(viable)*);
+     - English clarity at 1× and 1.25×;
+     - fatigue over three minutes.
+   - **Voices:** with Chirp 3: HD the same voice name exists across locales (`en-US-Chirp3-HD-<voice>`, `cmn-CN-Chirp3-HD-<voice>`), so one bilingual host is possible. Confirm against the live voice list *(viable)*.
+   - **The pick and the switch:** the pick and its reason go into Section 7.3. Then Decision 5's account is created and the production provider is switched by configuration. **Default if the owner skips the audition: Chirp 3: HD.**
+4. **Synthesis: one long, heartbeating activity in a child workflow.**
+   - **How it starts.** After the export — whether or not the export succeeded, since the episode's own upload retries separately — `dailyEditionWorkflow` starts `episodeWorkflow({ editionDate })` as a child, inside `patched('episode')`. It does so only when its input carries `podcast: true` (`pnpm schedule:upsert` adds it when the gate opens), which keeps the gate explicit and replay-safe.
+   - **Child options.**
+     - Workflow ID `episode-<date>` and `parentClosePolicy: ParentClosePolicy.ABANDON`, so the edition workflow completes and the audio carries on.
+     - `workflowIdReusePolicy: WorkflowIdReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY`: a finished episode can't be regenerated by accident, and a failed one can be retried *(verified: SDK 1.26 names)*.
+     - The parent treats "already started" as done.
+   - **The child's activities:**
+     - `buildEpisodeScript`, then `synthesizeEpisode` on its own task queue `audio`, one at a time (the `llm` queue precedent), then `exportEpisode`;
+     - `synthesizeEpisode` options: a 60 s heartbeat timeout, a 2 h start-to-close timeout, retries with backoff, and non-retryable `TtsAuthFailed`, `TtsBudgetExceeded` and `FfmpegNotFound`.
+   - **Resume and cache.**
+     - It works segment by segment and heartbeats the last finished index. A retry reads `activityInfo().heartbeatDetails` and skips ahead.
+     - Each finished segment is cached under `.data/audio-cache/`, keyed by a hash of (text, voice, model, script version), so even a full re-run pays only for what changed. The cache is pruned seven days after a successful export.
+   - **The finished file.**
+     - Segments are concatenated with ffmpeg and loudness-normalized to about −16 LUFS integrated with −1 dBTP peaks, the usual spoken-word podcast target *(viable)*.
+     - The result is encoded as MP3 at 64 kbps mono, with ID3 chapter frames written from the segment times *(viable: confirm with `ffprobe -show_chapters`)*.
+5. **ffmpeg, under launchd.**
+   - **Install it.** ffmpeg is **not** installed on this Mac *(verified)*; install it with Homebrew in this step.
+   - **Point to it absolutely.** The worker's LaunchAgent sets no `PATH` *(verified: `ops/launchd/com.newsroom.worker.plist`)*, so launchd's default path won't find `/opt/homebrew/bin/ffmpeg`. Set its absolute path as `NEWSROOM_FFMPEG` in the secrets file. A missing binary fails as `FfmpegNotFound`.
+   - **CI.** CI uses the `fake` provider and skips ffmpeg-dependent tests when ffmpeg is absent.
+6. **A budget guard in code.**
+   - Add a `tts_calls` table, like `llm_calls`: date, provider, voice, language, characters, milliseconds, ok.
+   - Before every request to a paid provider, `synthesizeEpisode` sums this month's characters and refuses above the Decision 5 cap with `TtsBudgetExceeded` (non-retryable). The default cap is 900,000 characters, 90% of Chirp 3: HD's free allowance.
+   - **This is what keeps the month at $0.** A billing alert only notifies *(verified: Google budgets don't cap spend)*. Google's opt-in spend-cap budget is a second line where it covers the service *(viable)*.
+7. **`exportEpisode`.**
+   - It uploads the MP3 under a versioned key (`audio/<date>-v<scriptVersion>.mp3`, immutable) and an `episodes/<date>.json` with the duration, byte size and chapters.
+   - It regenerates the podcast feed (Step 15) and re-renders that day's edition page with the player block. An edition is readable while its audio is still generating, and the episode appears when it lands.
+   - Audio failure never touches the text edition.
+8. **Two-host is explicitly not this step.** Section 8 floats "possibly a two-host format." A dialogue needs a model call that rewrites facts into conversation — exactly where faithfulness defects multiply. It's a possible later experiment, gated on Step 8's faithfulness self-check. If it's ever unlocked, Gemini-TTS's multi-speaker mode is the matching tool (Appendix A of the Phase Four draft). The launch shape is one narrator per language.
+
+**Verify before moving on:**
+
+- [ ] Kill the worker mid-synthesis, after at least three segments. On restart, the activity resumes from its heartbeat details and no finished segment is synthesized again (shown by cache timestamps, `tts_calls` rows and the Temporal history).
+- [ ] An episode for a real edition plays end to end, and its duration falls in the estimate band for its character counts. A spot-listen confirms English segments in the English voice and Chinese in the Mandarin voice, with English names inside Chinese read acceptably.
+- [ ] Re-running a date rebuilds a byte-identical MP3 from cached segments, and a second start of `episode-<date>` after success is refused as already started.
+- [ ] A rejected edition produces no script, no audio and no episode metadata (Step 12's status rule).
+- [ ] Switching the provider by configuration (local ↔ Google) synthesizes the sample without code changes.
+- [ ] **Under the LaunchAgent, not a terminal:** a scheduled morning produces the episode. This is what catches the `PATH` and secrets problems.
+- [ ] The budget guard, with the cap set to a tiny number in a test, refuses with `TtsBudgetExceeded` before any paid request is sent.
+- [ ] Actual usage (characters per language, and cost: expected $0) is recorded in the results against the Phase Four draft's Appendix A estimate.
+- [ ] `docs/podcast-episode.gif` is recorded (generation progress plus playback) and added like Step 12's.
+
+**You learn:** child workflows and parent-close policies, a workflow ID as an idempotency key, resuming from heartbeat details, the timeout family (heartbeat versus start-to-close), non-retryable error types — and the discipline that a generated script may only rearrange stored facts, never add to them.
+
+### Step 15: The episode feed and the player (1–2 evenings)
+
+![Step 15 overview: The episode feed and the player](docs/plan/step-15.svg)
+
+**Goal:** the owner subscribes once, in a podcast app on any device, and each morning's episode is simply there; the reading page plays the same episode in place.
+**Uses:** feedsmith's podcast support (Section 2.1) and the R2 objects from Step 14. **Needs:** Step 14 (and Step 13, only for the player's styling).
+
+**Do:**
+
+1. **The podcast feed: `podcast.xml`,** one cumulative file at `/pub/<token>/feeds/podcast.xml`, regenerated at export time by feedsmith.
+   - `<language>en</language>`. The element holds one code; "bilingual · 双语" goes in the title and description.
+   - `itunes:explicit` set to false, and `itunes:image`: square PNG or JPG, 1400–3000 px, at `/pub/static/cover.png` *(verified: Apple's artwork guide; Apple also needs the art server to answer HEAD requests)*.
+   - **`itunes:block` yes and `podcast:locked` yes**, so the private feed stays out of directories.
+   - **One item per episode:**
+     - a GUID equal to the edition date, which never changes;
+     - the publish date, `itunes:duration`, and the enclosure: the versioned MP3 URL, its exact byte length taken from the R2 object, and `audio/mpeg`;
+     - show notes: headlines in both languages and a link to the reading page;
+     - chapters, as a Podcasting 2.0 `podcast:chapters` JSON file stored beside the MP3 (under `audio/`, so the token route serves it), and in the MP3's ID3 frames.
+   - A re-exported episode updates its own item and never duplicates it.
+2. **The feed and the audio are not behind Access — said plainly.**
+   - **Why.** Podcast apps can't do an email-PIN login, so gating them would break subscription entirely. They use the `/pub/<token>/` path instead.
+   - **What that means.** The reading pages are login-private. The feeds and audio are *obscurity-private*: anyone who has the link can listen, with no login and no record of who did. What limits the exposure is the content: short summaries and headlines, no article text, nothing personal beyond "someone reads AI news." One more party sees the link: podcast apps that poll feeds from their own servers learn the URL. Use an app that treats a feed added by URL as private (Apple Podcasts' "Follow a Show by URL" does not list it in its directory *(viable)*).
+   - **Rotation.** The token isn't part of any R2 key. The Worker compares it with the secret `PODCAST_TOKEN`. Rotating means setting a new secret and re-exporting the feeds (their enclosure URLs embed the token). Old URLs `404` at once, and no audio is copied.
+   - **The upgrade path,** if this ever needs to be stronger: a Worker-checked signed token per subscriber. It isn't built now (Decision 2).
+3. **The player.**
+   - Each edition page gains a player once its episode exists: a native `<audio controls preload="metadata">`, so opening the page doesn't download about 9 MB on mobile data. It plays from the gated `/audio/` path, so the page never carries the podcast token.
+   - The duration, and a chapter list built from `episodes/<date>.json` — tap a chapter to seek.
+   - Speed buttons (1×, 1.25×, 1.5×), and the playback position remembered per episode.
+   - Media Session metadata (title, artwork, and previous/next chapter on lock-screen controls, where supported).
+   - The archive page's footer carries the subscribe link and one line on adding a private feed: Apple Podcasts → Library → Follow a Show by URL, or Pocket Casts or AntennaPod → add by URL.
+4. **Regeneration discipline.** Both feeds and the archive index regenerate from the full published set on every export — never by appending strings — so a corrected or re-exported edition can't leave the feeds inconsistent with the pages.
+
+**Verify before moving on:**
+
+- [ ] Subscribe in a real podcast app on the owner's phone and tablet: Apple Podcasts on iPhone and iPad (and the Mac, if used), and one Android app if an Android device is at hand. The latest episode appears, downloads and plays; the previous one is still listed; chapters show where the app supports them.
+- [ ] `curl -I` on the MP3 returns `200` with the right `Content-Length`, and `curl -r 0-1023` returns `206` with the right `Content-Range`. A podcast feed validator passes: enclosure lengths equal the R2 object sizes, and GUIDs are stable across a re-export.
+- [ ] The web player's chapters seek correctly in iPhone Safari, on an iPad, and in desktop Chrome, Safari and Firefox, in the Dark and Paper themes. The iPhone lock screen shows the episode title.
+- [ ] Rotating the token makes the old feed and MP3 URLs `404` and the new ones work — proving the lever works before it's ever needed.
+- [ ] `docs/podcast-feed.gif` is recorded (subscribe and play, phone viewport) and added like Step 12's.
+
+**You learn:** that distribution formats are contracts — a GUID or an enclosure length is a promise other people's software relies on, kept by regenerating from stored facts, never by patching output.
 
 ---
 
@@ -1261,6 +1538,7 @@ Temporal Cloud has no budget alerts in the docs checked, so these checks are you
    - Step 9 becomes a choice: leave by day 80 at $0, or stay at a measured, approved monthly cost.
 5. **Never commit secrets to the public repo.** Temporal's profile file lives outside it, `.env*` is gitignored, and CI needs no secrets.
 6. **GitHub Actions standard runners only:** larger runners are billed even on public repos.
+7. **Phase Four accounts (approved 2026-11-25, Section 7.3):** three accounts need a payment method on file even at an expected $0, and each is created by the owner, in the dashboard, only when its step arrives — approval signs up for nothing. Cloudflare R2 (Step 12): the subscription, with a $1 account budget alert; expected $0 inside the free tier. Cloudflare Zero Trust Free, for Access (Step 12): $0. A Google Cloud billing account for text-to-speech (created only at Step 14's switch): Chirp 3: HD usage capped in code at 900,000 characters a month; expected $0 inside the free allowance. All month to month. Gemini 2.5 Flash TTS is not part of this approval; it stays a separate future item.
 
 **Assumptions:**
 
@@ -1283,7 +1561,7 @@ Temporal Cloud has no budget alerts in the docs checked, so these checks are you
 | Will summaries of longer source texts stay fast? Excerpts so far were about 110 tokens. | Step 4, measured from the `llm_calls` table on the first full edition |
 | Is local-model faithfulness good enough for a public site? | Step 8's self-check, or the optional experiment in Section 7.2 |
 | Will the Chinese feed's connection timeouts keep happening? | Step 4, from the retry history in the Temporal UI |
-| What is the Cloudflare Worker for, and what exactly fails in its builds? | The build logs are in the owner's Cloudflare dashboard, which the takeover review could not access. The role decision lands with the public-surface question (Sections 0.3 and 8); the build detail only matters once the Worker has a job. |
+| What is the Cloudflare Worker for, and what exactly fails in its builds? | **Answered 2026-11-25:** the Worker is the publishing surface — Phase Four Step 12 gives it the job (Decision 1, Section 7.3). The build logs are in the owner's Cloudflare dashboard; what exactly fails in them only matters once Step 12 lands real Worker code for it to build. |
 | Does adding the v1 vocabulary field hurt summary faithfulness or speed? | Step 4: compare `llm_calls` timings before and after, and spot-check that each term appears in its story's sources. |
 
 ---
@@ -1318,8 +1596,8 @@ Temporal Cloud has no budget alerts in the docs checked, so these checks are you
 **Not recommended now:**
 
 - **Paid tracing:** Langfuse's free tier is enough.
-- **Paid text-to-speech:** audio is a later goal.
-- **Hosting a web UI:** none exists yet.
+- **Paid text-to-speech:** superseded by Decision 5 (Section 7.3). Phase Four Step 14 builds the podcast on free local voices first; the paid rung is Chirp 3: HD inside its free allowance, approved 2026-11-25.
+- **Hosting a web UI:** superseded by Decisions 1–2 (Section 7.3). The published surface is a Cloudflare Worker + R2 behind Access (Phase Four, Step 12); the Step 5 console stays local.
 - **A paid API for story grouping:** try local embeddings through Ollama first, which is free (Section 8).
 
 **How to run the rank-1 experiment once it's approved:**
@@ -1343,6 +1621,13 @@ Temporal Cloud has no budget alerts in the docs checked, so these checks are you
 | 2026-11-22 | OPML curated expansion approved as a direction. A curation draft was prepared 2026-11-22 with a 16-feed first set proposed, in owner review; Step 4 still runs the current 7 feeds. Finance/markets is absent from that corpus, so it needs a separate sourcing pass. | Owner |
 | 2026-11-22 | Podcast: the owner's destination is a bilingual news+podcast app. The podcast is recorded as a proposed goal in Section 8; sequencing is unchanged — Step 4's text edition comes first. | Owner |
 | 2026-11-22 | Tooling latitude: the builder may add open-source, free-first tooling beyond the provided set (Jev/OpenRouter/Temporal). Small paid options are per-item proposals only; nothing is auto-approved. | Owner |
+| 2026-11-25 | Phase Four (Steps 12–15, the surface and the sound) approved as drafted (Draft 3). Approval signs up for nothing: each account below is created by the owner, in the dashboard, when its step arrives. | Owner |
+| 2026-11-25 | Decision 1: Cloudflare Worker + R2 as the publishing surface, superseding the GitHub Pages row (Section 2.1) and Step 10's public-edition bullet. Section 6 item: the R2 subscription, $1 budget alert, month to month. | Owner |
+| 2026-11-25 | Decision 2: pages behind Access (Zero Trust Free), with `/pub/*` bypassed for public files and the token-checked feeds and audio. Section 6 item: the Zero Trust Free organization, $0. | Owner |
+| 2026-11-25 | Decision 3: the `workers.dev` hostname. | Owner |
+| 2026-11-25 | Decision 4: one bilingual episode a day, about 18 minutes, one narrator per language; two-host deferred. | Owner |
+| 2026-11-25 | Decision 5: the TTS ladder: macOS voices → Chirp 3: HD → Gemini optional. Section 6 item: a Google Cloud billing account, created only at Step 14's switch, capped in code at 900,000 characters a month. Gemini stays a separate future approval. | Owner |
+| 2026-11-25 | Decision 6: Steps 14–15 wait for two unattended mornings (this plan's reading of decision #11's "until v1 is in daily use", confirmed). | Owner |
 
 ---
 
@@ -1360,9 +1645,9 @@ The owner may widen the app's goals after Phase One. They aren't defined yet, so
 
 - More Chinese sources. Only 1 of the 7 is Chinese today.
 - Better story grouping: local embeddings or LLM judgments instead of headline words.
-- A public site.
-- An audio edition (Step 10).
-- A **podcast edition**: the audio edition produced as a real listenable episode series (an episode feed, possibly a two-host format), beyond Step 10's single-voice stretch experiment. Needs a text-to-speech decision and a long, heartbeating activity design.
+- A public site. **Taken up by Phase Four (Steps 12–13), approved 2026-11-25** — reframed as published but private (Decision 2).
+- An audio edition (Step 10). **Taken up by Phase Four (Step 14), approved 2026-11-25**; Step 10's bullet is annotated as absorbed into Step 14.
+- A **podcast edition**: the audio edition produced as a real listenable episode series (an episode feed, possibly a two-host format), beyond Step 10's single-voice stretch experiment. Needs a text-to-speech decision and a long, heartbeating activity design. **Drafted as Phase Four (Steps 14–15) and approved 2026-11-25** — the text-to-speech decision is Decision 5 (Section 7.3); two-host stays deferred behind Step 8's self-check.
 - **Deeper English learning** on top of the vocabulary v1 collects: spaced repetition of past stories' terms, listening drills built from the summaries and headlines, and guided exploration that walks through one story's language in depth.
 - The **full Karpathy OPML corpus** (about 100 Hacker News-popular blogs — the list DailyBit draws its 92 blogs from) as a source pool. Most of it is general tech writing, not AI news, so adopting it changes the edition's character from "AI news" to "tech reading", and needs an AI-relevance filter or a curation pass first. That is an editorial decision for the owner, not just a longer source list.
 - A NestJS service, if a real API boundary ever appears (for example, a public API for the editions). Deliberately left out today (Section 2.1).
@@ -1390,7 +1675,8 @@ The owner may widen the app's goals after Phase One. They aren't defined yet, so
 | Goal (proposed) | Touches | State |
 |---|---|---|
 | Curated OPML source expansion (tech/AI/finance-weighted, substantive-over-generic) | Source list | Direction approved 2026-11-22; curation draft in owner review |
-| Bilingual podcast edition of the daily brief (script derived from the same edition; EN+ZH) | Audio (TTS choice, long-running heartbeating activities) | Proposed, awaiting owner approval to draft as a phase after Step 4 |
+| Bilingual podcast edition of the daily brief (script derived from the same edition; EN+ZH) | Audio (TTS choice, long-running heartbeating activities) | Drafted as Phase Four (Steps 14–15), approved 2026-11-25 |
+| A published reading surface for the daily edition (private, phone/tablet/desktop, installable) | A public site with readers; many users, or accounts | Drafted as Phase Four (Steps 12–13), approved 2026-11-25 |
 
 ---
 
