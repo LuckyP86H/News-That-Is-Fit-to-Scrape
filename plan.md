@@ -1094,7 +1094,7 @@ What the build changed, compared with the plan above:
 ![Step 7 overview: Move to Temporal Cloud](docs/plan/step-07.svg)
 
 **Goal:** the same newsroom running against a real Temporal Cloud namespace, with a fixed end date.
-**Uses:** Temporal Cloud (Developer plan), `temporal cloud` CLI commands, a `cloud` profile in `@temporalio/envconfig`. **Needs:** Step 6.
+**Uses:** Temporal Cloud (Developer plan), the Cloud UI and `temporal config set` (the pinned CLI 1.10.1 has no `cloud` command group — see the Step 7 prep note below), a `cloud` profile in `@temporalio/envconfig`. **Needs:** Step 6.
 
 **Before you start:**
 
