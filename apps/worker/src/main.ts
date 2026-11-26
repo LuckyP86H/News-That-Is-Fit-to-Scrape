@@ -14,6 +14,16 @@ const connection = await NativeConnection.connect(config.connectionOptions);
 try {
   const { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, ...newsroomActivities } =
     createActivities(defaultDeps());
+  // Step 10: the deep-dive agent's model calls become activities through
+  // this plugin; its model provider is the same local Ollama as the rest
+  // of the newsroom. The provider's type predates the plugin's ProviderV4
+  // surface, hence the narrow cast — the runtime shape (a callable
+  // provider with languageModel()) is what the plugin consumes. One plugin
+  // instance is registered on both workers: the newsroom worker needs it
+  // for the workflows bundle's polyfills, and the llm worker serves the
+  // deep dive's invokeModel activities, which the workflow routes to the
+  // llm queue so the one-model-at-a-time rule holds for the agent too.
+  const aiSdkPlugin = new AiSdkPlugin({ modelProvider: ollama as never });
   // Newsroom worker: workflows plus every activity except the LLM one.
   const newsroom = await Worker.create({
     connection,
@@ -21,12 +31,7 @@ try {
     taskQueue: TASK_QUEUE,
     workflowsPath: fileURLToPath(new URL('./workflows/index.ts', import.meta.url)),
     activities: newsroomActivities,
-    // Step 10: the deep-dive agent's model calls become activities through
-    // this plugin; its model provider is the same local Ollama as the rest
-    // of the newsroom. The provider's type predates the plugin's ProviderV4
-    // surface, hence the narrow cast — the runtime shape (a callable
-    // provider with languageModel()) is what the plugin consumes.
-    plugins: [new AiSdkPlugin({ modelProvider: ollama as never })],
+    plugins: [aiSdkPlugin],
   });
   // LLM worker: one model call at a time — the local model is the bottleneck (plan Section 4.4).
   // Step 8 adds the storyWorkflow child's other two activities on this queue: the
@@ -36,6 +41,7 @@ try {
     namespace: config.namespace ?? 'default',
     taskQueue: LLM_TASK_QUEUE,
     activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle },
+    plugins: [aiSdkPlugin],
     maxConcurrentActivityTaskExecutions: 1,
   });
   await Promise.all([newsroom.run(), llmWorker.run()]);

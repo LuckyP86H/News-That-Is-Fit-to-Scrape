@@ -211,17 +211,21 @@ describe('deepDiveWorkflow (Step 10)', () => {
       },
     };
     const provider = customProvider({ languageModels: { 'mock-model': scriptedModel() } });
+    // One plugin instance on both workers, as in main.ts: the workflow routes
+    // invokeModel to the llm queue, so the llm worker serves the model calls.
+    const plugin = new AiSdkPlugin({ modelProvider: provider });
     const newsroom = await Worker.create({
       connection: env.nativeConnection,
       taskQueue: 'newsroom',
       workflowsPath: WORKFLOWS_PATH,
       activities: spied,
-      plugins: [new AiSdkPlugin({ modelProvider: provider })],
+      plugins: [plugin],
     });
     const llmWorker = await Worker.create({
       connection: env.nativeConnection,
       taskQueue: 'llm',
       activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle },
+      plugins: [plugin],
       maxConcurrentActivityTaskExecutions: 1,
     });
     const runs = Promise.all([newsroom.run(), llmWorker.run()]);
@@ -266,6 +270,15 @@ describe('deepDiveWorkflow (Step 10)', () => {
       const progress = await handle.query(deepDiveQuery);
       expect(progress.stage).toBe('done');
       expect(progress.steps).toBe(result.steps);
+      // Model calls went to the llm queue (plan Section 4.4: one model call
+      // at a time), not the workflow's own queue.
+      const history = await handle.fetchHistory();
+      const modelQueues = (history.events ?? [])
+        .map((e) => e.activityTaskScheduledEventAttributes)
+        .filter((a) => a?.activityType?.name === 'invokeModel')
+        .map((a) => a?.taskQueue?.name);
+      expect(modelQueues.length).toBeGreaterThan(0);
+      expect(modelQueues.every((q) => q === 'llm')).toBe(true);
       // The briefing is stored where the console can show it.
       expect(existsSync(result.path)).toBe(true);
       expect(readFileSync(result.path, 'utf8')).toBe('Briefing: Nvidia revenue, in context.');
@@ -308,17 +321,19 @@ describe('deepDiveWorkflow (Step 10)', () => {
       },
     };
     const provider = customProvider({ languageModels: { 'mock-model': scriptedModelWithBadUrlFirst() } });
+    const plugin = new AiSdkPlugin({ modelProvider: provider });
     const newsroom = await Worker.create({
       connection: env.nativeConnection,
       taskQueue: 'newsroom',
       workflowsPath: WORKFLOWS_PATH,
       activities: spied,
-      plugins: [new AiSdkPlugin({ modelProvider: provider })],
+      plugins: [plugin],
     });
     const llmWorker = await Worker.create({
       connection: env.nativeConnection,
       taskQueue: 'llm',
       activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle },
+      plugins: [plugin],
       maxConcurrentActivityTaskExecutions: 1,
     });
     const runs = Promise.all([newsroom.run(), llmWorker.run()]);

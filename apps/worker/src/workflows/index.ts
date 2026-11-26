@@ -309,8 +309,15 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
     );
     const discardFailedIds = failedIds.filter((_, i) => discarded[i]?.status === 'rejected');
     if (discardFailedIds.length > 0) {
-      throw new Error(
+      // ApplicationFailure, not a plain Error: a plain error thrown from a
+      // workflow is a workflow task failure that retries forever (see the
+      // storyWorkflow note above), which would wedge the edition — and, under
+      // the schedule's overlap SKIP policy, every following morning's edition
+      // too. Failing the execution is the intended end state: an unchecked
+      // article must not reach clustering, and a failed edition is visible.
+      throw ApplicationFailure.nonRetryable(
         `Failed to discard ${discardFailedIds.length} Hacker News article(s) after a failed relevance check: ${discardFailedIds.join(', ')}`,
+        'HackerNewsDiscardFailed',
       );
     }
   }

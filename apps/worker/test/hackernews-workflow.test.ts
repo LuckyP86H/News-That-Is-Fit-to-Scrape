@@ -185,4 +185,51 @@ describe('dailyEditionWorkflow Hacker News filter (Step 10)', () => {
       await runs;
     }
   });
+
+  test('a failed check whose discard also fails fails the edition instead of wedging it', async () => {
+    const deps: ActivityDeps = testDeps({ fetch: hnFetch() });
+    const acts = createActivities(deps);
+    const newsroom = await Worker.create({
+      connection: env.nativeConnection,
+      taskQueue: 'newsroom',
+      workflowsPath: WORKFLOWS_PATH,
+      plugins: [aiSdkTestPlugin()],
+      activities: {
+        ...acts,
+        discardHackerNewsArticle: async () => {
+          throw new Error('discard down');
+        },
+      },
+    });
+    const llmWorker = await Worker.create({
+      connection: env.nativeConnection,
+      taskQueue: 'llm',
+      activities: {
+        summarizeStory: acts.summarizeStory,
+        checkSummary: acts.checkSummary,
+        discardSummary: acts.discardSummary,
+        checkHackerNewsArticle: async () => {
+          throw new Error('model unavailable');
+        },
+      },
+      maxConcurrentActivityTaskExecutions: 1,
+    });
+    const runs = Promise.all([newsroom.run(), llmWorker.run()]);
+    try {
+      const handle = await env.client.workflow.start(dailyEditionWorkflow, {
+        taskQueue: 'newsroom',
+        workflowId: 'edition-hackernews-discard-failed-test',
+        args: [{ editionDate: '2026-11-22' }],
+      });
+      // The workflow must reach FAILED: a plain Error here would be a
+      // workflow task failure retried forever, leaving the edition RUNNING.
+      await expect(handle.result()).rejects.toThrow('Workflow execution failed');
+      const desc = await handle.describe();
+      expect(desc.status.name).toBe('FAILED');
+    } finally {
+      newsroom.shutdown();
+      llmWorker.shutdown();
+      await runs;
+    }
+  });
 });

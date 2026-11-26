@@ -9,7 +9,7 @@
 // by the plugin's activity, and replay re-runs the tool wrappers against
 // the recorded activity results.
 import { type DeepDiveInput, type DeepDiveProgress, deepDiveQuery } from '@newsroom/core';
-import { temporalProvider } from '@temporalio/vercel-ai-sdk/workflow';
+import { TemporalProvider } from '@temporalio/vercel-ai-sdk/workflow';
 import { proxyActivities, setHandler } from '@temporalio/workflow';
 import { generateText, stepCountIs, tool } from 'ai';
 import { z } from 'zod';
@@ -21,6 +21,16 @@ const research = proxyActivities<
   taskQueue: 'newsroom',
   startToCloseTimeout: '2 minutes',
   retry: { maximumAttempts: 3 },
+});
+
+// Model calls go to the llm queue, like every other model call in the
+// newsroom (plan Section 4.4: one model call at a time — the local model is
+// the bottleneck). The plugin's default provider would schedule invokeModel
+// on this workflow's own queue, letting a deep dive compete with the morning
+// edition's summaries for Ollama. The timeouts mirror the llm proxy in
+// workflows/index.ts; the plugin's activity heartbeats itself.
+const llmProvider = new TemporalProvider({
+  languageModel: { taskQueue: 'llm', startToCloseTimeout: '5 minutes', heartbeatTimeout: '30 seconds' },
 });
 
 export interface DeepDiveResult extends DeepDiveProgress {
@@ -47,7 +57,7 @@ export async function deepDiveWorkflow(input: DeepDiveInput): Promise<DeepDiveRe
   const sourceUrls = new Set(story.sources.map((s) => s.url));
 
   const result = await generateText({
-    model: temporalProvider.languageModel(input.modelId ?? 'newsroom-qwen'),
+    model: llmProvider.languageModel(input.modelId ?? 'newsroom-qwen'),
     system:
       "You are a newsroom research assistant. Before writing, use BOTH tools: fetch at least one of the story's source article pages, and find related stories. Then write a short briefing (at most 200 words) that adds context to the story, using only facts from the story, the fetched page and the related stories. Say plainly when a source adds nothing.",
     prompt: [
