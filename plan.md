@@ -1315,7 +1315,7 @@ Results, from the run logs:
 | Check | Result |
 | --- | --- |
 | New tests: `hackernews.test.ts` (17), `hackernews-workflow.test.ts` (3), `news-desk.test.ts` (3), `deep-dive.test.ts` (3) | 26 passed |
-| Full suite, local frame (`createLocal` swap, reverted before commit; CI arbitrates the committed time-skipping frame) | 152 passed, 1 skipped (the opt-in live test), 0 failed |
+| Full suite | 159 tests: 128 passed in the local frame, 0 failed (the 7 `createTimeSkipping` workflow files cannot start in this VM — no Java — and the opt-in live test skips); CI `check` on the final head concludes success and arbitrates the time-skipping frame |
 | Replay suite (Step 4–8 histories through the new code) | 6 passed |
 | Typecheck (root + all packages) | exit 0 |
 | Biome on every touched path | clean |
