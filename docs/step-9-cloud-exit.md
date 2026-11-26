@@ -136,9 +136,17 @@ the product's documented flows.
   monthly cost measured in Step 7 (Billing → Usage, and the Actions-per-
   edition figure recorded during the Step 7 verify). If approved: record
   the decision in plan Section 7.3, keep the weekly usage check, and
-  note that the API key created in Step 7 was set to expire on or before
-  day 85 — a replacement key must be created before it lapses, or the
-  worker stops connecting. If not approved: do Option A, inside the
+  rotate the API key before it lapses — the key created in Step 7 was
+  set to expire on or before day 85, and the worker stops connecting
+  when it does. Rotation, in order: create the replacement key in the
+  Cloud UI before the old one lapses; set it on the `cloud` profile
+  (`temporal config set --profile cloud --prop api_key --value <the new
+  API key>`, mirroring the signup runbook); reload the worker
+  LaunchAgent and restart the console; verify the connection works
+  (`temporal workflow list --profile cloud` answers, and the next
+  scheduled edition runs); only then revoke the old key in the Cloud
+  UI. See `docs/step-7-cloud-signup.md` for the key-creation and
+  profile steps in full. If not approved: do Option A, inside the
   same days 75–80 window — so put the measured cost in front of the
   owner at day 60, not day 79.
 
