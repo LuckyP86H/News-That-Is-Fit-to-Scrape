@@ -97,12 +97,17 @@ does not yet prove an edition runs.)
 1. Pause the local schedule: `temporal schedule toggle --schedule-id daily-edition --pause`
    (with the local profile / dev server).
 2. Let any edition in flight finish.
-3. Point the worker and console at the cloud: set `TEMPORAL_PROFILE=cloud`
+3. News desk (Step 10), if a `newsDeskWorkflow` run exists locally: it
+   does not move with the schedule. Record its topics and state via
+   `newsDeskQuery`, then terminate it locally; restart it on Cloud once
+   the cloud worker is polling (next step), restoring the recorded topics
+   if the watchlist should continue.
+4. Point the worker and console at the cloud: set `TEMPORAL_PROFILE=cloud`
    in the installed worker LaunchAgent (`~/Library/LaunchAgents/com.newsroom.worker.plist`)
    and in the shell that runs the console, then reload the worker agent.
    The local dev-server LaunchAgent is not needed during the cloud window
    and can be unloaded.
-4. Recreate the daily schedule in the cloud (the script is idempotent and
+5. Recreate the daily schedule in the cloud (the script is idempotent and
    profile-driven; schedules do not move between servers):
 
    ```sh
@@ -111,7 +116,7 @@ does not yet prove an edition runs.)
 
    Expect `Schedule daily-edition created: 06:30 America/Toronto daily,
    overlap SKIP, catch-up 12 hours`, with next-run times listed.
-5. Run one manual edition against the cloud:
+6. Run one manual edition against the cloud:
 
    ```sh
    TEMPORAL_PROFILE=cloud pnpm --filter @newsroom/worker start-edition
@@ -128,6 +133,8 @@ does not yet prove an edition runs.)
 - [ ] The console works against the cloud with `TEMPORAL_PROFILE=cloud`:
       today's progress shows, and a manual approval-required run can be
       approved/rejected from it.
+- [ ] If a news desk was running locally, it is running on Cloud again
+      with its recorded topics restored (or deliberately left off).
 - [ ] Three editions are produced through Cloud in total (plan Step 7
       verify), and the **local schedule stays paused**, so no edition is
       produced twice.
