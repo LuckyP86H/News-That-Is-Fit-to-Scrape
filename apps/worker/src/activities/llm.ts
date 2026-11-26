@@ -2,7 +2,7 @@ import { type AiRelevanceVerdict, PROMPT_VERSION, parseAiRelevance, StorySummary
 import { schema } from '@newsroom/core/db';
 import { Context } from '@temporalio/activity';
 import { Output, streamText } from 'ai';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { ActivityDeps } from './deps.ts';
 
 export interface SummarizeResult {
@@ -176,15 +176,19 @@ export function llmActivities(deps: ActivityDeps) {
 
     /**
      * Step 10: the cheap "is this about AI?" check for one Hacker News
-     * candidate article, on the llm queue like every model call. A clear
-     * 'yes' keeps the article; 'no' — and 'ambiguous' (any answer that is not
-     * a clear yes/no; see `parseAiRelevance`) — deletes it, so a non-AI story
-     * can never reach clustering. Deleting is safe here because candidates
-     * are by construction not in any story yet, and the workflow runs this
-     * before `clusterStories`. Every call is recorded in `llm_calls` with
-     * purpose 'hn-filter' (storyId null: the article is not a story yet).
-     * A missing article is a no-op 'no' — a retry after a successful delete
-     * must not fail.
+     * candidate article, on the llm queue like every model call. The verdict
+     * is recorded in `hn_verdicts`, keyed by the article's canonical URL,
+     * and the article itself is NEVER deleted — for any verdict, including
+     * 'yes'. What a verdict means is decided downstream, not here:
+     * `listHackerNewsArticleIds` only offers articles with no verdict row
+     * (so a checked item is never re-checked while it sits on the top
+     * list), and `clusterStories` admits an HN-owned article only when its
+     * verdict is 'yes' — first-party articles are never gated by verdicts,
+     * so a 'no' recorded while Hacker News happened to own a URL can do a
+     * first-party article that later takes the URL over no harm. Every call
+     * is recorded in `llm_calls` with purpose 'hn-filter' (storyId null:
+     * the article is not a story yet). A missing article is a no-op 'no'
+     * and writes no verdict row — no URL is known for it.
      */
     async checkHackerNewsArticle({ articleId }: { articleId: number }): Promise<HackerNewsRelevanceResult> {
       const article = db.select().from(schema.articles).where(eq(schema.articles.id, articleId)).get();
@@ -214,9 +218,16 @@ export function llmActivities(deps: ActivityDeps) {
           usage = {};
         }
         const isAi = verdict === 'yes';
-        if (!isAi) {
-          db.delete(schema.articles).where(eq(schema.articles.id, articleId)).run();
-        }
+        // Upsert the verdict (a re-check refreshes it and its timestamp).
+        // `checkedAt` is set with the schema default's own expression, so a
+        // refreshed row carries a fresh database-clock timestamp.
+        db.insert(schema.hnVerdicts)
+          .values({ canonicalUrl: article.canonicalUrl, verdict })
+          .onConflictDoUpdate({
+            target: schema.hnVerdicts.canonicalUrl,
+            set: { verdict, checkedAt: sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))` },
+          })
+          .run();
         return { articleId, verdict, isAi };
       } finally {
         db.insert(schema.llmCalls)

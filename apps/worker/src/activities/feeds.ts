@@ -298,6 +298,14 @@ export function feedActivities(deps: ActivityDeps) {
       let inserted = 0;
       db.transaction((tx) => {
         for (const item of recent) {
+          // First-party takeover (Step 10 verdicts redesign): if Hacker News
+          // inserted this URL first, its row is only a candidate — this
+          // feed's item replaces it wholesale (owner, title, excerpt, dates),
+          // so the first-party article deterministically owns the URL and no
+          // HN relevance verdict can ever gate it. If the existing row is
+          // already first-party-owned, the setWhere makes the update a
+          // no-op, exactly like the old onConflictDoNothing. `inserted`
+          // counts sqlite changes, so a takeover counts once, like an insert.
           const r = tx
             .insert(schema.articles)
             .values({
@@ -308,7 +316,17 @@ export function feedActivities(deps: ActivityDeps) {
               publishedAt: item.publishedAt,
               firstSeenAt: fetchedAt,
             })
-            .onConflictDoNothing({ target: schema.articles.canonicalUrl })
+            .onConflictDoUpdate({
+              target: schema.articles.canonicalUrl,
+              set: {
+                sourceId,
+                title: item.title,
+                excerpt: item.excerpt,
+                publishedAt: item.publishedAt,
+                firstSeenAt: fetchedAt,
+              },
+              setWhere: eq(schema.articles.sourceId, 'hackernews'),
+            })
             .run();
           inserted += r.changes;
         }
@@ -327,13 +345,16 @@ export function feedActivities(deps: ActivityDeps) {
 
     /**
      * IDs of Hacker News candidate articles that are not in any story yet
-     * (Step 10). The edition workflow runs the llm relevance check on each of
-     * these before clustering; the check deletes the non-AI ones, so what
-     * remains is exactly what `clusterStories` may group. The list uses the
-     * same first-seen window as clustering: an HN article kept by an earlier
-     * check but never grouped (for example, crowded out by the story cap)
-     * stops being a candidate once clustering would no longer consider it,
-     * instead of being re-checked on every later edition forever.
+     * and have no recorded relevance verdict (Step 10). The edition workflow
+     * runs the llm relevance check on each of these before clustering; the
+     * check records its verdict in `hn_verdicts` and deletes nothing, so an
+     * article offered here is unchecked by construction — a rejected item
+     * still sitting on the top list is never re-checked, and an article
+     * whose check failed outright (no verdict recorded) is offered again on
+     * the next edition. The list uses the same first-seen window as
+     * clustering: an HN article checked by an earlier edition but never
+     * grouped (for example, crowded out by the story cap) stops being a
+     * candidate once clustering would no longer consider it.
      */
     async listHackerNewsArticleIds(): Promise<number[]> {
       const since = new Date(deps.now().getTime() - CANDIDATE_WINDOW_HOURS * 3_600_000).toISOString();
@@ -341,28 +362,17 @@ export function feedActivities(deps: ActivityDeps) {
         .select({ id: schema.articles.id })
         .from(schema.articles)
         .leftJoin(schema.storyArticles, eq(schema.storyArticles.articleId, schema.articles.id))
+        .leftJoin(schema.hnVerdicts, eq(schema.hnVerdicts.canonicalUrl, schema.articles.canonicalUrl))
         .where(
           and(
             eq(schema.articles.sourceId, 'hackernews'),
             isNull(schema.storyArticles.articleId),
+            isNull(schema.hnVerdicts.canonicalUrl),
             gte(schema.articles.firstSeenAt, since),
           ),
         )
         .all()
         .map((r) => r.id);
-    },
-
-    /**
-     * Discards one Hacker News candidate article (Step 10): the same
-     * end-state `checkHackerNewsArticle` produces on a 'no' verdict — the
-     * article row is deleted before clustering, so it can never be grouped
-     * into a story. The edition workflow calls this when a relevance check
-     * fails outright (retries exhausted): a failed check is treated as a
-     * 'no', never as a pass. A missing article is a no-op, so a discard
-     * racing a successful check delete is harmless.
-     */
-    async discardHackerNewsArticle({ articleId }: { articleId: number }): Promise<void> {
-      db.delete(schema.articles).where(eq(schema.articles.id, articleId)).run();
     },
   };
 }

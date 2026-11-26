@@ -14,6 +14,14 @@ export function storyActivities(deps: ActivityDeps) {
     /**
      * Groups recent articles that aren't in a story yet into stories for this edition, and returns
      * every story ID of the edition. Safe to rerun: an article belongs to at most one story.
+     *
+     * Step 10 (verdicts redesign): a Hacker News-owned article is a candidate
+     * only with a recorded 'yes' relevance verdict in `hn_verdicts` — a 'no'
+     * or 'ambiguous' verdict, and equally a check that never ran or failed
+     * outright (no row), all exclude it, so the gate fails closed by
+     * construction. First-party articles are never gated by verdicts: a
+     * verdict recorded while Hacker News owned the URL does not follow the
+     * article once its first-party feed has taken the row over.
      */
     async clusterStories({ editionDate }: { editionDate: string }): Promise<number[]> {
       const existing = () =>
@@ -36,12 +44,15 @@ export function storyActivities(deps: ActivityDeps) {
           sourceId: schema.articles.sourceId,
           publishedAt: schema.articles.publishedAt,
           firstSeenAt: schema.articles.firstSeenAt,
+          verdict: schema.hnVerdicts.verdict,
         })
         .from(schema.articles)
         .leftJoin(schema.storyArticles, eq(schema.storyArticles.articleId, schema.articles.id))
+        .leftJoin(schema.hnVerdicts, eq(schema.hnVerdicts.canonicalUrl, schema.articles.canonicalUrl))
         .where(and(isNull(schema.storyArticles.articleId), gte(schema.articles.firstSeenAt, since)))
         .all()
-        .map((a) => ({ ...a, seenAt: a.publishedAt ?? a.firstSeenAt }));
+        .filter((a) => a.sourceId !== 'hackernews' || a.verdict === 'yes')
+        .map(({ verdict: _verdict, ...a }) => ({ ...a, seenAt: a.publishedAt ?? a.firstSeenAt }));
 
       const groups = rankGroups(groupArticles(candidates, { windowHours: CANDIDATE_WINDOW_HOURS }), room);
       db.transaction((tx) => {

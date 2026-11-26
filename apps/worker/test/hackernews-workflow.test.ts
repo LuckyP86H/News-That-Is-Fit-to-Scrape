@@ -10,8 +10,9 @@ import { dailyEditionWorkflow } from '../src/workflows/index.ts';
 import { aiSdkTestPlugin, CHECK_OK, fixtureFetch, GOOD_SUMMARY, mockModel, testDeps } from './helpers.ts';
 
 // Step 10, workflow level: a Hacker News story the relevance check rejects
-// does not reach the edition — it is deleted before clustering, so no story
-// is ever formed from it — while an AI story from HN is clustered, summarized
+// does not reach the edition — its 'no' verdict is recorded and clustering
+// never groups it, so no story is ever formed from it (the article row
+// itself is kept) — while an AI story from HN is clustered, summarized
 // and published like any other source's story.
 
 let env: TestWorkflowEnvironment;
@@ -98,12 +99,21 @@ describe('dailyEditionWorkflow Hacker News filter (Step 10)', () => {
       });
       expect(result.stage).toBe('published');
 
-      // The hiking article was deleted by the relevance check before clustering.
+      // The hiking article was NOT deleted: its 'no' verdict is recorded,
+      // and that verdict is what kept it out of clustering.
       const articles = deps.db.select().from(schema.articles).all();
-      expect(articles.some((a) => a.title.includes('hiking'))).toBe(false);
+      const hiking = articles.find((a) => a.title.includes('hiking'));
+      expect(hiking).toBeDefined();
+      const verdicts = deps.db.select().from(schema.hnVerdicts).all();
+      expect(verdicts.find((v) => v.canonicalUrl === 'https://example.com/vermont-hiking-trail')?.verdict).toBe('no');
+      expect(verdicts.find((v) => v.canonicalUrl === 'https://example.com/anthropic-ai-coding-model')?.verdict).toBe(
+        'yes',
+      );
       // No story was ever formed from it.
       const stories = deps.db.select().from(schema.stories).all();
       expect(stories.some((s) => s.headline.includes('hiking'))).toBe(false);
+      const storyLinks = deps.db.select().from(schema.storyArticles).all();
+      expect(storyLinks.some((l) => l.articleId === hiking?.id)).toBe(false);
       // The AI HN story survived, was clustered and summarized.
       const aiArticle = articles.find((a) => a.title.includes('Anthropic'));
       expect(aiArticle).toBeDefined();
@@ -124,7 +134,7 @@ describe('dailyEditionWorkflow Hacker News filter (Step 10)', () => {
     }
   });
 
-  test('a relevance check that keeps failing is treated as a no: article discarded, edition still publishes', async () => {
+  test('a relevance check that keeps failing leaves the article verdictless: excluded, still present, edition still publishes', async () => {
     const summary = mockModel(GOOD_SUMMARY);
     const check = mockModel(CHECK_OK);
     const yes = mockModel('yes');
@@ -169,9 +179,20 @@ describe('dailyEditionWorkflow Hacker News filter (Step 10)', () => {
       });
       // One flaky check did not fail the edition.
       expect(result.stage).toBe('published');
-      // The unchecked article was discarded by the workflow, not clustered.
+      // The unchecked article is still present but verdictless — and a
+      // verdictless HN article is unclusterable, so no story formed from it.
+      // (It stays a candidate: the next edition will offer it for a check
+      // again, which the activity-level tests pin.)
       const articles = deps.db.select().from(schema.articles).all();
-      expect(articles.some((a) => a.title.includes('hiking'))).toBe(false);
+      const hiking = articles.find((a) => a.title.includes('hiking'));
+      expect(hiking).toBeDefined();
+      expect(
+        deps.db
+          .select()
+          .from(schema.hnVerdicts)
+          .all()
+          .some((v) => v.canonicalUrl === 'https://example.com/vermont-hiking-trail'),
+      ).toBe(false);
       const stories = deps.db.select().from(schema.stories).all();
       expect(stories.some((s) => s.headline.includes('hiking'))).toBe(false);
       // The checked AI story went through as usual.
@@ -186,28 +207,29 @@ describe('dailyEditionWorkflow Hacker News filter (Step 10)', () => {
     }
   });
 
-  test('a failed check whose discard also fails fails the edition instead of wedging it', async () => {
+  test('when every relevance check fails, the edition still completes: HN articles present but unclustered, no discard step', async () => {
+    // The redesign removed the workflow's discard fan-out and its
+    // fail-the-edition throw: a failed check simply leaves its article
+    // verdictless, and a verdictless HN article cannot be clustered. This
+    // test replaces the old discard-failure test, which pinned the removed
+    // behaviour (edition FAILED when a post-check discard failed).
     const deps: ActivityDeps = testDeps({ fetch: hnFetch() });
     const acts = createActivities(deps);
+    const { summarizeStory, checkSummary, discardSummary, ...newsroomActivities } = acts;
     const newsroom = await Worker.create({
       connection: env.nativeConnection,
       taskQueue: 'newsroom',
       workflowsPath: WORKFLOWS_PATH,
       plugins: [aiSdkTestPlugin()],
-      activities: {
-        ...acts,
-        discardHackerNewsArticle: async () => {
-          throw new Error('discard down');
-        },
-      },
+      activities: newsroomActivities,
     });
     const llmWorker = await Worker.create({
       connection: env.nativeConnection,
       taskQueue: 'llm',
       activities: {
-        summarizeStory: acts.summarizeStory,
-        checkSummary: acts.checkSummary,
-        discardSummary: acts.discardSummary,
+        summarizeStory,
+        checkSummary,
+        discardSummary,
         checkHackerNewsArticle: async () => {
           throw new Error('model unavailable');
         },
@@ -216,16 +238,22 @@ describe('dailyEditionWorkflow Hacker News filter (Step 10)', () => {
     });
     const runs = Promise.all([newsroom.run(), llmWorker.run()]);
     try {
-      const handle = await env.client.workflow.start(dailyEditionWorkflow, {
+      const result = await env.client.workflow.execute(dailyEditionWorkflow, {
         taskQueue: 'newsroom',
-        workflowId: 'edition-hackernews-discard-failed-test',
+        workflowId: 'edition-hackernews-all-checks-fail-test',
         args: [{ editionDate: '2026-11-22' }],
       });
-      // The workflow must reach FAILED: a plain Error here would be a
-      // workflow task failure retried forever, leaving the edition RUNNING.
-      await expect(handle.result()).rejects.toThrow('Workflow execution failed');
-      const desc = await handle.describe();
-      expect(desc.status.name).toBe('FAILED');
+      // The edition completes and publishes (on the other sources' stories).
+      expect(result.stage).toBe('published');
+      // Both HN articles are still in the database, verdictless…
+      const articles = deps.db.select().from(schema.articles).all();
+      expect(articles.some((a) => a.title.includes('Anthropic'))).toBe(true);
+      expect(articles.some((a) => a.title.includes('hiking'))).toBe(true);
+      expect(deps.db.select().from(schema.hnVerdicts).all()).toHaveLength(0);
+      // …and neither was clustered into a story.
+      const hnIds = new Set(articles.filter((a) => a.sourceId === 'hackernews').map((a) => a.id));
+      const links = deps.db.select().from(schema.storyArticles).all();
+      expect(links.some((l) => hnIds.has(l.articleId))).toBe(false);
     } finally {
       newsroom.shutdown();
       llmWorker.shutdown();

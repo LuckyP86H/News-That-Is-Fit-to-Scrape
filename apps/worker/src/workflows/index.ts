@@ -53,7 +53,6 @@ const io = proxyActivities<
     | 'publishEdition'
     | 'markEditionRejected'
     | 'listHackerNewsArticleIds'
-    | 'discardHackerNewsArticle'
   >
 >({
   taskQueue: 'newsroom',
@@ -291,35 +290,18 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
   // gates: histories recorded before this deploy (the Step 4 fixture above
   // all) contain no such commands, so the old branch — straight to
   // clustering — must remain what those histories replay. New runs record
-  // the marker, list the un-clustered HN candidates, and run the llm
-  // queue's yes/no relevance check on each. The gate's semantics are exact:
-  // a completed check's verdict rules (the check itself deletes non-AI
-  // articles); a check that fails outright — retries exhausted — is
-  // treated as a 'no': the workflow discards that article itself, so an
-  // unchecked HN article can never reach clustering, and one flaky check
-  // never fails the edition.
+  // the marker, list the HN candidates that have no verdict yet, and run
+  // the llm queue's yes/no relevance check on each. The verdict mechanism
+  // (the verdicts redesign): a completed check records its verdict in
+  // `hn_verdicts` and deletes nothing; `clusterStories` admits an HN-owned
+  // article only on a 'yes' verdict, and first-party articles are never
+  // gated. A check that fails outright — retries exhausted — therefore
+  // needs no workflow-level handling: the article stays verdictless, hence
+  // unclusterable in this edition, and is a candidate again in the next
+  // one. The edition proceeds either way; no check outcome can fail it.
   if (patched('hackernews-filter')) {
     const hnCandidateIds = await io.listHackerNewsArticleIds();
-    const settled = await Promise.allSettled(
-      hnCandidateIds.map((articleId) => llm.checkHackerNewsArticle({ articleId })),
-    );
-    const failedIds = hnCandidateIds.filter((_, i) => settled[i]?.status === 'rejected');
-    const discarded = await Promise.allSettled(
-      failedIds.map((articleId) => io.discardHackerNewsArticle({ articleId })),
-    );
-    const discardFailedIds = failedIds.filter((_, i) => discarded[i]?.status === 'rejected');
-    if (discardFailedIds.length > 0) {
-      // ApplicationFailure, not a plain Error: a plain error thrown from a
-      // workflow is a workflow task failure that retries forever (see the
-      // storyWorkflow note above), which would wedge the edition — and, under
-      // the schedule's overlap SKIP policy, every following morning's edition
-      // too. Failing the execution is the intended end state: an unchecked
-      // article must not reach clustering, and a failed edition is visible.
-      throw ApplicationFailure.nonRetryable(
-        `Failed to discard ${discardFailedIds.length} Hacker News article(s) after a failed relevance check: ${discardFailedIds.join(', ')}`,
-        'HackerNewsDiscardFailed',
-      );
-    }
+    await Promise.allSettled(hnCandidateIds.map((articleId) => llm.checkHackerNewsArticle({ articleId })));
   }
 
   state.stage = 'clustering';

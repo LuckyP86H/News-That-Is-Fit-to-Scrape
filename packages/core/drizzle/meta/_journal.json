@@ -22,6 +22,13 @@
       "when": 1795552976406,
       "tag": "0002_oval_tombstone",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1795676370787,
+      "tag": "0003_long_slipstream",
+      "breakpoints": true
     }
   ]
 }

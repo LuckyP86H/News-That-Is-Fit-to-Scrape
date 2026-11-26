@@ -82,6 +82,20 @@ export const editions = sqliteTable('editions', {
   updatedAt: text().notNull().default(now),
 });
 
+/**
+ * Step 10 (verdicts redesign): the recorded relevance verdict of one Hacker
+ * News candidate, keyed by canonical URL. The check writes a row for every
+ * verdict and deletes nothing: a 'no'/'ambiguous' row is what stops a
+ * rejected item being re-checked on every later edition, and clustering —
+ * not the check — decides what a verdict means (only HN-owned articles with
+ * a 'yes' row may be grouped; first-party articles are never gated by it).
+ */
+export const hnVerdicts = sqliteTable('hn_verdicts', {
+  canonicalUrl: text().primaryKey(),
+  verdict: text({ enum: ['yes', 'no', 'ambiguous'] }).notNull(),
+  checkedAt: text().notNull().default(now),
+});
+
 export const llmCalls = sqliteTable('llm_calls', {
   id: integer().primaryKey({ autoIncrement: true }),
   storyId: integer().references(() => stories.id),

@@ -111,7 +111,10 @@ test('replays a storyWorkflow child history (story-workflow-check-failed-twice)'
     readFileSync(new URL('./histories/story-workflow-check-failed-twice.json', import.meta.url), 'utf8'),
   );
   await Worker.runReplayHistory(
-    { workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)) },
+    {
+      workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)),
+      plugins: [aiSdkTestPlugin()],
+    },
     history,
     'story-1',
   );
