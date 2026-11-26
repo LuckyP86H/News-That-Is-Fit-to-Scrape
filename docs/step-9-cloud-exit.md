@@ -217,12 +217,37 @@ temporal workflow list --profile cloud --query 'ExecutionStatus = "Running"'
 1. Make sure the local dev-server LaunchAgent is loaded again (the
    signup runbook allowed unloading it during the Cloud window), so the
    persistent server from Step 6 is running with its `--db-filename`
-   database.
-2. Point the worker and console back: set `TEMPORAL_PROFILE=local` in
+   database. If it was unloaded during the Cloud window:
+
+   ```sh
+   launchctl load ~/Library/LaunchAgents/com.newsroom.temporal-server.plist
+   ```
+
+2. Clear the environment overrides first. `TEMPORAL_ADDRESS`,
+   `TEMPORAL_NAMESPACE` and `TEMPORAL_API_KEY` override the profile
+   file (the profile tests pin this precedence), so check for all three
+   and clear them wherever they may be set — the worker LaunchAgent's
+   `EnvironmentVariables`
+   (`~/Library/LaunchAgents/com.newsroom.worker.plist`), the shell that
+   runs the console, and the operator shell running these commands —
+   *before* the proof below. Afterwards only `TEMPORAL_PROFILE` should
+   be set; `env | grep ^TEMPORAL_` is the check. (Step 8's removal of
+   the API key from the profile file is a different thing and still
+   happens at the end.)
+3. Point the worker and console back: set `TEMPORAL_PROFILE=local` in
    the installed worker LaunchAgent
    (`~/Library/LaunchAgents/com.newsroom.worker.plist`) and in the shell
-   that runs the console, then reload the worker agent.
-3. Recreate / unpause the local schedule (the script is idempotent; if
+   that runs the console, then reload the worker agent:
+
+   ```sh
+   launchctl unload ~/Library/LaunchAgents/com.newsroom.worker.plist
+   launchctl load ~/Library/LaunchAgents/com.newsroom.worker.plist
+   ```
+
+   The console process must also be restarted — stopped and started
+   again in the cleared shell — so it picks up the cleared environment
+   and the `local` profile.
+4. Recreate / unpause the local schedule (the script is idempotent; if
    the schedule still exists from before the cutover, the update also
    unpauses it — rehearsed, and pinned by
    `apps/worker/test/schedule-upsert.test.ts`):
@@ -237,21 +262,31 @@ temporal workflow list --profile cloud --query 'ExecutionStatus = "Running"'
    local --schedule-id daily-edition --unpause` does the unpause alone;
    it was rehearsed too — but the upsert also re-pins the spec, so it is
    the recommended single step.)
-4. Run one manual edition locally:
+5. Run one manual edition locally:
 
    ```sh
    TEMPORAL_PROFILE=local pnpm --filter @newsroom/worker start-edition
    ```
 
-   Expect it to complete and its file to land in `.data/published/` as
-   usual. Local editions are now flowing again; the Cloud side is idle
-   and paused.
+   Verify it explicitly: `temporal workflow describe --profile local
+   --workflow-id edition-<date>` shows the run `Completed`, and the
+   edition file is present in `.data/published/`. Local editions are
+   now flowing again; the Cloud side is idle and paused.
+
+   **Gate:** do not proceed to the deletion steps (4 and 6) until the
+   first post-return scheduled local edition — the next 06:30
+   `daily-edition` run after the switch-back — has completed and
+   published locally. Check via `temporal schedule describe --profile
+   local --schedule-id daily-edition`, the local workflow list, and
+   `.data/published/`.
 
 ### 4. The next day, delete the namespace
 
 *(Cloud UI — not executable before signup.)* Wait until the day after
 step 3 (this is why steps 1–3 start by day 79 — deletion lands on day
-80 at the latest), re-run step 2's `ExecutionStatus = "Running"` query one last
+80 at the latest), and only when step 3's gate holds — the first
+post-return scheduled local edition has completed and published
+locally — re-run step 2's `ExecutionStatus = "Running"` query one last
 time (it must still print nothing), then in the Cloud UI: open the
 namespace → **Edit → Delete Namespace**, and type `DELETE` to confirm.
 
