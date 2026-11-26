@@ -20,7 +20,11 @@ counted from a signup day that has not happened.
    the only option that costs anything; it is never the default.
 3. For Options A and B, the work happens inside days 75–80, so the
    account is deleted at least 10 days before the credit expires
-   (plan Step 9, Verify).
+   (plan Step 9, Verify). Steps 1–3 must start by day 79 at the
+   latest, because step 4 falls the day after step 3 — a day-80 start
+   puts namespace deletion on day 81 and misses the Verify
+   requirement; day 80 is the deletion deadline, not a safe start
+   date.
 
 ## What already works, and why exit day needs no new code
 
@@ -246,7 +250,8 @@ temporal workflow list --profile cloud --query 'ExecutionStatus = "Running"'
 ### 4. The next day, delete the namespace
 
 *(Cloud UI — not executable before signup.)* Wait until the day after
-step 3, re-run step 2's `ExecutionStatus = "Running"` query one last
+step 3 (this is why steps 1–3 start by day 79 — deletion lands on day
+80 at the latest), re-run step 2's `ExecutionStatus = "Running"` query one last
 time (it must still print nothing), then in the Cloud UI: open the
 namespace → **Edit → Delete Namespace**, and type `DELETE` to confirm.
 
@@ -311,7 +316,7 @@ confirmation matters.
 
 ## Option B: shut the project down
 
-Do Option A's steps **1, 2, 4, 5, 6, 7, 8, 9** — pause and set retention to 1 day, drain, delete the namespace, the Billing checks, delete the account, the ticket, remove the cloud profile, the day-90 card check — skipping step 3 (there is no switch back). Then, locally:
+Do Option A's steps **1, 2, 4, 5, 6, 7, 8, 9** — pause and set retention to 1 day, drain, delete the namespace, the Billing checks, delete the account, the ticket, remove the cloud profile, the day-90 card check — skipping step 3 (there is no switch back; for Option B, step 4's "next day" is the day after the step-2 drain, since step 3 is skipped). Then, locally:
 
 - Unload the LaunchAgents so nothing restarts at login:
 
