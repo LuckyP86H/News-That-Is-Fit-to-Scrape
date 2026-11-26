@@ -1314,8 +1314,8 @@ Results, from the run logs:
 
 | Check | Result |
 | --- | --- |
-| New tests: `hackernews.test.ts` (13), `hackernews-workflow.test.ts` (2), `news-desk.test.ts` (2), `deep-dive.test.ts` (2) | 19 passed |
-| Full suite, local frame (`createLocal` swap, reverted before commit; CI arbitrates the committed time-skipping frame) | 148 passed, 1 skipped (the opt-in live test), 0 failed |
+| New tests: `hackernews.test.ts` (14), `hackernews-workflow.test.ts` (2), `news-desk.test.ts` (3), `deep-dive.test.ts` (3) | 22 passed |
+| Full suite, local frame (`createLocal` swap, reverted before commit; CI arbitrates the committed time-skipping frame) | 151 passed, 1 skipped (the opt-in live test), 0 failed |
 | Replay suite (Step 4–8 histories through the new code) | 5 passed |
 | Typecheck (root + all packages) | exit 0 |
 | Biome on every touched path | clean |
