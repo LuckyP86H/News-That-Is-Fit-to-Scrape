@@ -156,17 +156,38 @@ temporal workflow list --profile cloud --query 'ExecutionStatus = "Running"'
 ```
 
 - If it prints nothing, the namespace is already drained.
-- Otherwise, for each listed execution, either wait for it to finish
-  (an edition takes minutes; check again with `workflow list`, or
-  `temporal workflow describe --profile cloud --workflow-id <id>`), or
-  terminate it — a namespace can only be deleted once every workflow
-  is closed:
+- Otherwise the namespace drains by its **parent runs only**. An
+  edition runs as one `dailyEditionWorkflow` parent with one
+  `story-*` child per story underneath it, and the children appear
+  in the list too. The parents are the runs whose IDs name an
+  edition: a manual run is `edition-<date>`; a schedule-started run
+  carries a server-generated, schedule-prefixed ID (for example
+  `daily-edition-workflow-<start-time>`).
+
+  **Never terminate a `story-*` execution individually.** The
+  children run with parent-close policy `TERMINATE`, and the parent
+  awaits them with `Promise.allSettled` — so to the parent, a
+  terminated child looks like any other failed story: it carries on
+  without that story and can render and publish a *partial* edition,
+  instead of the edition stopping. Closing children one by one does
+  not drain an edition; it silently edits one.
+
+  For each parent, either wait for it to finish (an edition takes
+  minutes; check again with `workflow list`, or
+  `temporal workflow describe --profile cloud --workflow-id <id>`),
+  or terminate the parent itself — a namespace can only be deleted
+  once every workflow is closed:
 
   ```sh
-  temporal workflow terminate --profile cloud --workflow-id <id> \
+  temporal workflow terminate --profile cloud --workflow-id <parent-id> \
     --reason "Step 9 exit: draining the namespace before deletion"
   ```
 
+  Terminating the parent closes its `story-*` children with it,
+  through the parent-close policy; that is the only way a child is
+  ever closed in this step. If an entry's kind is not obvious from
+  its ID, `workflow describe` shows its workflow type — do not
+  terminate anything until you know it is a `dailyEditionWorkflow`.
 - Re-run the `ExecutionStatus = "Running"` query until it prints
   nothing. (`schedule describe`'s `RunningWorkflows` field should also
   read `[]`.) Only then move on. All commands in this step were
