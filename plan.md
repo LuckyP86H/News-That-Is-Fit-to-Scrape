@@ -1716,7 +1716,7 @@ The owner may widen the app's goals after Phase One. They aren't defined yet, so
 - The **full Karpathy OPML corpus** (about 100 Hacker News-popular blogs — the list DailyBit draws its 92 blogs from) as a source pool. Most of it is general tech writing, not AI news, so adopting it changes the edition's character from "AI news" to "tech reading", and needs an AI-relevance filter or a curation pass first. That is an editorial decision for the owner, not just a longer source list.
 - A NestJS service, if a real API boundary ever appears (for example, a public API for the editions). Deliberately left out today (Section 2.1).
 - Bringing back the 2019 app's "save" and "notes" features.
-- Hacker News as a source.
+- Hacker News as a source. **Built in Step 10** (the eighth source, behind the "is this about AI?" relevance check).
 
 **Decisions to revisit when goals are defined:**
 

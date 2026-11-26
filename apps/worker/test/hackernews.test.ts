@@ -130,6 +130,30 @@ describe('fetchFeed for Hacker News', () => {
       .map((a) => a.id);
     expect([...ids].sort()).toEqual([...hnIds].sort());
   });
+
+  test('listHackerNewsArticleIds drops candidates older than the clustering window', async () => {
+    const deps = testDeps();
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const stale = deps.db
+      .insert(schema.articles)
+      .values({
+        sourceId: 'hackernews',
+        canonicalUrl: 'https://example.com/stale-hn-story',
+        title: 'Stale HN story',
+        excerpt: 'Kept by an earlier check, never clustered.',
+        publishedAt: NOW.toISOString(),
+        // First seen 48 hours before NOW: outside clusterStories' 36-hour
+        // candidate window, so it must not be re-checked.
+        firstSeenAt: new Date(NOW.getTime() - 48 * 3_600_000).toISOString(),
+      })
+      .returning({ id: schema.articles.id })
+      .get();
+    await acts.fetchFeed({ sourceId: 'hackernews' });
+    const ids = await acts.listHackerNewsArticleIds();
+    expect(ids).toHaveLength(3);
+    expect(ids).not.toContain(stale.id);
+  });
 });
 
 function seedCandidate(deps: ReturnType<typeof testDeps>, title: string): number {

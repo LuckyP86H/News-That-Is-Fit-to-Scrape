@@ -239,9 +239,11 @@ export type DeepDiveState =
 /**
  * Starts a deep dive for one story (Step 10). The workflow type is named by
  * string, as `startEdition` does for the edition workflow — the console must
- * not import worker code. Re-clicking while a dive runs (or after it
- * finished) is refused by Temporal's workflow-ID rule and reported, not
- * treated as an error worth hiding.
+ * not import worker code. Re-clicking while a dive runs is refused by
+ * Temporal's workflow-ID rule and reported, not treated as an error worth
+ * hiding; after a dive has finished, clicking again starts a fresh run
+ * (the default reuse policy allows a closed workflow's ID) and the new
+ * briefing replaces the stored one when it completes.
  */
 export async function startDeepDive(storyId: number): Promise<ActionOutcome> {
   try {

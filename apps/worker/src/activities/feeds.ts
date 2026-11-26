@@ -1,9 +1,10 @@
 import { canonicalizeUrl, hackerNewsItemUrl, SOURCES } from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
 import { ApplicationFailure } from '@temporalio/activity';
-import { and, eq, isNull, notInArray } from 'drizzle-orm';
+import { and, eq, gte, isNull, notInArray } from 'drizzle-orm';
 import { parseFeed } from 'feedsmith';
 import { type ActivityDeps, USER_AGENT } from './deps.ts';
+import { CANDIDATE_WINDOW_HOURS } from './stories.ts';
 
 export interface FeedItem {
   url: string;
@@ -328,14 +329,25 @@ export function feedActivities(deps: ActivityDeps) {
      * IDs of Hacker News candidate articles that are not in any story yet
      * (Step 10). The edition workflow runs the llm relevance check on each of
      * these before clustering; the check deletes the non-AI ones, so what
-     * remains is exactly what `clusterStories` may group.
+     * remains is exactly what `clusterStories` may group. The list uses the
+     * same first-seen window as clustering: an HN article kept by an earlier
+     * check but never grouped (for example, crowded out by the story cap)
+     * stops being a candidate once clustering would no longer consider it,
+     * instead of being re-checked on every later edition forever.
      */
     async listHackerNewsArticleIds(): Promise<number[]> {
+      const since = new Date(deps.now().getTime() - CANDIDATE_WINDOW_HOURS * 3_600_000).toISOString();
       return db
         .select({ id: schema.articles.id })
         .from(schema.articles)
         .leftJoin(schema.storyArticles, eq(schema.storyArticles.articleId, schema.articles.id))
-        .where(and(eq(schema.articles.sourceId, 'hackernews'), isNull(schema.storyArticles.articleId)))
+        .where(
+          and(
+            eq(schema.articles.sourceId, 'hackernews'),
+            isNull(schema.storyArticles.articleId),
+            gte(schema.articles.firstSeenAt, since),
+          ),
+        )
         .all()
         .map((r) => r.id);
     },

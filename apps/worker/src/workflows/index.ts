@@ -483,7 +483,10 @@ export async function newsDeskWorkflow(input: NewsDeskInput = {}): Promise<void>
       }
       state.lastScanMatches = found.length;
     }
-    if (state.eventsHandled >= threshold) {
+    // A scan signal that arrived while the scan above was running sets
+    // scanRequested again; it must run before continue-as-new, because the
+    // pending flag is workflow-local and would be lost across the handoff.
+    if (state.eventsHandled >= threshold && !scanRequested) {
       await continueAsNew<typeof newsDeskWorkflow>({
         continueAfterEvents: threshold,
         state: { ...state, eventsHandled: 0, generation: state.generation + 1 },

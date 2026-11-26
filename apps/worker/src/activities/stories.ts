@@ -4,7 +4,8 @@ import { and, asc, eq, gte, isNull } from 'drizzle-orm';
 import type { ActivityDeps } from './deps.ts';
 
 export const MAX_STORIES_PER_EDITION = 20;
-const CANDIDATE_WINDOW_HOURS = 36;
+/** How far back (by first-seen time) an un-clustered article can still be grouped into an edition. */
+export const CANDIDATE_WINDOW_HOURS = 36;
 
 export function storyActivities(deps: ActivityDeps) {
   const { db } = deps;

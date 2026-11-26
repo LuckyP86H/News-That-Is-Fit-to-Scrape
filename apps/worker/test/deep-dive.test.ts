@@ -76,6 +76,61 @@ function scriptedModel(): MockLanguageModelV4 {
   });
 }
 
+/** Like scriptedModel, but the first fetch asks for a URL that is not one of the story's sources. */
+function scriptedModelWithBadUrlFirst(): MockLanguageModelV4 {
+  let call = 0;
+  return new MockLanguageModelV4({
+    modelId: 'mock-model',
+    doGenerate: async () => {
+      call++;
+      if (call === 1) {
+        return {
+          content: [
+            {
+              type: 'tool-call' as const,
+              toolCallId: 'call-bad',
+              toolName: 'fetchArticlePage',
+              input: JSON.stringify({ url: 'https://example.com/not-a-source' }),
+            },
+          ],
+          finishReason: { unified: 'tool-calls' as const, raw: undefined },
+          usage,
+          warnings: [],
+        };
+      }
+      if (call === 2) {
+        return {
+          content: [
+            {
+              type: 'tool-call' as const,
+              toolCallId: 'call-1',
+              toolName: 'fetchArticlePage',
+              input: JSON.stringify({ url: 'https://example.com/nvidia-revenue' }),
+            },
+          ],
+          finishReason: { unified: 'tool-calls' as const, raw: undefined },
+          usage,
+          warnings: [],
+        };
+      }
+      if (call === 3) {
+        return {
+          content: [{ type: 'tool-call' as const, toolCallId: 'call-2', toolName: 'findRelatedStories', input: '{}' }],
+          finishReason: { unified: 'tool-calls' as const, raw: undefined },
+          usage,
+          warnings: [],
+        };
+      }
+      return {
+        content: [{ type: 'text' as const, text: 'Briefing: Nvidia revenue, in context.' }],
+        finishReason: { unified: 'stop' as const, raw: undefined },
+        usage,
+        warnings: [],
+      };
+    },
+  });
+}
+
 /** Seeds one story with a summary and a related story, all in one published edition. */
 function seedStories(deps: ReturnType<typeof testDeps>): number {
   const mk = (headline: string, url: string) => {
@@ -215,6 +270,69 @@ describe('deepDiveWorkflow (Step 10)', () => {
       expect(existsSync(result.path)).toBe(true);
       expect(readFileSync(result.path, 'utf8')).toBe('Briefing: Nvidia revenue, in context.');
       expect(result.path).toBe(join(deps.dataDir, 'deep-dives', `story-${storyId}.md`));
+    } finally {
+      newsroom.shutdown();
+      llmWorker.shutdown();
+      await runs;
+    }
+  });
+
+  test('a fetch for a non-source URL is refused in workflow code and never reaches the activity', async () => {
+    const deps = testDeps({
+      fetch: (async (input: string | URL | Request) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url === 'https://example.com/nvidia-revenue') {
+          return new Response('<html><body><p>Nvidia said revenue reached a record.</p></body></html>', {
+            status: 200,
+            headers: { 'content-type': 'text/html' },
+          });
+        }
+        return new Response('not found', { status: 404 });
+      }) as typeof fetch,
+    });
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const storyId = seedStories(deps);
+
+    const toolCallsSeen: string[] = [];
+    const { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, ...newsroomActivities } = acts;
+    const spied = {
+      ...newsroomActivities,
+      fetchArticlePage: async (input: { url: string }) => {
+        toolCallsSeen.push('fetchArticlePage');
+        return acts.fetchArticlePage(input);
+      },
+      findRelatedStories: async (input: { storyId: number }) => {
+        toolCallsSeen.push('findRelatedStories');
+        return acts.findRelatedStories(input);
+      },
+    };
+    const provider = customProvider({ languageModels: { 'mock-model': scriptedModelWithBadUrlFirst() } });
+    const newsroom = await Worker.create({
+      connection: env.nativeConnection,
+      taskQueue: 'newsroom',
+      workflowsPath: WORKFLOWS_PATH,
+      activities: spied,
+      plugins: [new AiSdkPlugin({ modelProvider: provider })],
+    });
+    const llmWorker = await Worker.create({
+      connection: env.nativeConnection,
+      taskQueue: 'llm',
+      activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle },
+      maxConcurrentActivityTaskExecutions: 1,
+    });
+    const runs = Promise.all([newsroom.run(), llmWorker.run()]);
+    try {
+      const result = await env.client.workflow.execute(deepDiveWorkflow, {
+        taskQueue: 'newsroom',
+        workflowId: 'deep-dive-bad-url-test',
+        args: [{ storyId, modelId: 'mock-model' }],
+      });
+      expect(result.stage).toBe('done');
+      // The model asked for the bad URL first, but only the real source
+      // fetch and the related-stories lookup reached activities.
+      expect(result.toolCalls).toEqual(['fetchArticlePage', 'fetchArticlePage', 'findRelatedStories']);
+      expect(toolCallsSeen).toEqual(['fetchArticlePage', 'findRelatedStories']);
     } finally {
       newsroom.shutdown();
       llmWorker.shutdown();

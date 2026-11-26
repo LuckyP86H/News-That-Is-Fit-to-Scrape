@@ -44,6 +44,7 @@ export async function deepDiveWorkflow(input: DeepDiveInput): Promise<DeepDiveRe
 
   const story = await research.getStoryForDeepDive({ storyId: input.storyId });
   progress.stage = 'researching';
+  const sourceUrls = new Set(story.sources.map((s) => s.url));
 
   const result = await generateText({
     model: temporalProvider.languageModel(input.modelId ?? 'newsroom-qwen'),
@@ -61,6 +62,16 @@ export async function deepDiveWorkflow(input: DeepDiveInput): Promise<DeepDiveRe
         inputSchema: z.object({ url: z.string().describe('The article URL to fetch') }),
         execute: async ({ url }) => {
           progress.toolCalls.push('fetchArticlePage');
+          // The model chooses the URL, so keep the tool inside the story's
+          // own sources: fetched page text (or a hallucinated link) must not
+          // steer the agent to arbitrary URLs. A refusal is returned in-band
+          // so the model can pick a real source on its next step.
+          if (!sourceUrls.has(url)) {
+            return {
+              url,
+              text: `Not fetched: ${url} is not one of this story's source URLs. Fetch one of: ${[...sourceUrls].join(', ') || '(none)'}`,
+            };
+          }
           return research.fetchArticlePage({ url });
         },
       }),

@@ -123,10 +123,21 @@ describe('newsDeskWorkflow', () => {
     try {
       const pollState = async (pred: (s: NewsDeskState) => boolean) => {
         const deadline = Date.now() + 30_000;
+        let last: NewsDeskState | undefined;
         for (;;) {
-          const s = await handle.query(newsDeskQuery);
-          if (pred(s)) return s;
-          if (Date.now() > deadline) throw new Error(`Timed out waiting for desk state; last: ${JSON.stringify(s)}`);
+          // A query issued while continue-as-new is in flight can stay
+          // unresolved in the time-skipping test server; race each query
+          // against a short timeout and retry instead of awaiting one
+          // query forever.
+          const s = await Promise.race([
+            handle.query(newsDeskQuery).catch(() => undefined),
+            sleep(3_000).then(() => undefined),
+          ]);
+          if (s) {
+            last = s;
+            if (pred(s)) return s;
+          }
+          if (Date.now() > deadline) throw new Error(`Timed out waiting for desk state; last: ${JSON.stringify(last)}`);
           await sleep(25);
         }
       };
@@ -166,6 +177,86 @@ describe('newsDeskWorkflow', () => {
       await handle.signal(watchTopicSignal, { action: 'remove', topic: 'NVIDIA' });
       const afterRemove = await pollState((s) => !s.topics.includes('Nvidia'));
       expect(afterRemove.topics).toEqual(['bakery']);
+    } finally {
+      await handle.terminate().catch(() => {});
+      newsroom.shutdown();
+      llmWorker.shutdown();
+      await runs;
+    }
+  });
+
+  test('a scan requested while a scan is running runs before continue-as-new', async () => {
+    const deps = testDeps();
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const { nvidiaStory, bakeryStory } = seedEditions(deps);
+    const { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, ...newsroomActivities } = acts;
+    let firstScanStarted = false;
+    let scanCalls = 0;
+    const spied = {
+      ...newsroomActivities,
+      scanWatchedTopics: async (input: { topics: string[]; excludeStoryIds?: number[] }) => {
+        scanCalls++;
+        if (scanCalls === 1) {
+          firstScanStarted = true;
+          // Hold the first scan open so the signals below land while it runs.
+          await sleep(1_500);
+        }
+        return acts.scanWatchedTopics(input);
+      },
+    };
+    const newsroom = await Worker.create({
+      connection: env.nativeConnection,
+      taskQueue: 'newsroom',
+      workflowsPath: WORKFLOWS_PATH,
+      plugins: [aiSdkTestPlugin()],
+      activities: spied,
+    });
+    const llmWorker = await Worker.create({
+      connection: env.nativeConnection,
+      taskQueue: 'llm',
+      activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle },
+      maxConcurrentActivityTaskExecutions: 1,
+    });
+    const runs = Promise.all([newsroom.run(), llmWorker.run()]);
+    const handle = await env.client.workflow.start(newsDeskWorkflow, {
+      taskQueue: 'newsroom',
+      workflowId: 'news-desk-pending-scan-test',
+      args: [{ continueAfterEvents: 4 }],
+    });
+    try {
+      const pollState = async (pred: (s: NewsDeskState) => boolean) => {
+        const deadline = Date.now() + 30_000;
+        let last: NewsDeskState | undefined;
+        for (;;) {
+          const s = await Promise.race([
+            handle.query(newsDeskQuery).catch(() => undefined),
+            sleep(3_000).then(() => undefined),
+          ]);
+          if (s) {
+            last = s;
+            if (pred(s)) return s;
+          }
+          if (Date.now() > deadline) throw new Error(`Timed out waiting for desk state; last: ${JSON.stringify(last)}`);
+          await sleep(25);
+        }
+      };
+
+      await handle.signal(watchTopicSignal, { action: 'add', topic: 'Nvidia' });
+      await pollState((s) => s.topics.includes('Nvidia'));
+      await handle.signal(scanEditionsSignal);
+      while (!firstScanStarted) await sleep(25);
+      // Both signals land while the first scan (Nvidia only) is in flight;
+      // the second scan reaches the continue-as-new threshold.
+      await handle.signal(watchTopicSignal, { action: 'add', topic: 'bakery' });
+      await handle.signal(scanEditionsSignal);
+
+      // The pending scan runs before continue-as-new: the bakery match is
+      // already recorded when generation 1 starts.
+      const afterCan = await pollState((s) => s.generation === 1);
+      expect(afterCan.topics).toEqual(['Nvidia', 'bakery']);
+      expect(afterCan.matches.map((m) => m.storyId).sort()).toEqual([nvidiaStory, bakeryStory].sort());
+      expect(scanCalls).toBe(2);
     } finally {
       await handle.terminate().catch(() => {});
       newsroom.shutdown();
