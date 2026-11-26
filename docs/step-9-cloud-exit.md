@@ -24,7 +24,10 @@ counted from a signup day that has not happened.
    latest, because step 4 falls the day after step 3 — a day-80 start
    puts namespace deletion on day 81 and misses the Verify
    requirement; day 80 is the deletion deadline, not a safe start
-   date.
+   date. Steps 1–3 are one sitting's work and must also be finished
+   by the end of day 79, and steps 5–6 follow step 4 on the same day,
+   so the account itself is deleted on day 80 at the latest, as the
+   exit-day checklist requires.
 
 ## What already works, and why exit day needs no new code
 
@@ -249,7 +252,7 @@ reason step 1's retention change comes first.
    (`~/Library/LaunchAgents/com.newsroom.worker.plist`), the shell that
    runs the console, and the operator shell running these commands —
    *before* the proof below. Afterwards only `TEMPORAL_PROFILE` should
-   be set; `env | grep ^TEMPORAL_` is the check. (Step 8's removal of
+   be set; `env | grep ^TEMPORAL_` is the check. (step 8's removal of
    the API key from the profile file is a different thing and still
    happens at the end.)
 3. Point the worker and console back: set `TEMPORAL_PROFILE=local` in
