@@ -303,6 +303,10 @@ local --schedule-id daily-edition`, the local workflow list, and
 
 ### 4. The next day, delete the namespace
 
+Before you delete: confirm the operator holds Namespace Admin
+permission on the `newsroom` namespace, and confirm namespace deletion
+protection is off in the namespace settings.
+
 *(Cloud UI — not executable before signup.)* Wait until the day after
 step 3 (this is why steps 1–3 start by day 79 — deletion lands on day
 80 at the latest), and only when step 3's gate holds — the first
@@ -324,6 +328,8 @@ owed. If either shows a charge, that is what the step 7 ticket is for —
 note the details before opening it.
 
 ### 6. Delete the account
+
+Before deleting the account, confirm no other namespaces (scratch/test) remain on it.
 
 *(Cloud UI — not executable before signup.)* Billing → Plan →
 **Delete Account**. The docs say: "Permanently deleted accounts will
