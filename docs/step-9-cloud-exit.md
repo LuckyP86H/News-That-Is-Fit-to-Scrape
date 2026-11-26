@@ -381,7 +381,7 @@ confirmation matters.
 
 ## Option B: shut the project down
 
-Do Option A's steps **1, 2, 4, 5, 6, 7, 8, 9** — pause and set retention to 1 day, drain, delete the namespace, the Billing checks, delete the account, the ticket, remove the cloud profile, the day-90 card check — skipping step 3 (there is no switch back; for Option B, step 4's "next day" is the day after the step-2 drain, since step 3 is skipped). Then, locally:
+Do Option A's steps **1, 2, 4, 5, 6, 7, 8, 9** — pause and set retention to 1 day, drain, delete the namespace, the Billing checks, delete the account, the ticket, remove the cloud profile, the day-90 card check — skipping step 3 (there is no switch back; for Option B, step 4's "next day" is the day after the step-2 drain, since step 3 is skipped — and step 4's gate clause, the first post-return scheduled local edition, is Option A's proof and does not apply). Then, locally:
 
 - Unload the LaunchAgents so nothing restarts at login:
 
