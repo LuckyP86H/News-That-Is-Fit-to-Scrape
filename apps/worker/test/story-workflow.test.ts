@@ -163,4 +163,32 @@ describe('storyWorkflow self-check (Step 8)', () => {
     expect(result.storyCount).toBe(2);
     expect(deps.db.select().from(schema.summaries).all()).toHaveLength(2);
   });
+
+  test('check activity keeps failing: story is skipped (fail closed), edition still publishes', async () => {
+    // The summarize succeeds but every self-check call throws (model down for
+    // check prompts). The story must not publish with an unchecked summary:
+    // the child discards it before failing.
+    const summary = mockModel(GOOD_SUMMARY);
+    const checkPass = mockModel(CHECK_OK);
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) => {
+        const prompt = JSON.stringify(options.prompt);
+        if (prompt.includes('fact-checker')) {
+          if (prompt.includes('killer robots')) throw new Error('checker is down');
+          return checkPass.doStream(options);
+        }
+        return summary.doStream(options);
+      },
+    });
+    const deps = testDeps({ fetch: vergeOnlyFetch(), model });
+
+    const result = await runEdition(deps, 'story-workflow-test-check-down');
+
+    expect(result.stage).toBe('published');
+    expect(result.storiesTotal).toBe(3);
+    expect(result.storiesDone).toBe(2);
+    expect(result.storyCount).toBe(2);
+    expect(deps.db.select().from(schema.summaries).all()).toHaveLength(2);
+  });
 });

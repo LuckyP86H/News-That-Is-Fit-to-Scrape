@@ -54,7 +54,9 @@ test('replays the render-v2 edition history (edition-2026-11-23-render-v2)', asy
 // children. 20 children were initiated, 19 completed and 1 failed (story-7's
 // summary failed the self-check twice and the story was skipped; the edition
 // still published 19/20). The history records both patch markers. Replaying
-// it replays the child workflows from their own recorded histories too.
+// the parent pins the child-start commands; the children's own command
+// shapes are pinned by the storyWorkflow fixture below (a parent history
+// does not contain its children's histories).
 test('replays the child-workflow edition history (edition-2026-11-21-child-workflows)', async () => {
   const history: unknown = JSON.parse(
     readFileSync(new URL('./histories/edition-2026-11-21-child-workflows.json', import.meta.url), 'utf8'),
@@ -79,5 +81,22 @@ test('replays the final-code edition history (edition-2026-11-20-final)', async 
     { workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)) },
     history,
     'edition-2026-11-20',
+  );
+});
+
+// Step 8 (review fix round): one `storyWorkflow` child's own history — the
+// fail-twice path (summarize, check, re-summarize with feedback, check,
+// discard, fail). Recorded from a local test-environment run of the shipped
+// code with the mock model (the proof editions' child histories live only
+// on the dev server); it pins the child's command shape so a later change
+// to storyWorkflow cannot silently break replay of in-flight children.
+test('replays a storyWorkflow child history (story-workflow-check-failed-twice)', async () => {
+  const history: unknown = JSON.parse(
+    readFileSync(new URL('./histories/story-workflow-check-failed-twice.json', import.meta.url), 'utf8'),
+  );
+  await Worker.runReplayHistory(
+    { workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)) },
+    history,
+    'story-1',
   );
 });

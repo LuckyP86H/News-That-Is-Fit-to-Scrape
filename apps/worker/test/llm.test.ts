@@ -127,6 +127,29 @@ describe('checkSummary (Step 8 self-check)', () => {
     expect(deps.db.select().from(schema.llmCalls).all()).toHaveLength(0);
   });
 
+  test('an inconsistent verdict (ok=true with problems listed) is rejected, not returned', async () => {
+    const summary = mockModel(GOOD_SUMMARY);
+    const checkBad = mockModel(JSON.stringify({ ok: true, problems: ['invented: a $10B revenue figure'] }));
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) =>
+        JSON.stringify(options.prompt).includes('fact-checker')
+          ? checkBad.doStream(options)
+          : summary.doStream(options),
+    });
+    const deps = testDeps({ model });
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const storyId = seedStory(deps);
+    const env = new MockActivityEnvironment();
+    await env.run(acts.summarizeStory, { storyId });
+
+    // SummaryCheck requires ok=true exactly when problems is empty; the
+    // inconsistent verdict fails the activity (so it retries) instead of
+    // publishing a summary the checker flagged.
+    await expect(env.run(acts.checkSummary, { storyId })).rejects.toThrow();
+  });
+
   test('discardSummary removes the stored summary (the child\u2019s skip path)', async () => {
     const deps = testDeps();
     const acts = createActivities(deps);

@@ -86,29 +86,45 @@ export interface StoryWorkflowResult {
  */
 export async function storyWorkflow(input: StoryWorkflowInput): Promise<StoryWorkflowResult> {
   const promptVersion = input.promptVersion ?? PROMPT_VERSION;
-  await llm.summarizeStory({ storyId: input.storyId, promptVersion });
-  let verdict = await llm.checkSummary({ storyId: input.storyId, promptVersion });
-  if (!verdict.ok) {
-    const feedback = verdict.problems.map((p) => `- ${p}`).join('\n');
-    await llm.summarizeStory({ storyId: input.storyId, promptVersion, feedback });
-    verdict = await llm.checkSummary({ storyId: input.storyId, promptVersion });
+  try {
+    await llm.summarizeStory({ storyId: input.storyId, promptVersion });
+    let verdict = await llm.checkSummary({ storyId: input.storyId, promptVersion });
     if (!verdict.ok) {
-      // The story is skipped: discard the rejected summary so the renderer
-      // leaves the story out, then fail the child — the parent records the
-      // failure and the edition still publishes without this story.
-      // ApplicationFailure, not a plain Error: in the TypeScript SDK a plain
-      // error thrown from a workflow is an unhandled worker failure and the
-      // workflow task retries forever (proven live in this step's proof run:
-      // story-4 looped WorkflowTaskFailed until this was changed); an
-      // ApplicationFailure completes the child as failed, as intended.
-      await llm.discardSummary({ storyId: input.storyId, promptVersion });
-      throw ApplicationFailure.nonRetryable(
-        `story ${input.storyId}: summary failed the fact check twice: ${verdict.problems.join('; ')}`,
-        'SummaryCheckFailed',
-      );
+      const feedback = verdict.problems.map((p) => `- ${p}`).join('\n');
+      await llm.summarizeStory({ storyId: input.storyId, promptVersion, feedback });
+      verdict = await llm.checkSummary({ storyId: input.storyId, promptVersion });
+      if (!verdict.ok) {
+        // The story is skipped: fail the child — the catch below discards the
+        // rejected summary so the renderer leaves the story out, the parent
+        // records the failure, and the edition still publishes without it.
+        // ApplicationFailure, not a plain Error: in the TypeScript SDK a plain
+        // error thrown from a workflow is an unhandled worker failure and the
+        // workflow task retries forever (proven live in this step's proof run:
+        // story-4 looped WorkflowTaskFailed until this was changed); an
+        // ApplicationFailure completes the child as failed, as intended.
+        throw ApplicationFailure.nonRetryable(
+          `story ${input.storyId}: summary failed the fact check twice: ${verdict.problems.join('; ')}`,
+          'SummaryCheckFailed',
+        );
+      }
     }
+    return { storyId: input.storyId };
+  } catch (err) {
+    // Fail closed on every failure path, not just the double-check-failure
+    // one: if summarize or check throws after its retries (model down, an
+    // unparseable verdict), a stored summary may exist that never passed the
+    // check — discard it so the renderer leaves the story out, exactly like
+    // a story whose summarize kept failing before Step 8. The discard is
+    // best-effort (its own retries run first); the original failure is what
+    // fails the child.
+    try {
+      await llm.discardSummary({ storyId: input.storyId, promptVersion });
+    } catch {
+      // Nothing better is available from inside the child; the parent still
+      // records the child as failed.
+    }
+    throw err;
   }
-  return { storyId: input.storyId };
 }
 
 /**
