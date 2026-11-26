@@ -212,6 +212,16 @@ temporal workflow list --profile cloud --query 'ExecutionStatus = "Running"'
   read `[]`.) Only then move on. All commands in this step were
   rehearsed (see above).
 
+If a `newsDeskWorkflow` run (the Step 10 news desk) exists by exit
+day, it is the exception to the wait-or-terminate-parents rule above:
+the desk is a long-lived entity workflow that never finishes on its
+own — continue-as-new keeps it `Running` — so waiting for it never
+completes. If one appears in the list, first query it
+(`newsDeskQuery`) and record its topics/state if the watchlist should
+survive, then terminate the desk explicitly. Its final history
+captures the retention policy in effect when it closes — one more
+reason step 1's retention change comes first.
+
 ### 3. Switch back to local and prove it
 
 1. Make sure the local dev-server LaunchAgent is loaded again (the
@@ -272,13 +282,16 @@ temporal workflow list --profile cloud --query 'ExecutionStatus = "Running"'
    --workflow-id edition-<date>` shows the run `Completed`, and the
    edition file is present in `.data/published/`. Local editions are
    now flowing again; the Cloud side is idle and paused.
+6. If the news desk was in use on Cloud, restart it locally as part of
+   this proof, restoring the topics recorded during the drain (step
+   2), before the deletion gates below.
 
-   **Gate:** do not proceed to the deletion steps (4 and 6) until the
-   first post-return scheduled local edition — the next 06:30
-   `daily-edition` run after the switch-back — has completed and
-   published locally. Check via `temporal schedule describe --profile
-   local --schedule-id daily-edition`, the local workflow list, and
-   `.data/published/`.
+**Gate:** do not proceed to the deletion steps (4 and 6) until the
+first post-return scheduled local edition — the next 06:30
+`daily-edition` run after the switch-back — has completed and
+published locally. Check via `temporal schedule describe --profile
+local --schedule-id daily-edition`, the local workflow list, and
+`.data/published/`.
 
 ### 4. The next day, delete the namespace
 
