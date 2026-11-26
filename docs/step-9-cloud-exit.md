@@ -140,7 +140,7 @@ the product's documented flows.
 
 ## Option A, days 75–80, in order
 
-### 1. Pause the Cloud schedule and drain the namespace
+### 1. Pause the Cloud schedule and set retention to 1 day
 
 ```sh
 temporal schedule toggle --profile cloud --schedule-id daily-edition \
@@ -148,8 +148,23 @@ temporal schedule toggle --profile cloud --schedule-id daily-edition \
 temporal schedule describe --profile cloud --schedule-id daily-edition
 ```
 
-Expect `Paused true` and your reason in `Notes`. Then check what is
-still open in the namespace:
+Expect `Paused true` and your reason in `Notes`.
+
+Then, before draining anything, set retention. *(Cloud UI — not
+executable before signup.)* In the Cloud UI, open the `newsroom`
+namespace's settings and set retention to **1 day**. A closed workflow
+history keeps the retention policy in effect at the moment it closed
+(Temporal's Cloud namespace docs), so retention must be 1 day *before*
+the drain closes anything — otherwise every history closed during the
+drain keeps the prior 7-day policy and this change shortens nothing.
+Closed histories stay in storage until retention expires, even after
+the namespace is deleted, so this shortens the tail. There is no CLI
+command for this in 1.10.1.
+
+### 2. Drain the namespace
+
+With the schedule paused and retention set, check what is still open
+in the namespace:
 
 ```sh
 temporal workflow list --profile cloud --query 'ExecutionStatus = "Running"'
@@ -193,14 +208,6 @@ temporal workflow list --profile cloud --query 'ExecutionStatus = "Running"'
   read `[]`.) Only then move on. All commands in this step were
   rehearsed (see above).
 
-### 2. Set the Cloud namespace's retention to 1 day
-
-*(Cloud UI — not executable before signup.)* In the Cloud UI, open the
-`newsroom` namespace's settings and set retention to **1 day**. Closed
-histories stay in storage until retention expires, even after the
-namespace is deleted, so this shortens the tail. There is no CLI
-command for this in 1.10.1.
-
 ### 3. Switch back to local and prove it
 
 1. Make sure the local dev-server LaunchAgent is loaded again (the
@@ -239,7 +246,7 @@ command for this in 1.10.1.
 ### 4. The next day, delete the namespace
 
 *(Cloud UI — not executable before signup.)* Wait until the day after
-step 3, re-run step 1's `ExecutionStatus = "Running"` query one last
+step 3, re-run step 2's `ExecutionStatus = "Running"` query one last
 time (it must still print nothing), then in the Cloud UI: open the
 namespace → **Edit → Delete Namespace**, and type `DELETE` to confirm.
 
@@ -304,10 +311,7 @@ confirmation matters.
 
 ## Option B: shut the project down
 
-Do Option A's steps **1, 2, 4, 5, 6, 7, 8, 9** — pause and drain,
-retention to 1 day, delete the namespace, the Billing checks, delete
-the account, the ticket, remove the `cloud` profile, the day-90 card
-check — skipping step 3 (there is no switch back). Then, locally:
+Do Option A's steps **1, 2, 4, 5, 6, 7, 8, 9** — pause and set retention to 1 day, drain, delete the namespace, the Billing checks, delete the account, the ticket, remove the cloud profile, the day-90 card check — skipping step 3 (there is no switch back). Then, locally:
 
 - Unload the LaunchAgents so nothing restarts at login:
 
