@@ -28,6 +28,8 @@ LABELS="$SERVER $WORKER $NOCLOUD"
 say() { printf '\n== %s\n' "$*"; }
 fail() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 tilde() { printf '%s' "$1" | sed "s|^$HOME|~|"; }
+# The dev server (SQLite) sometimes answers slower than the CLI's 5 s default.
+tctl() { "$TEMPORAL" "$@" --command-timeout 30s; }
 agent_pid() { launchctl print "$DOMAIN/$1" 2>/dev/null | awk -F' = ' '/^\tpid = /{print $2; exit}'; }
 
 stop_agent() {
@@ -89,19 +91,19 @@ check() {
     return 0
   fi
   say "Temporal server (localhost:7233, Web UI http://localhost:8233)"
-  echo "  $("$TEMPORAL" operator cluster health 2>&1 | head -n 1)"
+  echo "  $(tctl operator cluster health 2>&1 | head -n 1)"
   [ -n "$(agent_pid "$SERVER")" ] || echo "  WARNING: the launchd server job is not running; something else may own port 7233"
   say "Worker pollers (logs: .data/logs/worker.error.log, where the SDK writes)"
   pid=$(agent_pid "$WORKER")
   for queue in newsroom llm; do
-    if [ -n "$pid" ] && "$TEMPORAL" task-queue describe --task-queue "$queue" 2>/dev/null | grep -q " $pid@"; then
+    if [ -n "$pid" ] && tctl task-queue describe --task-queue "$queue" 2>/dev/null | grep -q " $pid@"; then
       printf '  %-9s polled by the worker (pid %s)\n' "$queue" "$pid"
     else
       printf '  %-9s NOT polled by the running worker\n' "$queue"
     fi
   done
   say "Daily schedule"
-  if json=$("$TEMPORAL" schedule describe --schedule-id daily-edition -o json 2>/dev/null); then
+  if json=$(tctl schedule describe --schedule-id daily-edition -o json 2>/dev/null); then
     printf '%s' "$json" | "$NODE24" -e '
       let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
         const j = JSON.parse(s);
@@ -138,7 +140,7 @@ done
 
 # 2. Port 7233 must belong to the launchd server. A server started by hand
 #    would answer the health check while the launchd job crash-loops.
-if "$TEMPORAL" operator cluster health >/dev/null 2>&1 && [ -z "$(agent_pid "$SERVER")" ]; then
+if tctl operator cluster health >/dev/null 2>&1 && [ -z "$(agent_pid "$SERVER")" ]; then
   fail "a Temporal server that launchd does not own is answering on 7233 (a terminal 'temporal server start-dev'?). Stop it, then re-run; nothing was changed"
 fi
 
@@ -147,7 +149,7 @@ say "Starting the agents"
 mkdir -p "$REPO/.data/logs" "$AGENTS"
 stop_agent "$WORKER"
 stop_agent "$SERVER"
-if "$TEMPORAL" operator cluster health >/dev/null 2>&1; then
+if tctl operator cluster health >/dev/null 2>&1; then
   fail "something other than launchd still answers on 7233 after the server agent stopped. Stop it, then re-run (the agents are stopped)"
 fi
 for label in $SERVER $WORKER $NOCLOUD; do
@@ -158,7 +160,7 @@ for label in $SERVER $WORKER $NOCLOUD; do
   case "$label" in
     "$SERVER")
       i=0
-      until [ -n "$(agent_pid "$SERVER")" ] && "$TEMPORAL" operator cluster health >/dev/null 2>&1; do
+      until [ -n "$(agent_pid "$SERVER")" ] && tctl operator cluster health >/dev/null 2>&1; do
         i=$((i + 1)); [ "$i" -le 60 ] || fail "the launchd server did not become healthy (see .data/logs/temporal-server*.log)"; sleep 0.5
       done
       echo "  temporal server is healthy (pid $(agent_pid "$SERVER"))" ;;
@@ -168,7 +170,7 @@ for label in $SERVER $WORKER $NOCLOUD; do
       i=0
       while :; do
         pid=$(agent_pid "$WORKER")
-        if [ -n "$pid" ] && "$TEMPORAL" task-queue describe --task-queue llm 2>/dev/null | grep -q " $pid@"; then break; fi
+        if [ -n "$pid" ] && tctl task-queue describe --task-queue llm 2>/dev/null | grep -q " $pid@"; then break; fi
         i=$((i + 1)); [ "$i" -le 120 ] || fail "the worker is not polling (see .data/logs/worker.error.log)"; sleep 0.5
       done
       echo "  worker is polling (pid $pid)" ;;
@@ -178,8 +180,10 @@ done
 # 4. The schedule. Capture first: in a pipeline, sh would report sed's status
 #    and hide a failed upsert.
 say "Creating or updating the daily schedule"
-out=$(cd "$REPO/apps/worker" && TEMPORAL_PROFILE=local "$NODE24" src/upsert-schedule.ts) ||
+if ! out=$(cd "$REPO/apps/worker" && TEMPORAL_PROFILE=local "$NODE24" src/upsert-schedule.ts); then
+  [ -z "$out" ] || printf '%s\n' "$out" | sed 's/^/  /'
   fail "the schedule upsert failed (output above)"
+fi
 printf '%s\n' "$out" | sed -e 's/ Next runs:.*//' -e 's/^/  /'
 
 check
