@@ -29,7 +29,7 @@ describe('formatEditionReport', () => {
   test('finished published run with drops prints them sorted by storyId with the panel labels and counts', () => {
     const dropped: DroppedStory[] = [
       { storyId: 13, reason: 'summary-check-failed' },
-      { storyId: 2, reason: 'empty-source' },
+      { storyId: 2, reason: 'summary-check-failed' },
       { storyId: 19, reason: 'failed' },
     ];
     const out = formatEditionReport({
@@ -42,7 +42,7 @@ describe('formatEditionReport', () => {
     expect(out).toContain('Status: completed (published)');
     expect(out).toContain('Stories: 18 published of 20 clustered');
     expect(out).toContain(
-      'Dropped stories: story 2 (empty source), story 13 (summary check failed), story 19 (failed)',
+      'Dropped stories: story 2 (summary check failed), story 13 (summary check failed), story 19 (failed)',
     );
   });
 
@@ -105,12 +105,12 @@ describe('formatEditionReport', () => {
       workflowId: 'edition-2026-11-27',
       data: {
         kind: 'running',
-        progress: { ...baseProgress, droppedStories: [{ storyId: 2, reason: 'empty-source' }] },
+        progress: { ...baseProgress, droppedStories: [{ storyId: 2, reason: 'summary-check-failed' }] },
       },
     });
     expect(out).toContain('Status: running (stage: summarizing)');
     expect(out).toContain('Stories: 5 done of 20 clustered');
-    expect(out).toContain('Dropped stories: story 2 (empty source)');
+    expect(out).toContain('Dropped stories: story 2 (summary check failed)');
   });
 
   test('running old-shape payload with no droppedStories key prints the not-recorded line', () => {
@@ -146,7 +146,7 @@ describe('formatEditionReport', () => {
   test('sorting the dropped list does not mutate the input array', () => {
     const dropped: DroppedStory[] = [
       { storyId: 13, reason: 'summary-check-failed' },
-      { storyId: 2, reason: 'empty-source' },
+      { storyId: 2, reason: 'summary-check-failed' },
     ];
     formatEditionReport({
       editionDate: '2026-11-27',

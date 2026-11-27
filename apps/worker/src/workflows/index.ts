@@ -50,7 +50,6 @@ const io = proxyActivities<
     | 'listSources'
     | 'resolveEditionDate'
     | 'clusterStories'
-    | 'listEmptySourceStoryIds'
     | 'renderEdition'
     | 'publishEdition'
     | 'markEditionRejected'
@@ -175,11 +174,10 @@ function scheduledStartTimeIso(): string | undefined {
  * workflow then dates the edition from the schedule's scheduled start time
  * (see `scheduledStartTimeIso`), never from the time it happens to run.
  *
- * LEARNING.md proposals 1+2 (2026-11-27): stories whose articles all lack
- * usable excerpt text are skipped before any model call behind the
- * 'empty-source-skip' patch gate, and every dropped/skipped story is
- * recorded in the result's `droppedStories` (storyId + reason) — see the
- * call sites below.
+ * LEARNING.md proposal 2 (2026-11-27): every story that is clustered but
+ * not published is recorded in the result's `droppedStories` (storyId +
+ * reason) — see the child call site below. Proposal 1 (no summary of an
+ * empty source) lives in the `checkSummary` activity, not here.
  *
  * Step 8: two patch gates keep in-flight editions safe across deploys —
  * 'story-workflows' (per-story work moves into child workflows) and
@@ -323,26 +321,6 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
   // children and droppedStories explains the gap between the two.
   state.storiesTotal = storyIds.length;
 
-  // LEARNING.md proposals 1+2 (2026-11-27): a story whose articles all have
-  // no usable excerpt text (the HN link-to-a-tweet case) must never reach
-  // the model — in the first real unattended edition such a story was
-  // published with a summary of nothing. Behind the 'empty-source-skip'
-  // patch gate, mirroring 'hackernews-filter' above: histories recorded
-  // before this deploy contain no such activity command, so the old path
-  // (every clustered story is runnable) must remain what they replay. New
-  // runs record the marker, make ONE io-queue read, record the skipped
-  // stories immediately as dropped/'empty-source', and start children only
-  // for the rest. A skipped story has no summary, so the renderer's
-  // summaries inner join already leaves it out of the published edition.
-  let runnableStoryIds = storyIds;
-  if (patched('empty-source-skip')) {
-    const emptySourceStoryIds = new Set(await io.listEmptySourceStoryIds({ editionDate }));
-    runnableStoryIds = storyIds.filter((storyId) => !emptySourceStoryIds.has(storyId));
-    for (const storyId of storyIds) {
-      if (emptySourceStoryIds.has(storyId)) state.droppedStories.push({ storyId, reason: 'empty-source' });
-    }
-  }
-
   state.stage = 'summarizing';
   // Step 8: per-story work moves into `storyWorkflow` children behind the
   // 'story-workflows' patch gate. The old branch below is the pre-Step-8 code
@@ -368,7 +346,7 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
     // parentClosePolicy, and `.then` on its promise issues no command;
     // `allSettled` over the tapped promises simply waits for every child.
     await Promise.allSettled(
-      runnableStoryIds.map((storyId) =>
+      storyIds.map((storyId) =>
         executeChild(storyWorkflow, {
           workflowId: `story-${storyId}`,
           args: [{ storyId, promptVersion: PROMPT_VERSION }],
@@ -390,13 +368,10 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
       ),
     );
   } else {
-    // Pre-Step-8 legacy branch, kept verbatim apart from running over
-    // runnableStoryIds — which equals storyIds on every history that can
-    // replay through here (those histories have no 'empty-source-skip'
-    // marker, so no story was partitioned out), hence command-identical.
-    // Its outcomes stay unrecorded, as they were when those histories ran.
+    // Pre-Step-8 legacy branch, kept verbatim. Its outcomes stay
+    // unrecorded, as they were when those histories ran.
     await Promise.allSettled(
-      runnableStoryIds.map(async (storyId) => {
+      storyIds.map(async (storyId) => {
         await llm.summarizeStory({ storyId, promptVersion: PROMPT_VERSION });
         state.storiesDone++;
       }),

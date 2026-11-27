@@ -28,12 +28,13 @@ export interface DailyEditionInput {
 
 /**
  * Why a clustered story did not make it into the published edition.
- * 'empty-source' is the pre-model skip (all of the story's articles have no
- * usable excerpt text); 'summary-check-failed' is a storyWorkflow child that
- * failed with a `SummaryCheckFailed` ApplicationFailure; 'failed' is any
- * other child failure (for example summarizeStory's retries exhausted).
+ * 'summary-check-failed' is a storyWorkflow child that failed with a
+ * `SummaryCheckFailed` ApplicationFailure (the self-check rejected both
+ * attempts — including a summary that describes its own source material,
+ * see `sourceMaterialProblems`); 'failed' is any other child failure (for
+ * example summarizeStory's retries exhausted).
  */
-export type StoryDropReason = 'summary-check-failed' | 'empty-source' | 'failed';
+export type StoryDropReason = 'summary-check-failed' | 'failed';
 
 /** One story that was clustered for an edition but dropped/skipped, with its reason. Operator visibility only. */
 export interface DroppedStory {

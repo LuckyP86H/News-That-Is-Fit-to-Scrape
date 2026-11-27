@@ -1,6 +1,6 @@
 import { groupArticles, rankGroups } from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
-import { and, asc, eq, gte, inArray, isNull } from 'drizzle-orm';
+import { and, asc, eq, gte, isNull } from 'drizzle-orm';
 import type { ActivityDeps } from './deps.ts';
 
 export const MAX_STORIES_PER_EDITION = 20;
@@ -68,41 +68,6 @@ export function storyActivities(deps: ActivityDeps) {
         }
       });
       return existing();
-    },
-
-    /**
-     * IDs of this edition's stories whose articles ALL have no usable text
-     * (excerpt empty or whitespace-only). The real-world case is a Hacker
-     * News link-only item (for example a link to a tweet): its article row
-     * carries `excerpt: ''`, and summarizing it can only produce a summary
-     * of nothing. The edition workflow calls this once after clustering,
-     * behind its 'empty-source-skip' patch gate, and starts no child (hence
-     * no model call) for the returned stories; it records them as dropped
-     * with reason 'empty-source'. A story with no articles at all also
-     * qualifies (vacuously, all of its articles lack usable text). Stories
-     * of other editions are never listed. Cheap single read: one join over
-     * the edition's story/articles rows, grouped in memory.
-     */
-    async listEmptySourceStoryIds({ editionDate }: { editionDate: string }): Promise<number[]> {
-      const storyIds = db
-        .select({ id: schema.stories.id })
-        .from(schema.stories)
-        .where(eq(schema.stories.editionDate, editionDate))
-        .orderBy(asc(schema.stories.id))
-        .all()
-        .map((r) => r.id);
-      if (storyIds.length === 0) return [];
-      const rows = db
-        .select({ storyId: schema.storyArticles.storyId, excerpt: schema.articles.excerpt })
-        .from(schema.storyArticles)
-        .innerJoin(schema.articles, eq(schema.articles.id, schema.storyArticles.articleId))
-        .where(inArray(schema.storyArticles.storyId, storyIds))
-        .all();
-      const usable = new Set<number>();
-      for (const row of rows) {
-        if (typeof row.excerpt === 'string' && row.excerpt.trim() !== '') usable.add(row.storyId);
-      }
-      return storyIds.filter((id) => !usable.has(id));
     },
   };
 }

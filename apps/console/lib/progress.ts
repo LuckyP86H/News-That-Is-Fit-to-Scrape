@@ -28,8 +28,6 @@ export function canRunNow(state: ProgressState): boolean {
 /** Human-readable label for one drop reason, for the operator panel (not the reader-facing edition). */
 export function droppedStoryReasonLabel(reason: StoryDropReason): string {
   switch (reason) {
-    case 'empty-source':
-      return 'empty source';
     case 'summary-check-failed':
       return 'summary check failed';
     case 'failed':
@@ -37,12 +35,11 @@ export function droppedStoryReasonLabel(reason: StoryDropReason): string {
   }
 }
 
-/** The panel's dropped-stories list, e.g. `story 2 (empty source), story 13 (summary check failed)`. */
+/** The panel's dropped-stories list, e.g. `story 13 (summary check failed), story 19 (failed)`. */
 export function formatDroppedStories(droppedStories: readonly DroppedStory[]): string {
   // Sorted by storyId for a deterministic panel line (fix round, Nit 3):
-  // empty-source drops are recorded before summarizing and child failures
-  // are recorded as children settle, so the workflow's array order is
-  // routing/settlement order, not ID order. Copy before sorting — the
+  // child failures are recorded as children settle, so the workflow's
+  // array order is settlement order, not ID order. Copy before sorting — the
   // workflow's array must not be mutated.
   return [...droppedStories]
     .sort((a, b) => a.storyId - b.storyId)

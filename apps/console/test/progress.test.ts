@@ -71,9 +71,8 @@ describe('canRunNow (PR #17 fix)', () => {
   });
 });
 
-describe('dropped-stories panel labels (LEARNING.md proposals 1+2)', () => {
+describe('dropped-stories panel labels (LEARNING.md proposal 2)', () => {
   test('each reason has a readable label', () => {
-    expect(droppedStoryReasonLabel('empty-source')).toBe('empty source');
     expect(droppedStoryReasonLabel('summary-check-failed')).toBe('summary check failed');
     expect(droppedStoryReasonLabel('failed')).toBe('failed');
   });
@@ -81,22 +80,22 @@ describe('dropped-stories panel labels (LEARNING.md proposals 1+2)', () => {
   test('formats the list the panel renders, story id + readable reason', () => {
     expect(
       formatDroppedStories([
-        { storyId: 2, reason: 'empty-source' },
+        { storyId: 2, reason: 'summary-check-failed' },
         { storyId: 13, reason: 'summary-check-failed' },
         { storyId: 19, reason: 'failed' },
       ]),
-    ).toBe('story 2 (empty source), story 13 (summary check failed), story 19 (failed)');
+    ).toBe('story 2 (summary check failed), story 13 (summary check failed), story 19 (failed)');
     expect(formatDroppedStories([])).toBe('');
   });
 
   test('sorts by storyId for an out-of-order input, without mutating it (fix round, Nit 3)', () => {
     const outOfOrder = [
       { storyId: 19, reason: 'failed' },
-      { storyId: 2, reason: 'empty-source' },
+      { storyId: 2, reason: 'summary-check-failed' },
       { storyId: 13, reason: 'summary-check-failed' },
     ] as const;
     expect(formatDroppedStories(outOfOrder)).toBe(
-      'story 2 (empty source), story 13 (summary check failed), story 19 (failed)',
+      'story 2 (summary check failed), story 13 (summary check failed), story 19 (failed)',
     );
     expect(outOfOrder.map((d) => d.storyId)).toEqual([19, 2, 13]);
   });
@@ -138,7 +137,7 @@ describe('old-shape payload normalization (fix round, Fix 1: pre-PR runs have no
   });
 
   test('a payload that already carries droppedStories is left unchanged', () => {
-    const dropped = [{ storyId: 2, reason: 'empty-source' }] as const;
+    const dropped = [{ storyId: 2, reason: 'summary-check-failed' }] as const;
     expect(normalizeEditionProgress({ ...oldProgress, droppedStories: [...dropped] }).droppedStories).toEqual(dropped);
     expect(normalizeDailyEditionResult({ ...oldResult, droppedStories: [...dropped] }).droppedStories).toEqual(dropped);
   });

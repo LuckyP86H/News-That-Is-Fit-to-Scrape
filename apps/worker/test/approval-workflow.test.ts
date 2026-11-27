@@ -135,14 +135,8 @@ describe('dailyEditionWorkflow approval (Step 5)', () => {
     try {
       const waiting = await waitForStage(run.handle, 'awaiting-approval');
       expect(waiting.storiesTotal).toBeGreaterThan(0);
-      // LEARNING.md proposals 1+2: every clustered story is accounted for —
-      // done, or dropped with a reason. The full-fixture edition contains
-      // empty-source stories (feed items with no excerpt text), which the
-      // empty-source skip drops before any model call, so storiesDone alone
-      // no longer equals storiesTotal; with the mock model every child that
-      // runs succeeds, so every drop here is an empty-source skip.
-      expect(waiting.storiesDone + waiting.droppedStories.length).toBe(waiting.storiesTotal);
-      expect(waiting.droppedStories.every((d) => d.reason === 'empty-source')).toBe(true);
+      expect(waiting.storiesDone).toBe(waiting.storiesTotal);
+      expect(waiting.droppedStories).toEqual([]);
       await run.handle.executeUpdate(approveUpdate);
       const result = await run.handle.result();
       expect(result.stage).toBe('published');

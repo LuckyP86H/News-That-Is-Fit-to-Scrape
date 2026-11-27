@@ -1,4 +1,10 @@
-# Build record — LEARNING.md proposals 1+2 (empty-source skip + dropped stories)
+# Build record — LEARNING.md proposals 1+2 (source-material guard + dropped stories)
+
+> **Superseded in part (review rework, 2026-11-27):** the empty-source skip
+> described in "What was built" item 1 was replaced before merge by a
+> source-material guard in `checkSummary`. See "Review rework" at the end.
+> The dropped-stories record (item 2) and `edition:report` stand as built,
+> with two drop reasons instead of three.
 
 Owner decision 2026-11-27, from the first real unattended edition (2026-11-27
 morning, published 18/20): story-13/story-19 were dropped with
@@ -257,3 +263,55 @@ is resolved here on the record — none is left silent.
   and a `TIMED_OUT` run renders as `timed out`. Exit-code semantics
   (0 whenever a report prints, 1 only when none could be produced) are
   now stated in the README block.
+
+## Review rework (2026-11-27): empty-excerpt skip replaced by a source-material guard
+
+**Why the skip was wrong (verified against `.data/newsroom.db`, edition
+2026-11-27).** 10 of the 20 clustered stories had an empty excerpt (every
+Hacker News link item, plus two qbitai items); 9 of them were published.
+The skip would have halved the edition, dropping honest title-based
+summaries such as story 1. An empty excerpt is the norm for HN link items,
+not a defect.
+
+**What the real defect is (verified).** Running the new guard over the
+morning's 18 stored summaries flags 8, all genuine: summaries that talk
+about the sources rather than the news, e.g. story 6 *"No news content
+available to summarize."*, story 11 *"no content provided in source"*,
+story 20 *"The source explicitly states '(none)' in the excerpt
+section"*, and story 2. So story 2 was one of eight such stories that
+morning, not the only one. The model fact-check cannot catch them: a
+summary saying "there is no text" is faithful to no text.
+
+**What replaced it.**
+- `sourceMaterialProblems(summary)` in `packages/core/src/summary.ts`: a
+  pure, deterministic check for meta-language in any of the four text
+  fields. Narrow patterns: `excerpt(s)`, `body text`, `title-only`,
+  `provided source/text/article`, `摘录`, `正文`, `没有任何文本/文字/内容`.
+- `checkSummary` runs it before the model check. A hit returns
+  `ok: false` with one problem that says what to write instead (state
+  what the title says; never mention excerpts, missing text or the
+  sources). No model call, so no `llm_calls` row. The child's existing
+  path then does one re-summarize with that feedback, and drops the
+  story as `summary-check-failed` if the second summary also fails.
+- Removed: `listEmptySourceStoryIds`, the `empty-source-skip` patch gate,
+  and the `empty-source` drop reason. Never deployed, so no history
+  carries the marker and no replay concern. The workflow's child loop
+  runs over `storyIds` again; replay 6/6.
+- `PROMPT_VERSION` stays `v2`: bumping it would hide every earlier
+  edition's summaries (the console and renderer join on the current
+  version). The instruction reaches the model through the re-summarize
+  feedback instead.
+
+**Tests.** Core: the story-2 text is flagged in both languages; a normal
+summary and the story-1 title-based summary pass. Activity: a meta-summary
+fails the check with zero `check` calls. Edition (e): an HN link-only item
+whose mock summary is a meta-summary is re-summarized once, dropped as
+`summary-check-failed` with 2 summarize and 0 check calls, and the edition
+publishes the other story. `pnpm check` on macOS (time-skipping tests
+included): 186 passed, 1 skipped.
+
+**Expected effect (estimate).** Some of the 8 will recover on the
+re-summarize with feedback; the rest drop. Editions get shorter until
+title-only stories have real text. Fetching the linked article's text for
+link-only items is the follow-up that fixes the cause.
+

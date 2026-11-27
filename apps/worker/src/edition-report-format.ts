@@ -19,8 +19,6 @@ export type EditionReportData =
 /** Human-readable label for one drop reason — mirrors `droppedStoryReasonLabel` in apps/console/lib/progress.ts. */
 function droppedStoryReasonLabel(reason: StoryDropReason): string {
   switch (reason) {
-    case 'empty-source':
-      return 'empty source';
     case 'summary-check-failed':
       return 'summary check failed';
     case 'failed':

@@ -1,4 +1,11 @@
-import { type AiRelevanceVerdict, PROMPT_VERSION, parseAiRelevance, StorySummary, SummaryCheck } from '@newsroom/core';
+import {
+  type AiRelevanceVerdict,
+  PROMPT_VERSION,
+  parseAiRelevance,
+  StorySummary,
+  SummaryCheck,
+  sourceMaterialProblems,
+} from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
 import { Context } from '@temporalio/activity';
 import { Output, streamText } from 'ai';
@@ -290,6 +297,12 @@ export function llmActivities(deps: ActivityDeps) {
         .where(and(eq(schema.summaries.storyId, storyId), eq(schema.summaries.promptVersion, promptVersion)))
         .get();
       if (!summary) return { ok: false, problems: [`no summary stored for story ${storyId}`] };
+      // LEARNING.md proposal 1: a summary that describes its own source
+      // material ("the excerpt contains no text") fails without a model
+      // call — the model check cannot catch it, since such a summary is
+      // faithful to an empty excerpt. No llm_calls row: nothing was called.
+      const metaProblems = sourceMaterialProblems(summary);
+      if (metaProblems.length > 0) return { ok: false, problems: metaProblems };
 
       const articles = articlesForStory(storyId);
       const ctx = Context.current();
