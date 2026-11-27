@@ -1,0 +1,159 @@
+// Pure formatting for the edition:report CLI: the lines must match the
+// console panel's wording exactly, old-shape payloads (no droppedStories
+// key, from runs executed by pre-PR code) must be reported distinctly from
+// a present-but-empty list, and sorting must not mutate the payload.
+import type { DailyEditionResult, DroppedStory, EditionProgress } from '@newsroom/core';
+import { describe, expect, test } from 'vitest';
+import { formatEditionReport } from '../src/edition-report-format.ts';
+
+const baseProgress: EditionProgress = {
+  editionDate: '2026-11-27',
+  stage: 'summarizing',
+  missingSources: [],
+  storiesDone: 5,
+  storiesTotal: 20,
+  droppedStories: [],
+};
+
+const baseResult: DailyEditionResult = {
+  editionDate: '2026-11-27',
+  stage: 'published',
+  missingSources: [],
+  storiesDone: 18,
+  storiesTotal: 20,
+  droppedStories: [],
+  storyCount: 18,
+};
+
+describe('formatEditionReport', () => {
+  test('finished published run with drops prints them sorted by storyId with the panel labels and counts', () => {
+    const dropped: DroppedStory[] = [
+      { storyId: 13, reason: 'summary-check-failed' },
+      { storyId: 2, reason: 'empty-source' },
+      { storyId: 19, reason: 'failed' },
+    ];
+    const out = formatEditionReport({
+      editionDate: '2026-11-27',
+      source: 'scheduled',
+      workflowId: 'daily-edition-123',
+      data: { kind: 'finished', result: { ...baseResult, droppedStories: dropped } },
+    });
+    expect(out).toContain('Edition 2026-11-27 (scheduled run daily-edition-123)');
+    expect(out).toContain('Status: completed (published)');
+    expect(out).toContain('Stories: 18 published of 20 clustered');
+    expect(out).toContain(
+      'Dropped stories: story 2 (empty source), story 13 (summary check failed), story 19 (failed)',
+    );
+  });
+
+  test('finished with an empty droppedStories list prints none', () => {
+    const out = formatEditionReport({
+      editionDate: '2026-11-27',
+      source: 'manual',
+      workflowId: 'edition-2026-11-27',
+      data: { kind: 'finished', result: baseResult },
+    });
+    expect(out).toContain('Dropped stories: none');
+  });
+
+  test('finished old-shape payload with no droppedStories key prints the not-recorded line', () => {
+    const oldResult = {
+      editionDate: '2026-11-27',
+      stage: 'published',
+      missingSources: [],
+      storiesDone: 18,
+      storiesTotal: 20,
+      storyCount: 18,
+    } as unknown as DailyEditionResult;
+    const out = formatEditionReport({
+      editionDate: '2026-11-27',
+      source: 'manual',
+      workflowId: 'edition-2026-11-27',
+      data: { kind: 'finished', result: oldResult },
+    });
+    expect(out).toContain('Dropped stories: not recorded (this run predates drop recording)');
+    expect(out).not.toContain('Dropped stories: none');
+  });
+
+  test('finished rejected run prints stage, decision and rejection reason', () => {
+    const out = formatEditionReport({
+      editionDate: '2026-11-27',
+      source: 'manual',
+      workflowId: 'edition-2026-11-27',
+      data: {
+        kind: 'finished',
+        result: {
+          ...baseResult,
+          stage: 'rejected',
+          storyCount: 0,
+          storiesDone: 18,
+          decision: 'rejected',
+          rejectionReason: 'Rejected from the console',
+        },
+      },
+    });
+    expect(out).toContain('Status: completed (rejected)');
+    expect(out).toContain('Decision: rejected');
+    expect(out).toContain('Rejection reason: Rejected from the console');
+    expect(out).toContain('Stories: 0 published of 20 clustered');
+  });
+
+  test('running progress prints running status, stage, counts and the dropped line', () => {
+    const out = formatEditionReport({
+      editionDate: '2026-11-27',
+      source: 'manual',
+      workflowId: 'edition-2026-11-27',
+      data: {
+        kind: 'running',
+        progress: { ...baseProgress, droppedStories: [{ storyId: 2, reason: 'empty-source' }] },
+      },
+    });
+    expect(out).toContain('Status: running (stage: summarizing)');
+    expect(out).toContain('Stories: 5 done of 20 clustered');
+    expect(out).toContain('Dropped stories: story 2 (empty source)');
+  });
+
+  test('running old-shape payload with no droppedStories key prints the not-recorded line', () => {
+    const oldProgress = {
+      editionDate: '2026-11-27',
+      stage: 'summarizing',
+      missingSources: [],
+      storiesDone: 5,
+      storiesTotal: 20,
+    } as unknown as EditionProgress;
+    const out = formatEditionReport({
+      editionDate: '2026-11-27',
+      source: 'manual',
+      workflowId: 'edition-2026-11-27',
+      data: { kind: 'running', progress: oldProgress },
+    });
+    expect(out).toContain('Status: running (stage: summarizing)');
+    expect(out).toContain('Dropped stories: not recorded (this run predates drop recording)');
+    expect(out).not.toContain('Dropped stories: none');
+  });
+
+  test('failed run prints the lowercased status and the failure message', () => {
+    const out = formatEditionReport({
+      editionDate: '2026-11-27',
+      source: 'manual',
+      workflowId: 'edition-2026-11-27',
+      data: { kind: 'failed', statusName: 'TIMED_OUT', failureMessage: 'Activity task failed' },
+    });
+    expect(out).toContain('Status: timed out');
+    expect(out).toContain('Failure: Activity task failed');
+  });
+
+  test('sorting the dropped list does not mutate the input array', () => {
+    const dropped: DroppedStory[] = [
+      { storyId: 13, reason: 'summary-check-failed' },
+      { storyId: 2, reason: 'empty-source' },
+    ];
+    formatEditionReport({
+      editionDate: '2026-11-27',
+      source: 'manual',
+      workflowId: 'edition-2026-11-27',
+      data: { kind: 'finished', result: { ...baseResult, droppedStories: dropped } },
+    });
+    expect(dropped.map((d) => d.storyId)).toEqual([13, 2]);
+  });
+});

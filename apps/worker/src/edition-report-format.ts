@@ -1,0 +1,83 @@
+// Pure formatting for the `edition:report` CLI (see edition-report.ts).
+// This mirrors the console panel's wording for dropped stories
+// (`apps/console/lib/progress.ts`: `droppedStoryReasonLabel` /
+// `formatDroppedStories`) so the morning CLI check and the web panel say
+// the same thing in the same words. The console's copy cannot be imported
+// from the worker (the console is a separate Next.js app and the worker
+// must not depend on it), so the tiny label map is duplicated here with
+// this cross-reference — keep the two in sync. This module is separate
+// from the CLI script itself so the formatting is unit-testable without
+// a Temporal server: it takes plain progress/result data and returns the
+// exact lines the CLI prints.
+import type { DailyEditionResult, DroppedStory, EditionProgress, StoryDropReason } from '@newsroom/core';
+
+export type EditionReportData =
+  | { kind: 'running'; progress: EditionProgress }
+  | { kind: 'finished'; result: DailyEditionResult }
+  | { kind: 'failed'; statusName: string; failureMessage?: string };
+
+/** Human-readable label for one drop reason — mirrors `droppedStoryReasonLabel` in apps/console/lib/progress.ts. */
+function droppedStoryReasonLabel(reason: StoryDropReason): string {
+  switch (reason) {
+    case 'empty-source':
+      return 'empty source';
+    case 'summary-check-failed':
+      return 'summary check failed';
+    case 'failed':
+      return 'failed';
+  }
+}
+
+/**
+ * The dropped-stories line for a progress/result payload. A payload from a
+ * run executed by pre-PR code has no `droppedStories` key at all, which is
+ * reported distinctly from a present-but-empty list: the former means the
+ * run predates drop recording, the latter means nothing was dropped.
+ */
+function droppedStoriesLine(payload: EditionProgress | DailyEditionResult): string {
+  const dropped = (payload as { droppedStories?: DroppedStory[] }).droppedStories;
+  if (dropped === undefined) {
+    return 'Dropped stories: not recorded (this run predates drop recording)';
+  }
+  if (dropped.length === 0) {
+    return 'Dropped stories: none';
+  }
+  // Sorted by storyId on a copy (never mutate the payload's array), matching
+  // the console's formatDroppedStories.
+  const list = [...dropped]
+    .sort((a, b) => a.storyId - b.storyId)
+    .map((d) => `story ${d.storyId} (${droppedStoryReasonLabel(d.reason)})`)
+    .join(', ');
+  return `Dropped stories: ${list}`;
+}
+
+export function formatEditionReport(input: {
+  editionDate: string;
+  source: 'manual' | 'scheduled';
+  workflowId: string;
+  data: EditionReportData;
+}): string {
+  const lines: string[] = [`Edition ${input.editionDate} (${input.source} run ${input.workflowId})`];
+  const { data } = input;
+  if (data.kind === 'running') {
+    lines.push(`Status: running (stage: ${data.progress.stage})`);
+    lines.push(`Stories: ${data.progress.storiesDone} done of ${data.progress.storiesTotal} clustered`);
+    lines.push(droppedStoriesLine(data.progress));
+  } else if (data.kind === 'finished') {
+    lines.push(`Status: completed (${data.result.stage})`);
+    if (data.result.decision) {
+      lines.push(`Decision: ${data.result.decision}`);
+    }
+    if (data.result.rejectionReason) {
+      lines.push(`Rejection reason: ${data.result.rejectionReason}`);
+    }
+    lines.push(`Stories: ${data.result.storyCount} published of ${data.result.storiesTotal} clustered`);
+    lines.push(droppedStoriesLine(data.result));
+  } else {
+    lines.push(`Status: ${data.statusName.toLowerCase().replaceAll('_', ' ')}`);
+    if (data.failureMessage) {
+      lines.push(`Failure: ${data.failureMessage}`);
+    }
+  }
+  return lines.join('\n');
+}

@@ -143,6 +143,14 @@ temporal schedule backfill --schedule-id daily-edition \
   --start-time 2026-11-19T11:30:00Z --end-time 2026-11-19T12:30:00Z   # 06:30 EST that day
 ```
 
+```sh
+# One-command report of a morning's edition — outcome, story counts, and
+# which stories were dropped and why (defaults to today):
+pnpm --filter @newsroom/worker edition:report              # today
+pnpm --filter @newsroom/worker edition:report 2026-11-27   # a specific date
+# The report itself is the result: exit 0 whenever a report prints (even for a failed or terminated run); exit 1 only when no report could be produced (bad date, extra arguments, server unreachable).
+```
+
 Keep it running at login (macOS LaunchAgents, templates in `ops/launchd/`). One idempotent script fills in the templates' paths, starts the agents, waits until the server is healthy and the worker polls, creates the daily schedule, and prints the state:
 
 ```sh

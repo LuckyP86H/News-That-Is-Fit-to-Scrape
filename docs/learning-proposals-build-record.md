@@ -172,3 +172,88 @@ remaining worker files 10 pass / 1 skipped (live, by design);
 `pnpm --filter @newsroom/console build` pass. The time-skipping
 workflow tests still cannot run locally (no Java) — CI is their
 arbiter.
+
+## Alignment pass (2026-11-27, owner-directed)
+
+The owner had the PR compared line-by-line against the LEARNING.md §6
+proposal text. Three deviations and one naming difference were found; each
+is resolved here on the record — none is left silent.
+
+- **Proposal 1 placement — deviation confirmed, kept as built.** The
+  proposal suggested putting the skip in an activity (clustering, or the
+  start of `summarizeStory`) so no workflow commands change and no patch
+  is needed. The build instead gates one activity call in the parent
+  workflow behind `patched('empty-source-skip')`. Kept, because the
+  alternatives cost more than they save: inside `clusterStories` the
+  clustered set itself would shrink, so `storiesTotal` would stop being
+  the clustered count and the skip would vanish from the very numbers
+  proposal 2 exists to explain (activity results are recorded in
+  history, so editions that already clustered keep their recorded story
+  sets — the change would instead redefine the story sets of editions
+  that cluster after the deploy, with no patch marker to tell the two
+  meanings of one activity apart); at the start of `summarizeStory` the
+  child still starts, the skip becomes an outcome the parent must
+  special-case inside the `allSettled` accounting proposal 2 says to
+  leave failing as today, and the database read repeats per story
+  instead of once per edition. The patch gate is this codebase's
+  established mechanism for exactly this situation (`story-workflows`,
+  `render-v2`, `hackernews-filter`); replay 6/6 through the new code is
+  the equivalence proof.
+- **Proposal 1 threshold — deviation confirmed, empty-only kept.** The
+  proposal's "empty or below a small threshold" was built as empty /
+  whitespace-only. Kept, on evidence: the model's prompt
+  (`formatSources` in `apps/worker/src/activities/llm.ts`) already
+  includes each article's title alongside its excerpt, and the
+  2026-11-27 story-2 prompt therefore included its title — the outcome
+  was still a summary of nothing, so excerpt presence, not total text
+  volume, is the operative signal. The self-check is the designed
+  sufficiency gate for thin sources and demonstrably catches invention
+  even from full sources (story-13's invented deadline); a near-empty
+  excerpt that leads the model to invent lands there and is recorded as
+  `summary-check-failed`. Excerpt length is in any case a poor proxy for
+  information (boilerplate is long; a complete fact can be short), and
+  any number chosen today would be tuned on a sample of one observed
+  failure — proposal 3 itself warns against tuning on small samples.
+  The drop-reason record this PR adds is the evidence base for
+  revisiting a threshold later. The cost asymmetry also points this
+  way: a too-aggressive threshold silently discards real stories every
+  morning; the empty-only line discards nothing that has any source
+  text.
+- **Proposal 2 display surface — gap confirmed, filled with
+  `edition:report`.** The proposal asked for the drop count and reasons
+  in `install.sh --check` or a small `pnpm edition:report <date>`; the
+  build shipped only the console panel line. `--check` is a shell
+  script whose contract is install/agent/server state, working with
+  system tools only; reading a workflow result there would mean
+  finding a run across both workflow-ID spaces and parsing its result
+  in shell — the fragile home for it. `edition:report`
+  (`apps/worker/src/edition-report.ts`, with the pure formatter in
+  `apps/worker/src/edition-report-format.ts`) mirrors the console's
+  run-finding logic and the sibling CLI scripts instead: one command
+  prints a date's outcome, story counts and the dropped list in the
+  panel's exact wording, including a distinct `not recorded` line for
+  runs executed by pre-PR code (whose results carry no `droppedStories`
+  key at all — the owner's real 2026-11-27 edition among them).
+- **Field name.** The proposal named the result field `storiesSkipped`;
+  the build's `droppedStories` was kept: the list also carries child
+  failures (`failed`, `summary-check-failed`), not only skips, and the
+  name should say what the list contains.
+
+### Alignment fix round (adversarial review: SOUND WITH FINDINGS)
+
+- Test gap closed: the worker formatter's duplicated label map now has
+  all three drop reasons pinned on the worker side (a `failed` drop in
+  the finished-published case), and the running path's old-shape
+  `not recorded` line is pinned too — previously both were pinned only
+  through the console's copy or the finished path.
+- CLI robustness: the top-level catch sets `process.exitCode` instead
+  of calling `process.exit`, so the `finally` closes the Temporal
+  connection on post-connect error paths too; `today` is computed
+  lazily inside the parse try (an invalid `NEWSROOM_TIME_ZONE` no
+  longer crashes with a stack trace when an explicit date is given);
+  more than one argument is refused with a usage line instead of
+  silently ignoring the extras; the catch-all message no longer claims
+  the server was unreachable when the failure happened after connect;
+  and a `TIMED_OUT` run renders as `timed out`. Exit-code semantics
+  (0 whenever a report prints, 1 only when none could be produced) are
+  now stated in the README block.
