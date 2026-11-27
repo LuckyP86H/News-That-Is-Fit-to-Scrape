@@ -54,7 +54,19 @@ editions on a public page. Base: master `caa087b`.
 - **No database schema change / no migration** (deliberate scope line):
   the workflow result is the record for dropped stories; nothing is
   persisted to SQLite for them.
-- No extra ride-along fixes.
+- One consequential test update beyond the new tests, found by the first
+  CI run on this PR: `approval-workflow.test.ts` ("approve → published")
+  asserted the pre-change invariant `storiesDone === storiesTotal`. The
+  full-fixture edition clusters 20 stories, 3 of which are empty-source
+  (feed items with no excerpt text), so with the skip it now correctly
+  reports 17 done + 3 dropped/`empty-source`. The assertion now checks the
+  new invariant — `storiesDone + droppedStories.length === storiesTotal`,
+  with every drop in that run an `empty-source` skip — which is the
+  proposal-1 behaviour working on the repo's own fixtures, not a
+  regression. (That first CI run is also the first execution of the new
+  time-skipping workflow tests: edition-workflow (a)–(e) and all other
+  suites passed; this approval assertion was the only failure, 167/169
+  tests passing.)
 
 ## Tests added
 
