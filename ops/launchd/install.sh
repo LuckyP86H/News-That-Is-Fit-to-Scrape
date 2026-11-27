@@ -5,8 +5,9 @@
 #   sh ops/launchd/install.sh --check      # only report the current state
 #   sh ops/launchd/install.sh --uninstall  # stop the agents and remove them
 #
-# Safe to re-run: each agent is stopped, re-rendered from its template in
-# this folder and started again, and the schedule upsert is idempotent.
+# Safe to re-run: all three plists are rendered and validated before any
+# running agent is touched; then each agent is stopped, replaced and started
+# again, and the schedule upsert is idempotent.
 # The agents run the code in this checkout, so keep it on `master`: a branch
 # switch changes what the worker runs the next time it restarts.
 #
@@ -19,10 +20,15 @@ HERE=$(cd "$(dirname "$0")" && pwd -P)
 REPO=${NEWSROOM_REPO:-$(cd "$HERE/../.." && pwd -P)}
 AGENTS="$HOME/Library/LaunchAgents"
 DOMAIN="gui/$(id -u)"
-LABELS="com.newsroom.temporal-server com.newsroom.worker com.newsroom.ollama-nocloud"
+SERVER=com.newsroom.temporal-server
+WORKER=com.newsroom.worker
+NOCLOUD=com.newsroom.ollama-nocloud
+LABELS="$SERVER $WORKER $NOCLOUD"
 
 say() { printf '\n== %s\n' "$*"; }
 fail() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
+tilde() { printf '%s' "$1" | sed "s|^$HOME|~|"; }
+agent_pid() { launchctl print "$DOMAIN/$1" 2>/dev/null | awk -F' = ' '/^\tpid = /{print $2; exit}'; }
 
 stop_agent() {
   launchctl bootout "$DOMAIN/$1" 2>/dev/null || true
@@ -33,23 +39,60 @@ stop_agent() {
   done
 }
 
+# --uninstall needs only launchctl: it runs before any tool discovery, so it
+# works even when the Temporal CLI or Node 24 is gone.
+MODE=${1:-install}
+case "$MODE" in
+  install | --check) ;;
+  --uninstall)
+    say "Stopping and removing the agents"
+    for label in $LABELS; do stop_agent "$label"; rm -f "$AGENTS/$label.plist"; echo "  removed $label"; done
+    exit 0 ;;
+  *) fail "unknown option $MODE (use --check or --uninstall)" ;;
+esac
+
+# Tool discovery collects problems instead of exiting, so --check can still
+# report the agents' state when a tool is missing.
+PROBLEMS=""
+TEMPORAL=${TEMPORAL:-$(command -v temporal || true)}
+[ -x "$TEMPORAL" ] || PROBLEMS="$PROBLEMS
+  Temporal CLI not found (brew install temporal, or set TEMPORAL=)"
+if [ -z "${NODE24:-}" ]; then
+  NODE24=$(ls -d "$HOME"/.nvm/versions/node/v24.*/bin/node 2>/dev/null | sort -V | tail -n 1 || true)
+fi
+if [ ! -x "${NODE24:-}" ]; then
+  PROBLEMS="$PROBLEMS
+  Node 24 not found (nvm install 24, or set NODE24=)"
+else
+  case "$("$NODE24" -v)" in v24.*) ;; *) PROBLEMS="$PROBLEMS
+  $(tilde "$NODE24") is not Node 24" ;; esac
+fi
+[ -f "$REPO/apps/worker/src/main.ts" ] || PROBLEMS="$PROBLEMS
+  $(tilde "$REPO") is not this repo"
+
 check() {
   say "Agents (launchctl)"
   for label in $LABELS; do
     if launchctl print "$DOMAIN/$label" >/dev/null 2>&1; then
       state=$(launchctl print "$DOMAIN/$label" | awk -F' = ' '/^\tstate = /{print $2; exit}')
-      pid=$(launchctl print "$DOMAIN/$label" | awk -F' = ' '/^\tpid = /{print $2; exit}')
-      [ "$label" = com.newsroom.ollama-nocloud ] && state="loaded (runs once at login)"
+      pid=$(agent_pid "$label")
+      [ "$label" = "$NOCLOUD" ] && state="loaded (runs once at login)"
       printf '  %-30s %s%s\n' "$label" "$state" "${pid:+ (pid $pid)}"
     else
       printf '  %-30s not installed\n' "$label"
     fi
   done
   printf '  OLLAMA_NO_CLOUD=%s\n' "$(launchctl getenv OLLAMA_NO_CLOUD || true)"
+  if [ -n "$PROBLEMS" ]; then
+    say "Problems (the checks below need these tools)"
+    printf '%s\n' "$PROBLEMS" | sed '/^$/d'
+    return 0
+  fi
   say "Temporal server (localhost:7233, Web UI http://localhost:8233)"
   echo "  $("$TEMPORAL" operator cluster health 2>&1 | head -n 1)"
+  [ -n "$(agent_pid "$SERVER")" ] || echo "  WARNING: the launchd server job is not running; something else may own port 7233"
   say "Worker pollers (logs: .data/logs/worker.error.log, where the SDK writes)"
-  pid=$(launchctl print "$DOMAIN/com.newsroom.worker" 2>/dev/null | awk -F' = ' '/^\tpid = /{print $2; exit}')
+  pid=$(agent_pid "$WORKER")
   for queue in newsroom llm; do
     if [ -n "$pid" ] && "$TEMPORAL" task-queue describe --task-queue "$queue" 2>/dev/null | grep -q " $pid@"; then
       printf '  %-9s polled by the worker (pid %s)\n' "$queue" "$pid"
@@ -70,60 +113,74 @@ check() {
   fi
 }
 
-TEMPORAL=${TEMPORAL:-$(command -v temporal || true)}
-[ -x "$TEMPORAL" ] || fail "Temporal CLI not found (brew install temporal, or set TEMPORAL=)"
-if [ -z "${NODE24:-}" ]; then
-  NODE24=$(ls -d "$HOME"/.nvm/versions/node/v24.*/bin/node 2>/dev/null | sort -V | tail -n 1 || true)
-fi
-[ -x "${NODE24:-}" ] || fail "Node 24 not found (nvm install 24, or set NODE24=)"
-case "$("$NODE24" -v)" in v24.*) ;; *) fail "$NODE24 is not Node 24" ;; esac
-[ -f "$REPO/apps/worker/src/main.ts" ] || fail "$REPO is not this repo"
+if [ "$MODE" = --check ]; then check; exit 0; fi
+[ -z "$PROBLEMS" ] || fail "cannot install:$PROBLEMS"
 
-case "${1:-}" in
-  --check) check; exit 0 ;;
-  --uninstall)
-    say "Stopping and removing the agents"
-    for label in $LABELS; do stop_agent "$label"; rm -f "$AGENTS/$label.plist"; echo "  removed $label"; done
-    exit 0 ;;
-  "") ;;
-  *) fail "unknown option $1 (use --check or --uninstall)" ;;
-esac
-
-tilde() { printf '%s' "$1" | sed "s|^$HOME|~|"; }
 say "Paths"
-echo "  repo:     $(tilde "$REPO") ($(git -C "$REPO" branch --show-current 2>/dev/null || echo '?'))"
+BRANCH=$(git -C "$REPO" branch --show-current 2>/dev/null || echo '?')
+echo "  repo:     $(tilde "$REPO") ($BRANCH)"
 echo "  temporal: $(tilde "$TEMPORAL")"
 echo "  node:     $(tilde "$NODE24")"
-mkdir -p "$REPO/.data/logs" "$AGENTS"
+[ "$BRANCH" = master ] || echo "  WARNING: the checkout is on '$BRANCH', not master; the worker will run this branch's code"
 
-say "Rendering and starting the agents"
+# 1. Render and validate all three plists before touching a running agent,
+#    so a failed reinstall leaves the working pipeline as it was.
+say "Rendering and validating the agents"
+STAGE=$(mktemp -d)
+trap 'rm -rf "$STAGE"' EXIT
 for label in $LABELS; do
-  stop_agent "$label"
   sed -e "s|__REPO__|$REPO|g" -e "s|__TEMPORAL__|$TEMPORAL|g" -e "s|__NODE24__|$NODE24|g" \
-    "$HERE/$label.plist" > "$AGENTS/$label.plist"
-  ! grep -q '__[A-Z0-9]*__' "$AGENTS/$label.plist" || fail "$label.plist still has a placeholder"
-  plutil -lint -s "$AGENTS/$label.plist"
-  launchctl bootstrap "$DOMAIN" "$AGENTS/$label.plist"
-  echo "  started $label"
-  if [ "$label" = com.newsroom.temporal-server ]; then
-    i=0
-    until "$TEMPORAL" operator cluster health >/dev/null 2>&1; do
-      i=$((i + 1)); [ "$i" -le 60 ] || fail "the Temporal server did not become healthy (see .data/logs/)"; sleep 0.5
-    done
-    echo "  temporal server is healthy"
-  fi
-  if [ "$label" = com.newsroom.worker ]; then
-    i=0
-    pid=$(launchctl print "$DOMAIN/$label" | awk -F' = ' '/^\tpid = /{print $2; exit}')
-    until "$TEMPORAL" task-queue describe --task-queue llm 2>/dev/null | grep -q " $pid@"; do
-      i=$((i + 1)); [ "$i" -le 120 ] || fail "the worker is not polling (see .data/logs/worker.error.log)"; sleep 0.5
-    done
-    echo "  worker is polling"
-  fi
+    "$HERE/$label.plist" > "$STAGE/$label.plist"
+  ! grep -q '__[A-Z0-9]*__' "$STAGE/$label.plist" || fail "$label.plist still has a placeholder; nothing was changed"
+  plutil -lint -s "$STAGE/$label.plist" || fail "$label.plist is not a valid plist; nothing was changed"
+  echo "  ok $label"
 done
 
+# 2. Port 7233 must belong to the launchd server. A server started by hand
+#    would answer the health check while the launchd job crash-loops.
+if "$TEMPORAL" operator cluster health >/dev/null 2>&1 && [ -z "$(agent_pid "$SERVER")" ]; then
+  fail "a Temporal server that launchd does not own is answering on 7233 (a terminal 'temporal server start-dev'?). Stop it, then re-run; nothing was changed"
+fi
+
+# 3. Replace and start the agents: the worker stops before the server it uses.
+say "Starting the agents"
+mkdir -p "$REPO/.data/logs" "$AGENTS"
+stop_agent "$WORKER"
+stop_agent "$SERVER"
+if "$TEMPORAL" operator cluster health >/dev/null 2>&1; then
+  fail "something other than launchd still answers on 7233 after the server agent stopped. Stop it, then re-run (the agents are stopped)"
+fi
+for label in $SERVER $WORKER $NOCLOUD; do
+  stop_agent "$label"
+  mv "$STAGE/$label.plist" "$AGENTS/$label.plist"
+  launchctl bootstrap "$DOMAIN" "$AGENTS/$label.plist"
+  echo "  started $label"
+  case "$label" in
+    "$SERVER")
+      i=0
+      until [ -n "$(agent_pid "$SERVER")" ] && "$TEMPORAL" operator cluster health >/dev/null 2>&1; do
+        i=$((i + 1)); [ "$i" -le 60 ] || fail "the launchd server did not become healthy (see .data/logs/temporal-server*.log)"; sleep 0.5
+      done
+      echo "  temporal server is healthy (pid $(agent_pid "$SERVER"))" ;;
+    "$WORKER")
+      # Re-read the PID each time: the job may not have spawned yet, and
+      # KeepAlive may have restarted it under a new PID.
+      i=0
+      while :; do
+        pid=$(agent_pid "$WORKER")
+        if [ -n "$pid" ] && "$TEMPORAL" task-queue describe --task-queue llm 2>/dev/null | grep -q " $pid@"; then break; fi
+        i=$((i + 1)); [ "$i" -le 120 ] || fail "the worker is not polling (see .data/logs/worker.error.log)"; sleep 0.5
+      done
+      echo "  worker is polling (pid $pid)" ;;
+  esac
+done
+
+# 4. The schedule. Capture first: in a pipeline, sh would report sed's status
+#    and hide a failed upsert.
 say "Creating or updating the daily schedule"
-(cd "$REPO/apps/worker" && TEMPORAL_PROFILE=local "$NODE24" src/upsert-schedule.ts) | sed -e 's/ Next runs:.*//' -e 's/^/  /'
+out=$(cd "$REPO/apps/worker" && TEMPORAL_PROFILE=local "$NODE24" src/upsert-schedule.ts) ||
+  fail "the schedule upsert failed (output above)"
+printf '%s\n' "$out" | sed -e 's/ Next runs:.*//' -e 's/^/  /'
 
 check
 # Ollama reads OLLAMA_NO_CLOUD when it starts; an instance started before the

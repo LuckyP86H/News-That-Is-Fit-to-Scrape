@@ -22,7 +22,9 @@
 # story-3):
 #   SAFE_DEPLOY_GIF=1 pnpm gifs
 # For the LaunchAgent install GIF (Step 6), run on macOS from the master
-# checkout; it really (re)installs the agents, which is safe to repeat:
+# checkout; it really (re)installs the agents, which is safe to repeat.
+# Like every mode here it re-records crash-and-resume.gif first; to record
+# only this GIF, run `vhs scripts/gifs/launchagents.tape` instead:
 #   LAUNCHAGENTS_GIF=1 pnpm gifs
 set -e
 cd "$(dirname "$0")/../.."
