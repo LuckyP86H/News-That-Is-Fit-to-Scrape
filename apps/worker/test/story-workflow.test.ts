@@ -9,7 +9,7 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { type ActivityDeps, createActivities } from '../src/activities/index.ts';
 import { type DailyEditionResult, dailyEditionWorkflow } from '../src/workflows/index.ts';
-import { CHECK_OK, fixtureFetch, GOOD_SUMMARY, mockModel, testDeps } from './helpers.ts';
+import { aiSdkTestPlugin, CHECK_OK, fixtureFetch, GOOD_SUMMARY, mockModel, testDeps } from './helpers.ts';
 
 // Step 8: per-story work runs in `storyWorkflow` children — summarize, then a
 // self-check that the summary mentions only facts in the excerpts, with one
@@ -30,17 +30,19 @@ afterAll(async () => {
 const WORKFLOWS_PATH = fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url));
 
 async function runEdition(deps: ActivityDeps, workflowId: string): Promise<DailyEditionResult> {
-  const { summarizeStory, checkSummary, discardSummary, ...newsroomActivities } = createActivities(deps);
+  const { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, ...newsroomActivities } =
+    createActivities(deps);
   const newsroom = await Worker.create({
     connection: env.nativeConnection,
     taskQueue: 'newsroom',
     workflowsPath: WORKFLOWS_PATH,
+    plugins: [aiSdkTestPlugin()],
     activities: newsroomActivities,
   });
   const llmWorker = await Worker.create({
     connection: env.nativeConnection,
     taskQueue: 'llm',
-    activities: { summarizeStory, checkSummary, discardSummary },
+    activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle },
     maxConcurrentActivityTaskExecutions: 1,
   });
   const runs = Promise.all([newsroom.run(), llmWorker.run()]);

@@ -12,6 +12,7 @@ catalog:
   "@temporalio/client": 1.26.0
   "@temporalio/envconfig": 1.26.0
   "@temporalio/testing": 1.26.0
+  "@temporalio/vercel-ai-sdk": ^2.0.0
   "@temporalio/worker": 1.26.0
   "@temporalio/workflow": 1.26.0
   ai: ^7.0.179

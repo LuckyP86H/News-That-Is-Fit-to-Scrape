@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Worker } from '@temporalio/worker';
 import { test } from 'vitest';
+import { aiSdkTestPlugin } from './helpers.ts';
 
 // Replays the history of the first real Step 4 edition (2026-11-22, run in this repo's
 // dev environment against a local dev server; exported with
@@ -13,7 +14,10 @@ test('replays the first real edition history (edition-2026-11-22)', async () => 
     readFileSync(new URL('./histories/edition-2026-11-22.json', import.meta.url), 'utf8'),
   );
   await Worker.runReplayHistory(
-    { workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)) },
+    {
+      workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)),
+      plugins: [aiSdkTestPlugin()],
+    },
     history,
     'edition-2026-11-22',
   );
@@ -30,7 +34,10 @@ test('replays the pre-patch edition history (edition-2026-11-24-prepatch)', asyn
     readFileSync(new URL('./histories/edition-2026-11-24-prepatch.json', import.meta.url), 'utf8'),
   );
   await Worker.runReplayHistory(
-    { workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)) },
+    {
+      workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)),
+      plugins: [aiSdkTestPlugin()],
+    },
     history,
     'edition-2026-11-24',
   );
@@ -44,7 +51,10 @@ test('replays the render-v2 edition history (edition-2026-11-23-render-v2)', asy
     readFileSync(new URL('./histories/edition-2026-11-23-render-v2.json', import.meta.url), 'utf8'),
   );
   await Worker.runReplayHistory(
-    { workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)) },
+    {
+      workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)),
+      plugins: [aiSdkTestPlugin()],
+    },
     history,
     'edition-2026-11-23',
   );
@@ -62,7 +72,10 @@ test('replays the child-workflow edition history (edition-2026-11-21-child-workf
     readFileSync(new URL('./histories/edition-2026-11-21-child-workflows.json', import.meta.url), 'utf8'),
   );
   await Worker.runReplayHistory(
-    { workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)) },
+    {
+      workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)),
+      plugins: [aiSdkTestPlugin()],
+    },
     history,
     'edition-2026-11-21',
   );
@@ -78,7 +91,10 @@ test('replays the final-code edition history (edition-2026-11-20-final)', async 
     readFileSync(new URL('./histories/edition-2026-11-20-final.json', import.meta.url), 'utf8'),
   );
   await Worker.runReplayHistory(
-    { workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)) },
+    {
+      workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)),
+      plugins: [aiSdkTestPlugin()],
+    },
     history,
     'edition-2026-11-20',
   );
@@ -95,7 +111,10 @@ test('replays a storyWorkflow child history (story-workflow-check-failed-twice)'
     readFileSync(new URL('./histories/story-workflow-check-failed-twice.json', import.meta.url), 'utf8'),
   );
   await Worker.runReplayHistory(
-    { workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)) },
+    {
+      workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)),
+      plugins: [aiSdkTestPlugin()],
+    },
     history,
     'story-1',
   );

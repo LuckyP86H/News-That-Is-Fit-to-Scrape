@@ -9,7 +9,7 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { type ActivityDeps, createActivities } from '../src/activities/index.ts';
 import { type DailyEditionResult, dailyEditionWorkflow } from '../src/workflows/index.ts';
-import { CHECK_OK, fixtureFetch, GOOD_SUMMARY, mockModel, testDeps } from './helpers.ts';
+import { aiSdkTestPlugin, CHECK_OK, fixtureFetch, GOOD_SUMMARY, mockModel, testDeps } from './helpers.ts';
 
 let env: TestWorkflowEnvironment;
 beforeAll(async () => {
@@ -28,17 +28,18 @@ async function runEdition(
   wrap?: (acts: ReturnType<typeof createActivities>) => ReturnType<typeof createActivities>,
 ): Promise<DailyEditionResult> {
   const acts = wrap ? wrap(createActivities(deps)) : createActivities(deps);
-  const { summarizeStory, checkSummary, discardSummary, ...newsroomActivities } = acts;
+  const { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, ...newsroomActivities } = acts;
   const newsroom = await Worker.create({
     connection: env.nativeConnection,
     taskQueue: 'newsroom',
     workflowsPath: WORKFLOWS_PATH,
+    plugins: [aiSdkTestPlugin()],
     activities: newsroomActivities,
   });
   const llmWorker = await Worker.create({
     connection: env.nativeConnection,
     taskQueue: 'llm',
-    activities: { summarizeStory, checkSummary, discardSummary },
+    activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle },
     maxConcurrentActivityTaskExecutions: 1,
   });
   const runs = Promise.all([newsroom.run(), llmWorker.run()]);
@@ -96,7 +97,7 @@ describe('dailyEditionWorkflow', () => {
     const result = await runEdition(deps, 'edition-workflow-test-b');
 
     expect(result.stage).toBe('published');
-    expect(result.missingSources).toHaveLength(6);
+    expect(result.missingSources).toHaveLength(SOURCES.length - 1);
     expect(result.storiesTotal).toBe(3);
     // The failing story was attempted (and failed) but the other two were summarized and published.
     expect(result.storiesDone).toBe(2);

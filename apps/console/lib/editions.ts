@@ -1,8 +1,10 @@
 // SQLite reads for the console (server-side only). The worker writes while the
 // console reads; the database is in WAL mode for exactly this (see @newsroom/core/db).
-import type { RenderedStory } from '@newsroom/core';
-import { type Db, getEditionStories, openDb, schema } from '@newsroom/core/db';
-import { desc, eq } from 'drizzle-orm';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { PROMPT_VERSION, type RenderedStory } from '@newsroom/core';
+import { DATA_DIR, type Db, getEditionStories, openDb, schema } from '@newsroom/core/db';
+import { and, asc, desc, eq } from 'drizzle-orm';
 
 // One connection per server process (also survives dev-server module reloads).
 const globalForDb = globalThis as typeof globalThis & { newsroomDb?: Db };
@@ -38,4 +40,33 @@ export function getEditionView(date: string): EditionView | undefined {
   const row = getEditionRow(date);
   if (!row) return undefined;
   return { row, stories: getEditionStories(db(), date) };
+}
+
+export interface EditionStoryRef {
+  storyId: number;
+  headlineEn: string;
+}
+
+/**
+ * The edition's summarized stories with their story IDs, in the same order
+ * `getEditionStories` returns them (Step 10: the reader page's Deep dive
+ * button needs the ID to start `deepDiveWorkflow` for that story).
+ */
+export function listEditionStoryRefs(date: string): EditionStoryRef[] {
+  return db()
+    .select({ storyId: schema.stories.id, headlineEn: schema.summaries.headlineEn })
+    .from(schema.stories)
+    .innerJoin(
+      schema.summaries,
+      and(eq(schema.summaries.storyId, schema.stories.id), eq(schema.summaries.promptVersion, PROMPT_VERSION)),
+    )
+    .where(eq(schema.stories.editionDate, date))
+    .orderBy(asc(schema.stories.id))
+    .all();
+}
+
+/** A finished deep dive's stored briefing (Step 10), or null when none exists for the story. */
+export function readDeepDive(storyId: number): string | null {
+  const path = join(DATA_DIR, 'deep-dives', `story-${storyId}.md`);
+  return existsSync(path) ? readFileSync(path, 'utf8') : null;
 }

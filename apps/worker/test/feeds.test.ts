@@ -11,15 +11,19 @@ import { fixtureFetch, NOW, testDeps } from './helpers.ts';
 const fixture = (id: string) => readFileSync(new URL(`./fixtures/${id}.xml`, import.meta.url), 'utf8');
 
 describe('normalizeFeed', () => {
-  test.each(SOURCES.map((s) => s.id))('parses the %s fixture into 3 items with title, URL and date', (id) => {
-    const items = normalizeFeed(fixture(id));
-    expect(items).toHaveLength(3);
-    for (const item of items) {
-      expect(item.title.length).toBeGreaterThan(0);
-      expect(item.url).toMatch(/^https:\/\//);
-      expect(item.publishedAt).not.toBeNull();
-    }
-  });
+  // RSS/Atom sources only: Hacker News is an API source (Step 10) with its own parser tests in hackernews.test.ts.
+  test.each(SOURCES.filter((s) => s.kind === 'rss').map((s) => s.id))(
+    'parses the %s fixture into 3 items with title, URL and date',
+    (id) => {
+      const items = normalizeFeed(fixture(id));
+      expect(items).toHaveLength(3);
+      for (const item of items) {
+        expect(item.title.length).toBeGreaterThan(0);
+        expect(item.url).toMatch(/^https:\/\//);
+        expect(item.publishedAt).not.toBeNull();
+      }
+    },
+  );
 
   test('unwraps Atom { value } text fields (The Verge)', () => {
     const [first] = normalizeFeed(fixture('verge-ai'));

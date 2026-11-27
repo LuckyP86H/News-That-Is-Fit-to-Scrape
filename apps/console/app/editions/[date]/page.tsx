@@ -1,8 +1,9 @@
 import { parseEditionDate } from '@newsroom/core';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import DeepDive from '@/app/components/deep-dive';
 import EditionStatusBadge from '@/app/components/status-badge';
-import { getEditionView } from '@/lib/editions';
+import { getEditionView, listEditionStoryRefs, readDeepDive } from '@/lib/editions';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,6 +29,8 @@ export default async function EditionPage({ params }: { params: Promise<{ date: 
     );
   }
   const { row, stories } = view;
+  // Step 10: story IDs in the same order as `stories`, for the Deep dive buttons.
+  const storyRefs = listEditionStoryRefs(date);
   return (
     <main className="mx-auto w-full max-w-3xl flex-1 px-6 py-10">
       <p className="text-sm">
@@ -95,6 +98,7 @@ export default async function EditionPage({ params }: { params: Promise<{ date: 
                 </span>
               ))}
             </p>
+            {storyRefs[i] && <DeepDive storyId={storyRefs[i].storyId} stored={readDeepDive(storyRefs[i].storyId)} />}
           </article>
         ))}
       </div>

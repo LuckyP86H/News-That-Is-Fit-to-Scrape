@@ -14,12 +14,14 @@
     "@temporalio/activity": "catalog:",
     "@temporalio/client": "catalog:",
     "@temporalio/envconfig": "catalog:",
+    "@temporalio/vercel-ai-sdk": "catalog:",
     "@temporalio/worker": "catalog:",
     "@temporalio/workflow": "catalog:",
     "ai": "catalog:",
     "drizzle-orm": "catalog:",
     "feedsmith": "catalog:",
-    "ollama-ai-provider-v2": "catalog:"
+    "ollama-ai-provider-v2": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@temporalio/testing": "catalog:",

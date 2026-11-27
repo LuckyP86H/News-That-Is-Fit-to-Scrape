@@ -8,6 +8,8 @@ import {
   DAILY_EDITION_SCHEDULE_ID,
   type DailyEditionResult,
   DEFAULT_APPROVAL_TIMEOUT,
+  type DeepDiveProgress,
+  deepDiveQuery,
   type EditionDate,
   editionDateForInstant,
   editionWorkflowId,
@@ -220,6 +222,66 @@ export async function approveEdition(date: string): Promise<ActionOutcome> {
     return { ok: true, message: `Approved ${date}; publishing now.` };
   } catch (err) {
     return { ok: false, message: errorMessage(err) };
+  }
+}
+
+/** The deep-dive workflow's ID for one story (Step 10): one dive per story at a time. */
+export function deepDiveWorkflowId(storyId: number): string {
+  return `deep-dive-${storyId}`;
+}
+
+export type DeepDiveState =
+  | { kind: 'none' }
+  | { kind: 'running'; progress: DeepDiveProgress }
+  | { kind: 'done'; progress: DeepDiveProgress }
+  | { kind: 'unreachable'; error: string };
+
+/**
+ * Starts a deep dive for one story (Step 10). The workflow type is named by
+ * string, as `startEdition` does for the edition workflow — the console must
+ * not import worker code. Re-clicking while a dive runs is refused by
+ * Temporal's workflow-ID rule and reported, not treated as an error worth
+ * hiding; after a dive has finished, clicking again starts a fresh run
+ * (the default reuse policy allows a closed workflow's ID) and the new
+ * briefing replaces the stored one when it completes.
+ */
+export async function startDeepDive(storyId: number): Promise<ActionOutcome> {
+  try {
+    const client = await temporalClient();
+    await client.workflow.start('deepDiveWorkflow', {
+      taskQueue: NEWSROOM_TASK_QUEUE,
+      workflowId: deepDiveWorkflowId(storyId),
+      args: [{ storyId }],
+    });
+    return { ok: true, message: `Deep dive started for story ${storyId}; progress appears below.` };
+  } catch (err) {
+    const message = errorMessage(err);
+    if (/already started|WorkflowExecutionAlreadyStarted/i.test(message)) {
+      return { ok: false, message: `A deep dive for story ${storyId} already exists; its state is shown below.` };
+    }
+    return { ok: false, message };
+  }
+}
+
+/** Current deep-dive state for one story: live progress by query, or the result once finished. */
+export async function getDeepDive(storyId: number): Promise<DeepDiveState> {
+  let client: Client;
+  try {
+    client = await temporalClient();
+  } catch (err) {
+    return { kind: 'unreachable', error: `Cannot connect to Temporal: ${errorMessage(err)}` };
+  }
+  const handle = client.workflow.getHandle(deepDiveWorkflowId(storyId));
+  try {
+    const description = await handle.describe();
+    if (description.status.name === 'RUNNING') {
+      return { kind: 'running', progress: await handle.query(deepDiveQuery) };
+    }
+    const result = (await handle.result()) as DeepDiveProgress;
+    return { kind: 'done', progress: result };
+  } catch (err) {
+    if (err instanceof WorkflowNotFoundError) return { kind: 'none' };
+    return { kind: 'unreachable', error: errorMessage(err) };
   }
 }
 

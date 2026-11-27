@@ -8,7 +8,7 @@ import { Worker } from '@temporalio/worker';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { type ActivityDeps, createActivities } from '../src/activities/index.ts';
 import { type DailyEditionResult, dailyEditionWorkflow } from '../src/workflows/index.ts';
-import { testDeps } from './helpers.ts';
+import { aiSdkTestPlugin, testDeps } from './helpers.ts';
 
 let env: TestWorkflowEnvironment;
 beforeAll(async () => {
@@ -34,17 +34,19 @@ async function runUndatedEdition(
   workflowId: string,
   scheduledStartTime?: Date,
 ): Promise<DailyEditionResult> {
-  const { summarizeStory, checkSummary, discardSummary, ...newsroomActivities } = createActivities(deps);
+  const { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, ...newsroomActivities } =
+    createActivities(deps);
   const newsroom = await Worker.create({
     connection: env.nativeConnection,
     taskQueue: 'newsroom',
     workflowsPath: WORKFLOWS_PATH,
+    plugins: [aiSdkTestPlugin()],
     activities: newsroomActivities,
   });
   const llmWorker = await Worker.create({
     connection: env.nativeConnection,
     taskQueue: 'llm',
-    activities: { summarizeStory, checkSummary, discardSummary },
+    activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle },
     maxConcurrentActivityTaskExecutions: 1,
   });
   const runs = Promise.all([newsroom.run(), llmWorker.run()]);

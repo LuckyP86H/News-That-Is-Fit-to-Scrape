@@ -42,6 +42,28 @@ export function titleTokens(title: string): Set<string> {
   return tokens;
 }
 
+/**
+ * The verdict of the Step 10 Hacker News relevance check ("is this about AI?").
+ * The model is asked for exactly one word; anything that is not a clear yes or
+ * no — extra prose, an empty answer, a refusal — is 'ambiguous'. Callers treat
+ * 'ambiguous' as NOT AI (fail closed): the filter's job is to keep the edition
+ * AI-only, and an unreadable verdict is recorded in `llm_calls` either way.
+ */
+export type AiRelevanceVerdict = 'yes' | 'no' | 'ambiguous';
+
+export function parseAiRelevance(text: string): AiRelevanceVerdict {
+  const first =
+    text
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z]/g, ' ')
+      .trim()
+      .split(/\s+/)[0] ?? '';
+  if (first === 'yes') return 'yes';
+  if (first === 'no') return 'no';
+  return 'ambiguous';
+}
+
 export function jaccard(a: Set<string>, b: Set<string>): number {
   if (a.size === 0 || b.size === 0) return 0;
   let inter = 0;

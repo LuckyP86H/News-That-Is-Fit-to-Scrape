@@ -3,7 +3,7 @@
 // console (a Temporal client) imports them from '@newsroom/core' instead of reaching
 // into worker internals. This module must stay free of Node APIs and I/O: workflow
 // code imports it too, inside Temporal's deterministic sandbox.
-import { defineQuery, defineUpdate } from '@temporalio/workflow';
+import { defineQuery, defineSignal, defineUpdate } from '@temporalio/workflow';
 import type { EditionStage } from './edition.ts';
 
 /** Whether an edition waits for a human decision before publishing. */
@@ -134,3 +134,80 @@ export const approveUpdate = defineUpdate<void, []>('approve');
 
 /** Reject the edition waiting in `awaiting-approval`; it is then NOT published. Same validator as approve. */
 export const rejectUpdate = defineUpdate<void, [reason: string]>('reject');
+
+// ---------------------------------------------------------------------------
+// Step 10: the news-desk entity workflow. One long-lived workflow instance is
+// the "news desk": clients tell it which topics to watch with signals, ask it
+// to scan published editions, and read its state back with a query. It uses
+// continue-as-new to keep its history small (see workflows/index.ts).
+// ---------------------------------------------------------------------------
+
+/** One watchlist change: add or remove a topic (matched case-insensitively). */
+export interface WatchTopicCommand {
+  action: 'add' | 'remove';
+  topic: string;
+}
+
+/** One published story that matched a watched topic. */
+export interface DeskMatch {
+  topic: string;
+  storyId: number;
+  headline: string;
+  editionDate: string;
+}
+
+/** The news desk's full state — also the continue-as-new carry-over shape. */
+export interface NewsDeskState {
+  topics: string[];
+  matches: DeskMatch[];
+  /** Story IDs already recorded as matches, so a rescan never duplicates one. */
+  seenStoryIds: number[];
+  /** Signals handled in the current run (reset by continue-as-new). */
+  eventsHandled: number;
+  /** How many times this desk has continued as new. */
+  generation: number;
+  /** The most recent scan's match count, or null before the first scan. */
+  lastScanMatches: number | null;
+}
+
+export interface NewsDeskInput {
+  /** Continue as new after this many handled signals (default 25). */
+  continueAfterEvents?: number;
+  /** Carried state from the previous run, set only by continue-as-new. */
+  state?: NewsDeskState;
+}
+
+/** Add or remove a watched topic. */
+export const watchTopicSignal = defineSignal<[WatchTopicCommand]>('watchTopic');
+
+/** Ask the desk to scan newly published editions for its watched topics now. */
+export const scanEditionsSignal = defineSignal('scanEditions');
+
+/** The desk's current state: watchlist, matches, counters. */
+export const newsDeskQuery = defineQuery<NewsDeskState>('newsDeskState');
+
+// ---------------------------------------------------------------------------
+// Step 10: the deep-dive agent. A console button starts one workflow per
+// story; progress is read back with this query and the finished briefing is
+// the workflow's result (also stored by an activity — see the workflow).
+// ---------------------------------------------------------------------------
+
+export interface DeepDiveInput {
+  storyId: number;
+  /** Model ID passed to the worker's configured provider (default: the newsroom model name). */
+  modelId?: string;
+}
+
+export interface DeepDiveProgress {
+  storyId: number;
+  stage: 'starting' | 'researching' | 'writing' | 'done' | 'failed';
+  /** Tool names invoked so far, in order (fetchArticlePage / findRelatedStories). */
+  toolCalls: string[];
+  /** Model steps completed so far. */
+  steps: number;
+  /** The finished briefing, once stage is 'done'. */
+  result?: string;
+  error?: string;
+}
+
+export const deepDiveQuery = defineQuery<DeepDiveProgress>('deepDiveProgress');
