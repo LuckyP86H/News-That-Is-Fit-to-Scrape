@@ -21,6 +21,11 @@
 # CHILD_ID may name the completed child whose history is shown (default
 # story-3):
 #   SAFE_DEPLOY_GIF=1 pnpm gifs
+# For the LaunchAgent install GIF (Step 6), run on macOS from the master
+# checkout; it really (re)installs the agents, which is safe to repeat.
+# Like every mode here it re-records crash-and-resume.gif first; to record
+# only this GIF, run `vhs scripts/gifs/launchagents.tape` instead:
+#   LAUNCHAGENTS_GIF=1 pnpm gifs
 set -e
 cd "$(dirname "$0")/../.."
 
@@ -57,4 +62,10 @@ if [ -n "$SAFE_DEPLOY_GIF" ]; then
   vhs scripts/gifs/safe-deploy.tape
 else
   echo "skipping safe-deploy.gif: set SAFE_DEPLOY_GIF=1 (see header)"
+fi
+
+if [ -n "$LAUNCHAGENTS_GIF" ]; then
+  vhs scripts/gifs/launchagents.tape
+else
+  echo "skipping launchagents-install.gif: set LAUNCHAGENTS_GIF=1 (see header)"
 fi

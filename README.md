@@ -143,30 +143,20 @@ temporal schedule backfill --schedule-id daily-edition \
   --start-time 2026-11-19T11:30:00Z --end-time 2026-11-19T12:30:00Z   # 06:30 EST that day
 ```
 
-Keep it running at login (macOS LaunchAgents, templates in `ops/launchd/`):
-
-> **Owner action — install these on your Mac; they are not installed for you.**
-> The server and worker agents use `KeepAlive` and log to `.data/logs/`; the
-> third re-applies `OLLAMA_NO_CLOUD=1` at every login (the Step 0 setting
-> does not survive a reboot on its own).
+Keep it running at login (macOS LaunchAgents, templates in `ops/launchd/`). One idempotent script fills in the templates' paths, starts the agents, waits until the server is healthy and the worker polls, creates the daily schedule, and prints the state:
 
 ```sh
-mkdir -p .data/logs ~/Library/LaunchAgents
-# Fill in the templates' placeholders first:
-#   __REPO__     — this repo's absolute path
-#   __TEMPORAL__ — `which temporal` (e.g. /opt/homebrew/bin/temporal)
-#   __NODE24__   — nvm's Node 24 binary (e.g. ~/.nvm/versions/node/v24.22.3/bin/node)
-sed -e "s|__REPO__|$PWD|g" -e "s|__TEMPORAL__|$(which temporal)|g" \
-  ops/launchd/com.newsroom.temporal-server.plist > ~/Library/LaunchAgents/com.newsroom.temporal-server.plist
-sed -e "s|__REPO__|$PWD|g" -e "s|__NODE24__|$HOME/.nvm/versions/node/v24.22.3/bin/node|g" \
-  ops/launchd/com.newsroom.worker.plist > ~/Library/LaunchAgents/com.newsroom.worker.plist
-cp ops/launchd/com.newsroom.ollama-nocloud.plist ~/Library/LaunchAgents/   # no placeholders
-launchctl load ~/Library/LaunchAgents/com.newsroom.temporal-server.plist
-launchctl load ~/Library/LaunchAgents/com.newsroom.worker.plist
-launchctl load ~/Library/LaunchAgents/com.newsroom.ollama-nocloud.plist
-# If Ollama was already running, quit and reopen it once so it picks up
-# OLLAMA_NO_CLOUD. Then create the schedule as in step 3 above.
+git switch master && git pull --ff-only   # the agents run this checkout's code
+sh ops/launchd/install.sh                 # install or reinstall; safe to re-run
+sh ops/launchd/install.sh --check         # report only: agents, server, worker pollers, schedule
+sh ops/launchd/install.sh --uninstall     # stop the agents and remove them
 ```
+
+The server and worker agents use `KeepAlive` and log to `.data/logs/` (the worker's SDK log is `worker.error.log`); the third agent re-applies `OLLAMA_NO_CLOUD=1` at every login. The script finds the Temporal CLI with `command -v temporal` and the newest nvm Node 24; `TEMPORAL=`, `NODE24=` and `NEWSROOM_REPO=` override them. Keep this checkout on `master`: switching branches changes what the worker runs the next time it restarts.
+
+![Installing the LaunchAgents: the script's paths, the three agents started, the server healthy and the worker polling, the daily schedule updated, then a later --check run and the three plists in ~/Library/LaunchAgents](docs/launchagents-install.gif)
+
+*The LaunchAgent install (Step 6) — recorded with VHS from the real install on the owner's Mac, 2026-11-27.*
 
 Check the activities against the real world (live feeds and the local model, about 20 seconds):
 
