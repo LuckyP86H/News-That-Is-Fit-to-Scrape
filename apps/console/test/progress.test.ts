@@ -5,8 +5,16 @@
 // 'scheduled') and after it published (a finished run, or a stored
 // 'published' row) — so every state except a truly untouched date must
 // refuse here, and `startEdition` backstops the same rule server-side.
+import type { DailyEditionResult, EditionProgress } from '@newsroom/core';
 import { describe, expect, test } from 'vitest';
-import { canRunNow, droppedStoryReasonLabel, formatDroppedStories, type ProgressState } from '../lib/progress.ts';
+import {
+  canRunNow,
+  droppedStoryReasonLabel,
+  formatDroppedStories,
+  normalizeDailyEditionResult,
+  normalizeEditionProgress,
+  type ProgressState,
+} from '../lib/progress.ts';
 
 const runningScheduled: ProgressState = {
   kind: 'running',
@@ -79,5 +87,59 @@ describe('dropped-stories panel labels (LEARNING.md proposals 1+2)', () => {
       ]),
     ).toBe('story 2 (empty source), story 13 (summary check failed), story 19 (failed)');
     expect(formatDroppedStories([])).toBe('');
+  });
+
+  test('sorts by storyId for an out-of-order input, without mutating it (fix round, Nit 3)', () => {
+    const outOfOrder = [
+      { storyId: 19, reason: 'failed' },
+      { storyId: 2, reason: 'empty-source' },
+      { storyId: 13, reason: 'summary-check-failed' },
+    ] as const;
+    expect(formatDroppedStories(outOfOrder)).toBe(
+      'story 2 (empty source), story 13 (summary check failed), story 19 (failed)',
+    );
+    expect(outOfOrder.map((d) => d.storyId)).toEqual([19, 2, 13]);
+  });
+});
+
+describe('old-shape payload normalization (fix round, Fix 1: pre-PR runs have no droppedStories key)', () => {
+  // A payload exactly as a run executed by pre-PR code returns it: every
+  // pre-existing field present, `droppedStories` absent entirely.
+  const oldProgress = {
+    editionDate: '2026-11-27',
+    stage: 'summarizing',
+    missingSources: [],
+    storiesDone: 3,
+    storiesTotal: 20,
+  } as unknown as EditionProgress;
+
+  const oldResult = {
+    editionDate: '2026-11-27',
+    stage: 'published',
+    missingSources: [],
+    storiesDone: 18,
+    storiesTotal: 20,
+    storyCount: 18,
+  } as unknown as DailyEditionResult;
+
+  test('a progress payload with no droppedStories key normalizes to [] and renders without throwing', () => {
+    const normalized = normalizeEditionProgress(oldProgress);
+    expect(normalized.droppedStories).toEqual([]);
+    expect(normalized.storiesDone).toBe(3);
+    expect(() => formatDroppedStories(normalized.droppedStories)).not.toThrow();
+    expect(formatDroppedStories(normalized.droppedStories)).toBe('');
+  });
+
+  test('a result payload with no droppedStories key normalizes to [] and renders without throwing', () => {
+    const normalized = normalizeDailyEditionResult(oldResult);
+    expect(normalized.droppedStories).toEqual([]);
+    expect(normalized.storyCount).toBe(18);
+    expect(() => formatDroppedStories(normalized.droppedStories)).not.toThrow();
+  });
+
+  test('a payload that already carries droppedStories is left unchanged', () => {
+    const dropped = [{ storyId: 2, reason: 'empty-source' }] as const;
+    expect(normalizeEditionProgress({ ...oldProgress, droppedStories: [...dropped] }).droppedStories).toEqual(dropped);
+    expect(normalizeDailyEditionResult({ ...oldResult, droppedStories: [...dropped] }).droppedStories).toEqual(dropped);
   });
 });

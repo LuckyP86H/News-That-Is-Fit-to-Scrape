@@ -21,7 +21,14 @@ editions on a public page. Base: master `caa087b`.
      are recorded immediately in `droppedStories` as `empty-source`. They
      are not published (no summary → the renderer's summaries inner join in
      `getEditionStories` already excludes them), not failed, and cannot
-     wedge the edition.
+     wedge the edition. Caveat (fix round, Fix 3): that "not published"
+     holds for a story with no stored summary; on a re-run of a date first
+     produced by pre-PR code, a story with a pre-existing stored summary
+     from that earlier run still renders/publishes (the renderer's
+     summaries inner join includes it, and an already-published date's file
+     never changes) — the drop record describes the current run's routing,
+     and the harmful direction (new code publishing an unvetted summary)
+     remains impossible.
 2. **Dropped stories in the edition result (proposal 2).**
    - `packages/core/src/contracts.ts`: `StoryDropReason`
      (`'summary-check-failed' | 'empty-source' | 'failed'`), `DroppedStory
@@ -111,3 +118,57 @@ No panel screenshot is attached: this build ran in an agent VM without a
 live browser session to capture the running console. The exact line the
 panel renders for the motivating case is:
 `Dropped stories: story 2 (empty source), story 13 (summary check failed)`.
+
+## Fix round (2026-11-27, clean-context adversarial review: SOUND WITH FINDINGS)
+
+- **Fix 1 (should-fix, real crash) — console panel crashed on runs
+  produced by pre-PR code.** Payloads from such runs have no
+  `droppedStories` key, and the panel reads
+  `progress.droppedStories.length` unguarded, so any pre-deploy date
+  still resolvable (including the 2026-11-27 edition itself) threw a
+  `TypeError`. Fixed at the normalization point: pure
+  `normalizeEditionProgress` / `normalizeDailyEditionResult` in
+  `apps/console/lib/progress.ts` default `droppedStories` to `[]` when
+  absent, and `apps/console/lib/temporal.ts` applies them to both the
+  progress-query and workflow-result paths. Console tests pin the
+  old-shape payload (no key) normalizing to `[]` and rendering through
+  the formatter without throwing.
+- **Fix 2 (should-fix, live-progress regression) — per-child ticking
+  restored in the `patched('story-workflows')` branch.** The first build
+  applied `allSettled` outcomes only after ALL children settled, so
+  `storiesDone` stayed 0 and child drops stayed invisible for the whole
+  summarizing stage. Each `executeChild` promise is now tapped so its
+  outcome is recorded as that child settles (success → `storiesDone++`;
+  rejection → the dropped entry with its extracted reason), and the
+  tapped promises are `allSettled`. Command-free: `executeChild` is
+  still invoked synchronously in map order with identical
+  workflowId/args/parentClosePolicy — replay 6/6 is the proof.
+- **Fix 3 (should-fix, documentation) — re-run caveat.** The flat
+  "not published" claim for skipped stories is qualified in §1 above:
+  on a re-run of a date first produced by pre-PR code, a story with a
+  pre-existing stored summary still renders/publishes; the drop record
+  describes the current run's routing, and new code publishing an
+  unvetted summary remains impossible.
+- **Nit 1 — `storyDropReasonForError` hardened.** The walk is wrapped
+  so any internal throw (e.g. a hostile throwing getter reached via
+  `Object.values`) yields `'failed'` instead of throwing inside the
+  workflow; a core unit test with a throwing-getter object pins it.
+- **Nit 2 — PR-body claim precision.** The PR body's headline claim
+  now reads that empty-source stories never reach the summarize/check
+  child — no summary is generated from an empty source; the
+  pre-clustering HN relevance check is unchanged (it still runs for
+  link-only articles before clustering, as before this PR).
+- **Nit 3 — deterministic panel ordering.** `formatDroppedStories`
+  sorts a copy of the list by `storyId` (the workflow's array is not
+  mutated), since empty-source entries are recorded before child
+  failures regardless of ID; its unit test pins the sorted output for
+  an out-of-order input.
+
+Fix-round verification (local, this VM): `pnpm typecheck` pass;
+`pnpm lint` pass; core + console vitest 71 pass (contracts 13,
+progress 12 — including the new Fix 1 / Nit 1 / Nit 3 tests); worker
+activity/feed/HN/LLM/replay vitest 58 pass with **replay 6/6**;
+remaining worker files 10 pass / 1 skipped (live, by design);
+`pnpm --filter @newsroom/console build` pass. The time-skipping
+workflow tests still cannot run locally (no Java) — CI is their
+arbiter.

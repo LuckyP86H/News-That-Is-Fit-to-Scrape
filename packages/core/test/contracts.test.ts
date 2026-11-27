@@ -69,6 +69,18 @@ describe('storyDropReasonForError (LEARNING.md proposal 2: dropped-story reasons
     cyclic.cause = cyclic;
     expect(storyDropReasonForError(cyclic)).toBe('failed');
   });
+
+  test('a hostile object with a throwing getter yields failed instead of throwing (fix round, Nit 1)', () => {
+    const hostile: Record<string, unknown> = {};
+    Object.defineProperty(hostile, 'boom', {
+      enumerable: true,
+      get() {
+        throw new Error('hostile getter');
+      },
+    });
+    expect(() => storyDropReasonForError(hostile)).not.toThrow();
+    expect(storyDropReasonForError(hostile)).toBe('failed');
+  });
 });
 
 describe('validateDailyEditionInput (Step 5 fix round: approval inputs validated early)', () => {

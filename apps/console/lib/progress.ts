@@ -39,5 +39,31 @@ export function droppedStoryReasonLabel(reason: StoryDropReason): string {
 
 /** The panel's dropped-stories list, e.g. `story 2 (empty source), story 13 (summary check failed)`. */
 export function formatDroppedStories(droppedStories: readonly DroppedStory[]): string {
-  return droppedStories.map((d) => `story ${d.storyId} (${droppedStoryReasonLabel(d.reason)})`).join(', ');
+  // Sorted by storyId for a deterministic panel line (fix round, Nit 3):
+  // empty-source drops are recorded before summarizing and child failures
+  // are recorded as children settle, so the workflow's array order is
+  // routing/settlement order, not ID order. Copy before sorting — the
+  // workflow's array must not be mutated.
+  return [...droppedStories]
+    .sort((a, b) => a.storyId - b.storyId)
+    .map((d) => `story ${d.storyId} (${droppedStoryReasonLabel(d.reason)})`)
+    .join(', ');
+}
+
+/**
+ * Normalizes a progress-query payload from a workflow run (fix round,
+ * Fix 1). Runs executed by pre-PR code have no `droppedStories` key at
+ * all — the field did not exist — so an unguarded read in the panel
+ * throws for any pre-deploy date still resolvable and for an old-code
+ * run in flight during deploy. Default it to `[]` when absent. Pure, so
+ * it lives here with the other panel rules; `lib/temporal.ts` applies it
+ * at the point both payload paths enter the console.
+ */
+export function normalizeEditionProgress(progress: EditionProgress): EditionProgress {
+  return { ...progress, droppedStories: progress.droppedStories ?? [] };
+}
+
+/** The finished-run counterpart of `normalizeEditionProgress`: a pre-PR run's result has no `droppedStories` key. */
+export function normalizeDailyEditionResult(result: DailyEditionResult): DailyEditionResult {
+  return { ...result, droppedStories: result.droppedStories ?? [] };
 }

@@ -51,24 +51,38 @@ export interface DroppedStory {
  * including non-object inputs, is a generic 'failed'.
  */
 export function storyDropReasonForError(err: unknown): StoryDropReason {
-  const seen = new Set<unknown>();
-  const queue: unknown[] = [err];
-  while (queue.length > 0) {
-    const cur = queue.shift();
-    if (cur === null || typeof cur !== 'object' || seen.has(cur)) continue;
-    seen.add(cur);
-    const obj = cur as Record<string, unknown>;
-    if (obj.type === 'SummaryCheckFailed') return 'summary-check-failed';
-    const info = obj.applicationFailureInfo;
-    if (info !== null && typeof info === 'object' && (info as Record<string, unknown>).type === 'SummaryCheckFailed') {
-      return 'summary-check-failed';
+  // The whole walk is guarded (fix round, Nit 1): this helper handles
+  // unknown shapes, and a hostile object — e.g. a throwing getter reached
+  // via Object.values — must not make it throw. A throw inside the
+  // workflow would fail the workflow task deterministically, so any
+  // internal throw degrades to the generic 'failed'. Real Temporal
+  // failure objects are plain data; this is insurance only.
+  try {
+    const seen = new Set<unknown>();
+    const queue: unknown[] = [err];
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      if (cur === null || typeof cur !== 'object' || seen.has(cur)) continue;
+      seen.add(cur);
+      const obj = cur as Record<string, unknown>;
+      if (obj.type === 'SummaryCheckFailed') return 'summary-check-failed';
+      const info = obj.applicationFailureInfo;
+      if (
+        info !== null &&
+        typeof info === 'object' &&
+        (info as Record<string, unknown>).type === 'SummaryCheckFailed'
+      ) {
+        return 'summary-check-failed';
+      }
+      // `cause`/`failure` are followed explicitly as well as through the
+      // generic walk: on real Error/Failure instances they may be
+      // non-enumerable, which Object.values would miss.
+      for (const value of [obj.cause, obj.failure, ...Object.values(obj)]) {
+        if (value !== null && typeof value === 'object') queue.push(value);
+      }
     }
-    // `cause`/`failure` are followed explicitly as well as through the
-    // generic walk: on real Error/Failure instances they may be
-    // non-enumerable, which Object.values would miss.
-    for (const value of [obj.cause, obj.failure, ...Object.values(obj)]) {
-      if (value !== null && typeof value === 'object') queue.push(value);
-    }
+  } catch {
+    return 'failed';
   }
   return 'failed';
 }

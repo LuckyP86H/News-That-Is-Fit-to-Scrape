@@ -23,7 +23,12 @@ import {
 import { Client, Connection, type WorkflowHandle, WorkflowNotFoundError } from '@temporalio/client';
 import { loadClientConnectConfig } from '@temporalio/envconfig';
 import { getEditionRow } from './editions';
-import type { EditionRunSource, ProgressState } from './progress';
+import {
+  type EditionRunSource,
+  normalizeDailyEditionResult,
+  normalizeEditionProgress,
+  type ProgressState,
+} from './progress';
 
 let clientPromise: Promise<Client> | undefined;
 
@@ -155,10 +160,14 @@ export async function getProgress(date: string): Promise<ProgressState> {
   try {
     const description = await run.handle.describe();
     if (description.status.name === 'RUNNING') {
-      const progress = await run.handle.query(progressQuery);
+      // Normalize at this entry point (fix round, Fix 1): a run executed
+      // by pre-PR code returns a progress payload with no `droppedStories`
+      // key, which the panel reads unguarded — default it to [] here so
+      // both payload paths are safe.
+      const progress = normalizeEditionProgress(await run.handle.query(progressQuery));
       return { kind: 'running', progress, source: run.source };
     }
-    const result = (await run.handle.result()) as DailyEditionResult;
+    const result = normalizeDailyEditionResult((await run.handle.result()) as DailyEditionResult);
     return { kind: 'finished', result, source: run.source };
   } catch (err) {
     if (err instanceof WorkflowNotFoundError) {

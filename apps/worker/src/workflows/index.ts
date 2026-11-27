@@ -357,11 +357,17 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
   // deprecated in this step because its divergence is not structural
   // (see there).
   if (patched('story-workflows')) {
-    // Capturing the allSettled results adds no commands: fulfilled children
-    // count toward storiesDone, rejected ones are recorded in
+    // Each child's outcome is recorded as that child settles (fix round,
+    // Fix 2), restoring the pre-PR live progress: fulfilled children count
+    // toward storiesDone immediately, rejected ones are recorded in
     // droppedStories with their classified reason (proposal 2) instead of
-    // being silently discarded as before.
-    const settled = await Promise.allSettled(
+    // being silently discarded as before — not only after ALL children
+    // settle, which left storiesDone at 0 for the whole summarizing stage.
+    // The tap adds no commands: `executeChild` is still invoked
+    // synchronously in map order with identical workflowId/args/
+    // parentClosePolicy, and `.then` on its promise issues no command;
+    // `allSettled` over the tapped promises simply waits for every child.
+    await Promise.allSettled(
       runnableStoryIds.map((storyId) =>
         executeChild(storyWorkflow, {
           workflowId: `story-${storyId}`,
@@ -373,17 +379,16 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
           // edition that will never render, and its result would be orphaned.
           // The child's lifetime is exactly the edition's.
           parentClosePolicy: ParentClosePolicy.TERMINATE,
-        }),
+        }).then(
+          () => {
+            state.storiesDone++;
+          },
+          (err: unknown) => {
+            state.droppedStories.push({ storyId, reason: storyDropReasonForError(err) });
+          },
+        ),
       ),
     );
-    settled.forEach((outcome, i) => {
-      const storyId = runnableStoryIds[i] as number;
-      if (outcome.status === 'fulfilled') {
-        state.storiesDone++;
-      } else {
-        state.droppedStories.push({ storyId, reason: storyDropReasonForError(outcome.reason) });
-      }
-    });
   } else {
     // Pre-Step-8 legacy branch, kept verbatim apart from running over
     // runnableStoryIds — which equals storyIds on every history that can
