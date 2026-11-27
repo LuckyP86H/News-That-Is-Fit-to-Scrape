@@ -3,6 +3,7 @@ import {
   type DailyEditionInput,
   DEFAULT_APPROVAL_TIMEOUT,
   parseApprovalTimeoutMs,
+  storyDropReasonForError,
   validateDailyEditionInput,
 } from '../src/contracts.ts';
 
@@ -22,6 +23,63 @@ describe('parseApprovalTimeoutMs', () => {
     expect(() => parseApprovalTimeoutMs('0 seconds')).toThrow(/Invalid approval timeout/);
     expect(() => parseApprovalTimeoutMs('3 fortnights')).toThrow(/Invalid approval timeout/);
     expect(() => parseApprovalTimeoutMs('')).toThrow(/Invalid approval timeout/);
+  });
+});
+
+describe('storyDropReasonForError (LEARNING.md proposal 2: dropped-story reasons)', () => {
+  test('a SummaryCheckFailed failure at the top level is summary-check-failed', () => {
+    expect(
+      storyDropReasonForError({ type: 'SummaryCheckFailed', message: 'summary failed the fact check twice' }),
+    ).toBe('summary-check-failed');
+  });
+
+  test('SummaryCheckFailed nested in a child-failure-shaped cause chain is found', () => {
+    // The shape a rejected storyWorkflow child reaches the parent in:
+    // ChildWorkflowFailure -> (cause) Activity/Workflow failure -> ApplicationFailure.
+    const childFailure = {
+      name: 'ChildWorkflowFailure',
+      cause: {
+        name: 'WorkflowFailure',
+        cause: { name: 'ApplicationFailure', type: 'SummaryCheckFailed', message: 'check failed twice' },
+      },
+    };
+    expect(storyDropReasonForError(childFailure)).toBe('summary-check-failed');
+  });
+
+  test('SummaryCheckFailed inside a failure/applicationFailureInfo object is found', () => {
+    const failure = { failure: { applicationFailureInfo: { type: 'SummaryCheckFailed' } } };
+    expect(storyDropReasonForError(failure)).toBe('summary-check-failed');
+  });
+
+  test('an unrelated failure chain is a generic failed', () => {
+    const other = { name: 'ChildWorkflowFailure', cause: { type: 'ActivityFailed', message: 'model is down' } };
+    expect(storyDropReasonForError(other)).toBe('failed');
+    expect(storyDropReasonForError(new Error('model is down'))).toBe('failed');
+  });
+
+  test('non-object inputs are safe and generic', () => {
+    expect(storyDropReasonForError(undefined)).toBe('failed');
+    expect(storyDropReasonForError(null)).toBe('failed');
+    expect(storyDropReasonForError('SummaryCheckFailed')).toBe('failed');
+    expect(storyDropReasonForError(42)).toBe('failed');
+  });
+
+  test('cyclic cause chains terminate', () => {
+    const cyclic: Record<string, unknown> = { type: 'SomethingElse' };
+    cyclic.cause = cyclic;
+    expect(storyDropReasonForError(cyclic)).toBe('failed');
+  });
+
+  test('a hostile object with a throwing getter yields failed instead of throwing (fix round, Nit 1)', () => {
+    const hostile: Record<string, unknown> = {};
+    Object.defineProperty(hostile, 'boom', {
+      enumerable: true,
+      get() {
+        throw new Error('hostile getter');
+      },
+    });
+    expect(() => storyDropReasonForError(hostile)).not.toThrow();
+    expect(storyDropReasonForError(hostile)).toBe('failed');
   });
 });
 

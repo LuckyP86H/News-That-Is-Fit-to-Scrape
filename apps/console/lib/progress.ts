@@ -2,7 +2,7 @@
 // the panel renders by. This module is deliberately free of server-only
 // imports (no Temporal client, no database) so the client panel can import
 // the predicate as a value, not just the types.
-import type { DailyEditionResult, EditionProgress } from '@newsroom/core';
+import type { DailyEditionResult, DroppedStory, EditionProgress, StoryDropReason } from '@newsroom/core';
 
 /** Which start path produced a date's workflow run: a person (console/CLI) or the daily schedule. */
 export type EditionRunSource = 'manual' | 'scheduled';
@@ -23,4 +23,44 @@ export type ProgressState =
  */
 export function canRunNow(state: ProgressState): boolean {
   return state.kind === 'not-running' && state.editionStatus === undefined;
+}
+
+/** Human-readable label for one drop reason, for the operator panel (not the reader-facing edition). */
+export function droppedStoryReasonLabel(reason: StoryDropReason): string {
+  switch (reason) {
+    case 'summary-check-failed':
+      return 'summary check failed';
+    case 'failed':
+      return 'failed';
+  }
+}
+
+/** The panel's dropped-stories list, e.g. `story 13 (summary check failed), story 19 (failed)`. */
+export function formatDroppedStories(droppedStories: readonly DroppedStory[]): string {
+  // Sorted by storyId for a deterministic panel line (fix round, Nit 3):
+  // child failures are recorded as children settle, so the workflow's
+  // array order is settlement order, not ID order. Copy before sorting — the
+  // workflow's array must not be mutated.
+  return [...droppedStories]
+    .sort((a, b) => a.storyId - b.storyId)
+    .map((d) => `story ${d.storyId} (${droppedStoryReasonLabel(d.reason)})`)
+    .join(', ');
+}
+
+/**
+ * Normalizes a progress-query payload from a workflow run (fix round,
+ * Fix 1). Runs executed by pre-PR code have no `droppedStories` key at
+ * all — the field did not exist — so an unguarded read in the panel
+ * throws for any pre-deploy date still resolvable and for an old-code
+ * run in flight during deploy. Default it to `[]` when absent. Pure, so
+ * it lives here with the other panel rules; `lib/temporal.ts` applies it
+ * at the point both payload paths enter the console.
+ */
+export function normalizeEditionProgress(progress: EditionProgress): EditionProgress {
+  return { ...progress, droppedStories: progress.droppedStories ?? [] };
+}
+
+/** The finished-run counterpart of `normalizeEditionProgress`: a pre-PR run's result has no `droppedStories` key. */
+export function normalizeDailyEditionResult(result: DailyEditionResult): DailyEditionResult {
+  return { ...result, droppedStories: result.droppedStories ?? [] };
 }

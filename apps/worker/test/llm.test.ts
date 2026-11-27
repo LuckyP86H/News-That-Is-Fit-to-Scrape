@@ -114,6 +114,32 @@ describe('checkSummary (Step 8 self-check)', () => {
     expect(deps.db.select().from(schema.summaries).all()).toHaveLength(1);
   });
 
+  test('a summary that describes its source material fails without calling the model (proposal 1)', async () => {
+    const metaSummary = JSON.stringify({
+      ...JSON.parse(GOOD_SUMMARY),
+      headlineEn: 'Title-only listing lacks body text',
+      summaryEn: 'The excerpt section contains no text.',
+    });
+    const deps = testDeps({ model: mockModel(metaSummary) });
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const storyId = seedStory(deps);
+    const env = new MockActivityEnvironment();
+    await env.run(acts.summarizeStory, { storyId });
+
+    const verdict = await env.run(acts.checkSummary, { storyId });
+    expect(verdict.ok).toBe(false);
+    expect(verdict.problems[0]).toContain('describes the source material');
+    const checks = deps.db
+      .select()
+      .from(schema.llmCalls)
+      .all()
+      .filter((c) => c.purpose === 'check');
+    expect(checks).toHaveLength(0);
+    // Read-only, like the model check: the child decides what happens next.
+    expect(deps.db.select().from(schema.summaries).all()).toHaveLength(1);
+  });
+
   test('no stored summary fails closed without calling the model', async () => {
     const deps = testDeps();
     const acts = createActivities(deps);

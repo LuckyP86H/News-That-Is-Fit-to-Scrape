@@ -103,6 +103,12 @@ describe('dailyEditionWorkflow', () => {
     expect(result.storiesDone).toBe(2);
     expect(result.storyCount).toBe(2);
     expect(deps.db.select().from(schema.summaries).all()).toHaveLength(2);
+    // Proposal 2: the dropped story is visible in the result, as a generic failure.
+    const storiesB = deps.db.select().from(schema.stories).all();
+    const summariesB = deps.db.select().from(schema.summaries).all();
+    const droppedB = storiesB.filter((s) => !summariesB.some((sum) => sum.storyId === s.id));
+    expect(droppedB).toHaveLength(1);
+    expect(result.droppedStories).toEqual([{ storyId: droppedB[0]?.id, reason: 'failed' }]);
     const failed = deps.db
       .select()
       .from(schema.llmCalls)
@@ -172,5 +178,75 @@ describe('dailyEditionWorkflow', () => {
     const [skippedId, skippedCalls] = skipped[0] as [number, typeof calls];
     expect(skippedCalls.filter((c) => c.purpose === 'summarize')).toHaveLength(2);
     expect(summaries.some((s) => s.storyId === skippedId)).toBe(false);
+    // Proposal 2: the drop is recorded with the summary-check-failed reason,
+    // distinguished from a generic failure.
+    expect(result.droppedStories).toEqual([{ storyId: skippedId, reason: 'summary-check-failed' }]);
+  });
+
+  test('(e) HN link-only story whose summary describes the missing text: rejected without a model check, dropped; title-only stories still publish', async () => {
+    // The 2026-11-27 story-2 case. Only Hacker News succeeds: item 101 (real
+    // text) plus a custom link-only item 104 (a URL, no `text`, so its
+    // article carries excerpt ''). The mock model writes a meta-summary
+    // ("the excerpt contains no text") for item 104 on both attempts and a
+    // normal summary for the rest. The deterministic source-material guard
+    // in checkSummary must reject it twice with no model check call, and
+    // the child must then be dropped as summary-check-failed.
+    const overrides: Record<string, () => Response> = {};
+    for (const s of SOURCES) if (s.kind !== 'hackernews') overrides[s.feedUrl] = notFound;
+    overrides['https://hacker-news.firebaseio.com/v0/topstories.json'] = () => Response.json([101, 104]);
+    overrides['https://hacker-news.firebaseio.com/v0/item/104.json'] = () =>
+      Response.json({
+        id: 104,
+        type: 'story',
+        by: 'fixture',
+        time: 1795341600,
+        title: 'An AI announcement shared as a social media link',
+        url: 'https://example.com/social-media-link',
+      });
+    const good = mockModel(GOOD_SUMMARY);
+    const checkOk = mockModel(CHECK_OK);
+    const meta = mockModel(
+      JSON.stringify({
+        headlineEn: 'Title-only listing lacks body text',
+        summaryEn: 'The provided source consists solely of a title. The excerpt section contains no text.',
+        headlineZh: '仅包含标题的帖子缺少正文',
+        summaryZh: '摘录部分没有任何文本。',
+        vocabulary: JSON.parse(GOOD_SUMMARY).vocabulary,
+      }),
+    );
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) => {
+        const prompt = JSON.stringify(options.prompt);
+        if (prompt.includes('fact-checker')) return checkOk.doStream(options);
+        if (prompt.includes('relevance filter')) return mockModel('yes').doStream(options);
+        return prompt.includes('social media link') ? meta.doStream(options) : good.doStream(options);
+      },
+    });
+    const deps = testDeps({ fetch: fixtureFetch(overrides), model });
+
+    const result = await runEdition(deps, 'edition-workflow-test-e');
+
+    expect(result.stage).toBe('published');
+    expect(result.storiesTotal).toBe(2);
+    expect(result.storiesDone).toBe(1);
+    expect(result.storyCount).toBe(1);
+
+    const stories = deps.db.select().from(schema.stories).all();
+    const summaries = deps.db.select().from(schema.summaries).all();
+    expect(summaries).toHaveLength(1);
+    const metaStory = stories.find((s) => !summaries.some((sum) => sum.storyId === s.id));
+    expect(metaStory).toBeDefined();
+    expect(result.droppedStories).toEqual([{ storyId: metaStory?.id, reason: 'summary-check-failed' }]);
+
+    // Its trail: two summarize calls, and no model check call (the guard
+    // rejected both summaries before the model was asked).
+    const calls = deps.db
+      .select()
+      .from(schema.llmCalls)
+      .all()
+      .filter((c) => c.storyId === metaStory?.id);
+    expect(calls.filter((c) => c.purpose === 'summarize')).toHaveLength(2);
+    expect(calls.filter((c) => c.purpose === 'check')).toHaveLength(0);
   });
 });

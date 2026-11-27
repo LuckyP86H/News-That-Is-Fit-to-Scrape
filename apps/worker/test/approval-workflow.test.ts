@@ -136,6 +136,7 @@ describe('dailyEditionWorkflow approval (Step 5)', () => {
       const waiting = await waitForStage(run.handle, 'awaiting-approval');
       expect(waiting.storiesTotal).toBeGreaterThan(0);
       expect(waiting.storiesDone).toBe(waiting.storiesTotal);
+      expect(waiting.droppedStories).toEqual([]);
       await run.handle.executeUpdate(approveUpdate);
       const result = await run.handle.result();
       expect(result.stage).toBe('published');

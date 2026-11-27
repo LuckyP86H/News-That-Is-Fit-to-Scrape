@@ -15,6 +15,7 @@ import {
   rejectUpdate,
   SCHEDULED_START_TIME_ATTRIBUTE,
   scanEditionsSignal,
+  storyDropReasonForError,
   validateDailyEditionInput,
   watchTopicSignal,
 } from '@newsroom/core';
@@ -173,6 +174,11 @@ function scheduledStartTimeIso(): string | undefined {
  * workflow then dates the edition from the schedule's scheduled start time
  * (see `scheduledStartTimeIso`), never from the time it happens to run.
  *
+ * LEARNING.md proposal 2 (2026-11-27): every story that is clustered but
+ * not published is recorded in the result's `droppedStories` (storyId +
+ * reason) — see the child call site below. Proposal 1 (no summary of an
+ * empty source) lives in the `checkSummary` activity, not here.
+ *
  * Step 8: two patch gates keep in-flight editions safe across deploys —
  * 'story-workflows' (per-story work moves into child workflows) and
  * 'render-v2' (the edition Markdown gains a contents block). Once no
@@ -204,12 +210,17 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
     missingSources: [],
     storiesDone: 0,
     storiesTotal: 0,
+    droppedStories: [],
   };
   let decision: 'approved' | 'rejected' | undefined;
 
   // Handlers are registered before the first await, so a client can query progress
   // (or be refused by a validator) from the moment the workflow starts.
-  setHandler(progressQuery, () => ({ ...state, missingSources: [...state.missingSources] }));
+  setHandler(progressQuery, () => ({
+    ...state,
+    missingSources: [...state.missingSources],
+    droppedStories: [...state.droppedStories],
+  }));
   const refuseUnlessAwaiting = (action: string): void => {
     if (decision !== undefined) {
       throw new Error(
@@ -306,6 +317,8 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
 
   state.stage = 'clustering';
   const storyIds = await io.clusterStories({ editionDate });
+  // storiesTotal stays the clustered count: storiesDone counts successful
+  // children and droppedStories explains the gap between the two.
   state.storiesTotal = storyIds.length;
 
   state.stage = 'summarizing';
@@ -322,9 +335,19 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
   // deprecated in this step because its divergence is not structural
   // (see there).
   if (patched('story-workflows')) {
+    // Each child's outcome is recorded as that child settles (fix round,
+    // Fix 2), restoring the pre-PR live progress: fulfilled children count
+    // toward storiesDone immediately, rejected ones are recorded in
+    // droppedStories with their classified reason (proposal 2) instead of
+    // being silently discarded as before — not only after ALL children
+    // settle, which left storiesDone at 0 for the whole summarizing stage.
+    // The tap adds no commands: `executeChild` is still invoked
+    // synchronously in map order with identical workflowId/args/
+    // parentClosePolicy, and `.then` on its promise issues no command;
+    // `allSettled` over the tapped promises simply waits for every child.
     await Promise.allSettled(
-      storyIds.map(async (storyId) => {
-        await executeChild(storyWorkflow, {
+      storyIds.map((storyId) =>
+        executeChild(storyWorkflow, {
           workflowId: `story-${storyId}`,
           args: [{ storyId, promptVersion: PROMPT_VERSION }],
           // Parent-close policy: TERMINATE. A child is a single-story unit of
@@ -334,11 +357,19 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
           // edition that will never render, and its result would be orphaned.
           // The child's lifetime is exactly the edition's.
           parentClosePolicy: ParentClosePolicy.TERMINATE,
-        });
-        state.storiesDone++;
-      }),
+        }).then(
+          () => {
+            state.storiesDone++;
+          },
+          (err: unknown) => {
+            state.droppedStories.push({ storyId, reason: storyDropReasonForError(err) });
+          },
+        ),
+      ),
     );
   } else {
+    // Pre-Step-8 legacy branch, kept verbatim. Its outcomes stay
+    // unrecorded, as they were when those histories ran.
     await Promise.allSettled(
       storyIds.map(async (storyId) => {
         await llm.summarizeStory({ storyId, promptVersion: PROMPT_VERSION });

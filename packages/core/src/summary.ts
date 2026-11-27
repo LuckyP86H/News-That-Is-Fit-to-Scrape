@@ -45,3 +45,55 @@ export const SummaryCheck = z
     message: 'ok must be true exactly when problems is empty',
   });
 export type SummaryCheck = z.infer<typeof SummaryCheck>;
+
+/**
+ * LEARNING.md proposal 1 (2026-11-27): a deterministic guard against a
+ * summary that describes its source material instead of the news. On the
+ * first unattended morning a Hacker News link to a tweet (title, no excerpt)
+ * was published as "Title-only listing lacks body text for story on Claude",
+ * and the model fact-check passed it, because a summary saying "there is no
+ * text" is faithful to no text.
+ *
+ * Skipping every story with an empty excerpt is NOT the fix: HN link items
+ * and some feeds never carry one, and on that morning 10 of the 20 stories
+ * had none, 9 of them published as honest title-based summaries. So the
+ * title stays a valid source; only a summary that talks about the sources
+ * themselves is rejected. The phrases are narrow on purpose (a false
+ * positive costs one re-summarize, then a drop): they name the prompt's own
+ * vocabulary ("excerpt") or the shape of a meta-summary, in both languages.
+ */
+const SOURCE_MATERIAL_PATTERNS: readonly RegExp[] = [
+  /\bexcerpts?\b/i,
+  /\bbody text\b/i,
+  /\btitle[- ]only\b/i,
+  /\bprovided (?:source|sources|text|article)\b/i,
+  /摘录/,
+  /正文/,
+  /没有任何(?:文本|文字|内容)/,
+];
+
+/**
+ * Returns self-check problems (empty when clean) if any text field of the
+ * summary describes the source material rather than the news. Used by the
+ * `checkSummary` activity before the model check; the problem text becomes
+ * the re-summarize feedback, so it says what to do instead.
+ */
+export function sourceMaterialProblems(summary: {
+  headlineEn: string;
+  summaryEn: string;
+  headlineZh: string;
+  summaryZh: string;
+}): string[] {
+  const text = [summary.headlineEn, summary.summaryEn, summary.headlineZh, summary.summaryZh].join('\n');
+  const hits = new Set<string>();
+  for (const pattern of SOURCE_MATERIAL_PATTERNS) {
+    const match = pattern.exec(text);
+    if (match) hits.add(match[0]);
+  }
+  if (hits.size === 0) return [];
+  return [
+    `The summary describes the source material (${[...hits].map((h) => `"${h}"`).join(', ')}) instead of the news. ` +
+      'Write only what the sources say about the news itself; when a source has only a title, state what the title says, ' +
+      'and never mention excerpts, missing text or the sources themselves.',
+  ];
+}
