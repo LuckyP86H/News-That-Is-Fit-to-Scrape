@@ -18,7 +18,7 @@ The foundation of an AI-first news site in English and Mandarin, built to learn 
 
 *Reader view — sample edition assembled from the repo's real feed fixtures + mock-model summaries; the console (Step 5) now renders real editions at `/editions/[date]`.*
 
-## Status: Phase One + Steps 4–6
+## Status: Phase One + Steps 4–6, Step 7 prepped, Step 8
 
 **Where it's heading:** every morning, collect AI news from RSS feeds, merge duplicate articles into stories, have an LLM write a short English and Chinese summary of each story, wait for approval, and publish the edition. Each step will run inside a durable Temporal workflow, so a crashed worker picks up where it stopped.
 
@@ -37,12 +37,18 @@ The foundation of an AI-first news site in English and Mandarin, built to learn 
 - **Step 4: a scripted kill test** (`pnpm kill-test`): starts an edition, SIGKILLs the worker mid-summary, waits past the heartbeat timeout, restarts it, and asserts no finished work was redone and the edition was published exactly once. A replay test replays the first real edition's recorded history in CI.
 - **Step 5: approval through a web console** (`apps/console`, Next.js): the workflow reports progress through a query and waits between rendering and publishing for an approve/reject update, whose validators refuse any decision that doesn't arrive in the `awaiting-approval` stage. If nobody decides within the approval timeout (2 hours by default), the edition auto-publishes. The console shows today's stage and story progress live, and its Approve/Reject buttons send those updates; a rejected edition is not published.
 - **Step 6: a daily schedule** (Temporal Schedules): a schedule starts the edition workflow every morning at 06:30 America/Toronto, with overlap SKIP and a 12-hour catch-up window, so an edition still runs when the Mac wakes late. The workflow dates itself from the schedule's scheduled start time (`TemporalScheduledStartTime`), never from when it happens to run — a backfill over a past window produces that past date's edition. The schedule is created by an idempotent script (`pnpm schedule:upsert`), the local dev server persists to a database file, and LaunchAgent templates under `ops/launchd/` keep the server and worker running at login.
+- **Step 7: prepped, not started.** The codebase was already profile-driven, so the prep is tests and a runbook, both merged: profile-resolution tests pin the `local`/`cloud` connection shapes, and `docs/step-7-cloud-signup.md` rehearses signup day. No Temporal Cloud account exists and the 90-day clock has not started — signing up puts a card on file, so it waits on the owner's explicit approval.
+- **Step 8: changing code safely on a live system.** The edition's Markdown layout changed behind `patched('render-v2')` (later deprecated) while editions were in flight — an edition waiting for approval kept the old layout, the next one got the new contents block — and replay tests pin the histories from before and after the change. Per-story work moved into a `storyWorkflow` child workflow that adds a fact self-check: each summary is checked against its excerpts, re-written once with the checker's feedback if it fails, and skipped if it fails again; the edition still publishes.
 
-**Not built yet:** audio, and Temporal Cloud (Step 7). The roadmap is in [`plan.md`](plan.md).
+**Not built yet:** audio. **Not started:** the move to Temporal Cloud (Step 7, prepped above). The roadmap is in [`plan.md`](plan.md).
 
-**Known limits:** the local model sometimes states things the source doesn't say, and story grouping only compares headlines. Both are tracked in `plan.md`.
+**Known limits:** the local model sometimes states things the source doesn't say (Step 8's self-check catches some of it, and is only as good as the small local model doing the checking), and story grouping only compares headlines. Both are tracked in `plan.md`.
 
-## See it work (Steps 4–6)
+## See it work (Steps 4–8)
+
+![Safe deploy on the local dev server: the final-code edition completed, one story child's own separate history (summarize and self-check only), the v2 contents block in its published Markdown, and the replay suite passing over the histories from before and after the patch](docs/safe-deploy.gif)
+
+*Changing code safely on a live system (Step 8) — recorded with VHS from the real local runs: `edition-2026-11-20` COMPLETED on the final code, story-3's own 17-event history (its summarize + self-check activities and nothing of the parent's), the `## Contents · 目录` block the render-v2 layout added, and the replay suite passing over all five committed histories — including the Step 4 history recorded before any patch existed. Re-record with `pnpm gifs` (see `scripts/gifs/record.sh`).*
 
 ![The daily schedule and a backfill: the schedule's description (06:30 America/Toronto, next runs listed), a backfill over a past morning, and the published edition carrying that past date](docs/morning-schedule.gif)
 

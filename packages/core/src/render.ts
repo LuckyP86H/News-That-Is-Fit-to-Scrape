@@ -35,15 +35,9 @@ export function escapeMarkdown(text: string): string {
     .replace(/^(\s*)(\d+)([.)])(\s)/gm, '$1$2\\$3$4');
 }
 
-/** Markdown for one edition. Short summaries plus links: never republish article text. */
-export function renderEditionMarkdown(input: {
-  date: string;
-  stories: RenderedStory[];
-  missingSources: string[];
-}): string {
-  const lines = [`# AI News · AI 新闻 — ${input.date}`, ''];
-  if (input.stories.length === 0) lines.push('_No stories today. 今天没有新闻。_', '');
-  input.stories.forEach((s, i) => {
+/** The per-story sections, shared by both edition layouts so they can never drift apart. */
+function appendStorySections(lines: string[], stories: RenderedStory[]): void {
+  stories.forEach((s, i) => {
     lines.push(
       `## ${i + 1}. ${escapeMarkdown(s.headlineEn)}`,
       '',
@@ -64,8 +58,51 @@ export function renderEditionMarkdown(input: {
     }
     lines.push(`Sources: ${s.sources.map((src) => `[${src.name}](${src.url})`).join(' · ')}`, '');
   });
-  if (input.missingSources.length > 0) {
-    lines.push('---', '', `_Unavailable today: ${input.missingSources.join(', ')}_`, '');
+}
+
+function appendMissingSources(lines: string[], missingSources: string[]): void {
+  if (missingSources.length > 0) {
+    lines.push('---', '', `_Unavailable today: ${missingSources.join(', ')}_`, '');
   }
+}
+
+/** Markdown for one edition. Short summaries plus links: never republish article text. */
+export function renderEditionMarkdown(input: {
+  date: string;
+  stories: RenderedStory[];
+  missingSources: string[];
+}): string {
+  const lines = [`# AI News · AI 新闻 — ${input.date}`, ''];
+  if (input.stories.length === 0) lines.push('_No stories today. 今天没有新闻。_', '');
+  appendStorySections(lines, input.stories);
+  appendMissingSources(lines, input.missingSources);
+  return lines.join('\n');
+}
+
+/**
+ * The Step 8 `render-v2` layout: the v1 edition plus a contents block under the
+ * title — a numbered list of the stories' bilingual headlines, so a reader can
+ * scan the whole edition before the first story. The story sections and the
+ * missing-sources footer are exactly v1's (shared helpers above); the only
+ * difference is the contents block. Model-produced headlines go through the
+ * same `escapeMarkdown` as everywhere else.
+ */
+export function renderEditionMarkdownV2(input: {
+  date: string;
+  stories: RenderedStory[];
+  missingSources: string[];
+}): string {
+  const lines = [`# AI News · AI 新闻 — ${input.date}`, ''];
+  if (input.stories.length === 0) {
+    lines.push('_No stories today. 今天没有新闻。_', '');
+  } else {
+    lines.push('## Contents · 目录', '');
+    input.stories.forEach((s, i) => {
+      lines.push(`${i + 1}. ${escapeMarkdown(s.headlineEn)} — ${escapeMarkdown(s.headlineZh)}`);
+    });
+    lines.push('');
+  }
+  appendStorySections(lines, input.stories);
+  appendMissingSources(lines, input.missingSources);
   return lines.join('\n');
 }

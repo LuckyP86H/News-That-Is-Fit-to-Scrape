@@ -1,4 +1,4 @@
-import { PROMPT_VERSION, StorySummary } from '@newsroom/core';
+import { PROMPT_VERSION, StorySummary, SummaryCheck } from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
 import { Context } from '@temporalio/activity';
 import { Output, streamText } from 'ai';
@@ -10,35 +10,95 @@ export interface SummarizeResult {
   skipped: boolean;
 }
 
-function buildPrompt(articles: { title: string; excerpt: string; source: string }[]): string {
-  const sources = articles
+type ArticleExcerpt = { title: string; excerpt: string; source: string };
+
+function formatSources(articles: ArticleExcerpt[]): string {
+  return articles
     .map((a, i) => `Source ${i + 1} (${a.source})\nTitle: ${a.title}\nExcerpt: ${a.excerpt || '(none)'}`)
     .join('\n\n');
-  return [
+}
+
+function buildPrompt(articles: ArticleExcerpt[], feedback?: string): string {
+  const parts = [
     'You write a daily AI news digest in English and Simplified Chinese.',
     'Summarize the story below. Use only facts stated in the sources; do not add opinions, predictions or background knowledge.',
     'If the sources disagree, say so briefly.',
     'Also list 3-5 vocabulary items: key English terms that appear in the sources, each with a short English definition and a Chinese gloss. Do not translate brand or product names in the Chinese text; keep them in English.',
     '',
-    sources,
+    formatSources(articles),
+  ];
+  if (feedback) {
+    parts.push(
+      '',
+      'A fact-check of your previous summary of this story found problems. Write a corrected summary that fixes every problem below, still using only facts stated in the sources:',
+      feedback,
+    );
+  }
+  return parts.join('\n');
+}
+
+/**
+ * The Step 8 self-check prompt. Deliberately strict: the checker must not give
+ * the summary the benefit of the doubt — a claim counts as supported only when
+ * the excerpts state it. The word "fact-checker" in the first line is also the
+ * marker the test mocks dispatch on.
+ */
+function buildCheckPrompt(
+  articles: ArticleExcerpt[],
+  summary: { headlineEn: string; summaryEn: string; headlineZh: string; summaryZh: string },
+): string {
+  return [
+    'You are a strict fact-checker verifying a news summary against its sources.',
+    'Check every factual claim in the summary below — numbers, names, dates, products, quotes and events, in both the English and the Chinese text. A claim is supported only if the excerpts state it directly; background knowledge and plausible inference do NOT count as support.',
+    'If every claim is supported, answer ok=true with an empty problems list. Otherwise answer ok=false and list each unsupported or invented claim in problems, quoting or paraphrasing the claim itself.',
+    '',
+    'Excerpts:',
+    formatSources(articles),
+    '',
+    'Summary to verify:',
+    `Headline (EN): ${summary.headlineEn}`,
+    `Summary (EN): ${summary.summaryEn}`,
+    `Headline (ZH): ${summary.headlineZh}`,
+    `Summary (ZH): ${summary.summaryZh}`,
   ].join('\n');
 }
 
 export function llmActivities(deps: ActivityDeps) {
   const { db } = deps;
 
+  const articlesForStory = (storyId: number): ArticleExcerpt[] =>
+    db
+      .select({ title: schema.articles.title, excerpt: schema.articles.excerpt, source: schema.sources.name })
+      .from(schema.storyArticles)
+      .innerJoin(schema.articles, eq(schema.articles.id, schema.storyArticles.articleId))
+      .innerJoin(schema.sources, eq(schema.sources.id, schema.articles.sourceId))
+      .where(eq(schema.storyArticles.storyId, storyId))
+      .all()
+      .slice(0, 6); // keep the prompt well inside the model's context
+
   return {
     /**
      * Writes the bilingual summary of one story. Idempotent per (story, prompt version): a retry after a crash,
      * or a second run, skips stories that already have a summary. Heartbeats while the model streams.
+     *
+     * Step 8: when `feedback` is given (the self-check rejected the previous summary), the stored
+     * summary is deleted first and regenerated with the checker's problems appended to the prompt —
+     * the one re-summarize attempt the storyWorkflow child allows before giving up on the story.
      */
     async summarizeStory({
       storyId,
       promptVersion = PROMPT_VERSION,
+      feedback,
     }: {
       storyId: number;
       promptVersion?: string;
+      feedback?: string;
     }): Promise<SummarizeResult> {
+      if (feedback) {
+        db.delete(schema.summaries)
+          .where(and(eq(schema.summaries.storyId, storyId), eq(schema.summaries.promptVersion, promptVersion)))
+          .run();
+      }
       const done = db
         .select({ storyId: schema.summaries.storyId })
         .from(schema.summaries)
@@ -46,14 +106,7 @@ export function llmActivities(deps: ActivityDeps) {
         .get();
       if (done) return { storyId, skipped: true };
 
-      const articles = db
-        .select({ title: schema.articles.title, excerpt: schema.articles.excerpt, source: schema.sources.name })
-        .from(schema.storyArticles)
-        .innerJoin(schema.articles, eq(schema.articles.id, schema.storyArticles.articleId))
-        .innerJoin(schema.sources, eq(schema.sources.id, schema.articles.sourceId))
-        .where(eq(schema.storyArticles.storyId, storyId))
-        .all()
-        .slice(0, 6); // keep the prompt well inside the model's context
+      const articles = articlesForStory(storyId);
 
       const ctx = Context.current();
       const started = Date.now();
@@ -63,7 +116,7 @@ export function llmActivities(deps: ActivityDeps) {
         const result = streamText({
           model: deps.model,
           output: Output.object({ schema: StorySummary }),
-          prompt: buildPrompt(articles),
+          prompt: buildPrompt(articles, feedback),
           providerOptions: { ollama: { think: false } },
           abortSignal: ctx.cancellationSignal,
         });
@@ -91,6 +144,95 @@ export function llmActivities(deps: ActivityDeps) {
           .values({
             storyId,
             purpose: 'summarize',
+            model: deps.modelName,
+            inputTokens: usage.inputTokens ?? null,
+            outputTokens: usage.outputTokens ?? null,
+            ms: Date.now() - started,
+            ok,
+            workflowId: ctx.info.workflowExecution?.workflowId ?? null,
+          })
+          .run();
+      }
+    },
+
+    /**
+     * Deletes a story's stored summary. The storyWorkflow child calls this when the self-check
+     * fails for the second time: the story is skipped, and a skipped story must have no summary
+     * row — that is what keeps it out of the rendered edition, exactly like a story whose
+     * summarizeStory kept failing before Step 8.
+     */
+    async discardSummary({
+      storyId,
+      promptVersion = PROMPT_VERSION,
+    }: {
+      storyId: number;
+      promptVersion?: string;
+    }): Promise<void> {
+      db.delete(schema.summaries)
+        .where(and(eq(schema.summaries.storyId, storyId), eq(schema.summaries.promptVersion, promptVersion)))
+        .run();
+    },
+
+    /**
+     * The Step 8 self-check: asks the same model, with a strict fact-checker prompt, whether the
+     * story's stored summary mentions only facts stated in the story's excerpts. Read-only on the
+     * summary itself — the child workflow decides what a failed check means (one re-summarize with
+     * this verdict's problems as feedback, then the story is skipped). Records an `llm_calls` row
+     * with purpose 'check', like `summarizeStory` does for 'summarize'. A story with no stored
+     * summary fails the check with that as its only problem (the child never calls this after a
+     * failed summarize, so reaching that case means the summary vanished — failing closed is right).
+     */
+    async checkSummary({
+      storyId,
+      promptVersion = PROMPT_VERSION,
+    }: {
+      storyId: number;
+      promptVersion?: string;
+    }): Promise<SummaryCheck> {
+      const summary = db
+        .select({
+          headlineEn: schema.summaries.headlineEn,
+          summaryEn: schema.summaries.summaryEn,
+          headlineZh: schema.summaries.headlineZh,
+          summaryZh: schema.summaries.summaryZh,
+        })
+        .from(schema.summaries)
+        .where(and(eq(schema.summaries.storyId, storyId), eq(schema.summaries.promptVersion, promptVersion)))
+        .get();
+      if (!summary) return { ok: false, problems: [`no summary stored for story ${storyId}`] };
+
+      const articles = articlesForStory(storyId);
+      const ctx = Context.current();
+      const started = Date.now();
+      let ok = false;
+      let usage: { inputTokens?: number; outputTokens?: number } = {};
+      try {
+        const result = streamText({
+          model: deps.model,
+          output: Output.object({ schema: SummaryCheck }),
+          prompt: buildCheckPrompt(articles, summary),
+          providerOptions: { ollama: { think: false } },
+          abortSignal: ctx.cancellationSignal,
+        });
+        let partials = 0;
+        for await (const _partial of result.partialOutputStream) {
+          partials++;
+          ctx.heartbeat({ partials });
+        }
+        const verdict = SummaryCheck.parse(await result.output);
+        ok = true;
+        try {
+          const u = await result.usage;
+          usage = { inputTokens: u.inputTokens, outputTokens: u.outputTokens };
+        } catch {
+          usage = {};
+        }
+        return verdict;
+      } finally {
+        db.insert(schema.llmCalls)
+          .values({
+            storyId,
+            purpose: 'check',
             model: deps.modelName,
             inputTokens: usage.inputTokens ?? null,
             outputTokens: usage.outputTokens ?? null,

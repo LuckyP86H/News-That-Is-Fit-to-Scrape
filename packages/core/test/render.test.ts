@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { RenderedStory } from '../src/index.ts';
-import { escapeMarkdown, renderEditionMarkdown } from '../src/index.ts';
+import { escapeMarkdown, renderEditionMarkdown, renderEditionMarkdownV2 } from '../src/index.ts';
 
 function story(overrides: Partial<RenderedStory> = {}): RenderedStory {
   return {
@@ -83,6 +83,48 @@ describe('renderEditionMarkdown escaping of model output', () => {
     expect(md).not.toContain('Lead\n---');
     expect(md).not.toContain('\n---\nFollow');
     expect(md).not.toContain('\n===\n后续');
+  });
+});
+
+describe('renderEditionMarkdownV2 (Step 8 render-v2 layout)', () => {
+  const two = [
+    story(),
+    story({
+      headlineEn: 'OpenAI ships a new model',
+      headlineZh: 'OpenAI 发布新模型',
+      sources: [{ name: 'Example Feed', url: 'https://example.com/other' }],
+    }),
+  ];
+
+  test('adds a numbered bilingual contents block under the title', () => {
+    const md = renderEditionMarkdownV2({ date: '2026-11-23', stories: two, missingSources: [] });
+    expect(md).toContain(
+      '# AI News · AI 新闻 — 2026-11-23\n\n## Contents · 目录\n\n1. Nvidia posts record revenue — 英伟达营收创纪录\n2. OpenAI ships a new model — OpenAI 发布新模型\n',
+    );
+  });
+
+  test('the story sections and missing-sources footer are exactly v1\u2019s', () => {
+    const v1 = renderEditionMarkdown({ date: '2026-11-23', stories: two, missingSources: ['qbitai'] });
+    const v2 = renderEditionMarkdownV2({ date: '2026-11-23', stories: two, missingSources: ['qbitai'] });
+    // Removing the contents block from v2 leaves the v1 document byte for byte.
+    const contentsBlock =
+      '## Contents · 目录\n\n1. Nvidia posts record revenue — 英伟达营收创纪录\n2. OpenAI ships a new model — OpenAI 发布新模型\n\n';
+    expect(v2.replace(contentsBlock, '')).toBe(v1);
+  });
+
+  test('escapes model headlines inside the contents block too', () => {
+    const md = renderEditionMarkdownV2({
+      date: '2026-11-23',
+      stories: [story({ headlineEn: '## Fake [headline](https://evil.example)' })],
+      missingSources: [],
+    });
+    expect(md).toContain('1. \\#\\# Fake \\[headline\\]\\(https://evil.example\\) — 英伟达营收创纪录');
+    expect(md).not.toContain('[headline](https://evil.example)');
+  });
+
+  test('an empty edition renders exactly like v1 (no contents block)', () => {
+    const input = { date: '2026-11-23', stories: [], missingSources: [] };
+    expect(renderEditionMarkdownV2(input)).toBe(renderEditionMarkdown(input));
   });
 });
 

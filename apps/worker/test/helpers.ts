@@ -62,10 +62,31 @@ export const GOOD_SUMMARY = JSON.stringify({
   ],
 });
 
+/** The Step 8 self-check's passing verdict, as the mock model returns it. */
+export const CHECK_OK = JSON.stringify({ ok: true, problems: [] });
+
+/**
+ * A mock LLM that answers both model calls a story now makes (Step 8): prompts
+ * carrying the check prompt's "fact-checker" marker get `CHECK_OK`; everything
+ * else gets `GOOD_SUMMARY`. Tests that need a failing check build their own
+ * dispatching mock the same way.
+ */
+export function newsroomModel(): MockLanguageModelV4 {
+  const summary = mockModel(GOOD_SUMMARY);
+  const check = mockModel(CHECK_OK);
+  return new MockLanguageModelV4({
+    modelId: 'mock-model',
+    doStream: async (options) => {
+      if (JSON.stringify(options.prompt).includes('fact-checker')) return check.doStream(options);
+      return summary.doStream(options);
+    },
+  });
+}
+
 export function testDeps(overrides: Partial<ActivityDeps> = {}): ActivityDeps {
   return {
     db: openDb(':memory:'),
-    model: mockModel(GOOD_SUMMARY),
+    model: newsroomModel(),
     modelName: 'mock-model',
     fetch: fixtureFetch(),
     now: () => NOW,

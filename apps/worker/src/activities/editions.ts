@@ -1,6 +1,10 @@
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { renderEditionMarkdown, resolveEditionDate as resolveEditionDatePure } from '@newsroom/core';
+import {
+  renderEditionMarkdown,
+  renderEditionMarkdownV2,
+  resolveEditionDate as resolveEditionDatePure,
+} from '@newsroom/core';
 import { getEditionStories, schema } from '@newsroom/core/db';
 import { ApplicationFailure } from '@temporalio/activity';
 import { eq } from 'drizzle-orm';
@@ -39,13 +43,19 @@ export function editionActivities(deps: ActivityDeps) {
       });
     },
 
-    /** Writes the draft edition (Markdown, JSON, RSS) under <dataDir>/editions. Stories without a summary are left out. */
+    /**
+     * Writes the draft edition (Markdown, JSON, RSS) under <dataDir>/editions. Stories without a summary are left out.
+     * `layout` is the Step 8 render patch's flag: 'v2' adds the contents block; absent or 'v1' is the
+     * original layout, so callers from before the patch (and replays of their histories) render as before.
+     */
     async renderEdition({
       editionDate,
       missingSources = [],
+      layout = 'v1',
     }: {
       editionDate: string;
       missingSources?: string[];
+      layout?: 'v1' | 'v2';
     }): Promise<RenderResult> {
       const markdownPath = join(editionsDir, `${editionDate}.md`);
       const current = db.select().from(schema.editions).where(eq(schema.editions.date, editionDate)).get();
@@ -55,7 +65,8 @@ export function editionActivities(deps: ActivityDeps) {
 
       const stories = loadStories(editionDate);
       mkdirSync(editionsDir, { recursive: true });
-      writeFileSync(markdownPath, renderEditionMarkdown({ date: editionDate, stories, missingSources }));
+      const render = layout === 'v2' ? renderEditionMarkdownV2 : renderEditionMarkdown;
+      writeFileSync(markdownPath, render({ date: editionDate, stories, missingSources }));
       writeFileSync(
         join(editionsDir, `${editionDate}.json`),
         JSON.stringify({ date: editionDate, missingSources, stories }, null, 2),

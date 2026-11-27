@@ -42,7 +42,7 @@ async function startEdition(
 ): Promise<RunningEdition> {
   const created = createActivities(deps);
   const acts = wrap ? wrap(created) : created;
-  const { summarizeStory, ...newsroomActivities } = acts;
+  const { summarizeStory, checkSummary, discardSummary, ...newsroomActivities } = acts;
   const newsroom = await Worker.create({
     connection: env.nativeConnection,
     taskQueue: 'newsroom',
@@ -52,7 +52,7 @@ async function startEdition(
   const llmWorker = await Worker.create({
     connection: env.nativeConnection,
     taskQueue: 'llm',
-    activities: { summarizeStory },
+    activities: { summarizeStory, checkSummary, discardSummary },
     maxConcurrentActivityTaskExecutions: 1,
   });
   const runs = Promise.all([newsroom.run(), llmWorker.run()]);

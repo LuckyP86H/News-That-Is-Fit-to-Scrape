@@ -13,7 +13,17 @@ import {
   SCHEDULED_START_TIME_ATTRIBUTE,
   validateDailyEditionInput,
 } from '@newsroom/core';
-import { ApplicationFailure, condition, proxyActivities, setHandler, workflowInfo } from '@temporalio/workflow';
+import {
+  ApplicationFailure,
+  condition,
+  deprecatePatch,
+  executeChild,
+  ParentClosePolicy,
+  patched,
+  proxyActivities,
+  setHandler,
+  workflowInfo,
+} from '@temporalio/workflow';
 import type { Activities } from '../activities/index.ts';
 
 export type { DailyEditionInput, DailyEditionResult } from '@newsroom/core';
@@ -47,7 +57,7 @@ const feeds = proxyActivities<Pick<Activities, 'fetchFeed'>>({
     nonRetryableErrorTypes: ['FeedNotFound', 'FeedParseError'],
   },
 });
-const llm = proxyActivities<Pick<Activities, 'summarizeStory'>>({
+const llm = proxyActivities<Pick<Activities, 'summarizeStory' | 'checkSummary' | 'discardSummary'>>({
   taskQueue: 'llm',
   // About 3x the per-story time measured in Step 0 (plan Section 4.4); heartbeats prove liveness meanwhile.
   startToCloseTimeout: '5 minutes',
@@ -55,6 +65,67 @@ const llm = proxyActivities<Pick<Activities, 'summarizeStory'>>({
   scheduleToCloseTimeout: '60 minutes',
   retry: { maximumAttempts: 3 },
 });
+
+export interface StoryWorkflowInput {
+  storyId: number;
+  promptVersion?: string;
+}
+
+export interface StoryWorkflowResult {
+  storyId: number;
+}
+
+/**
+ * Step 8: one story's work as a child workflow of the edition — summarize, then a
+ * self-check that the summary mentions only facts in the story's excerpts. If the
+ * check fails, the story is re-summarized once with the checker's problems as
+ * feedback and checked again; a second failure fails the child, and the parent
+ * treats a failed child exactly like a failed summary before Step 8: the story
+ * is skipped and the edition still publishes. The child has its own history
+ * (workflow ID `story-<storyId>`), so one story's attempts can be read on their own.
+ */
+export async function storyWorkflow(input: StoryWorkflowInput): Promise<StoryWorkflowResult> {
+  const promptVersion = input.promptVersion ?? PROMPT_VERSION;
+  try {
+    await llm.summarizeStory({ storyId: input.storyId, promptVersion });
+    let verdict = await llm.checkSummary({ storyId: input.storyId, promptVersion });
+    if (!verdict.ok) {
+      const feedback = verdict.problems.map((p) => `- ${p}`).join('\n');
+      await llm.summarizeStory({ storyId: input.storyId, promptVersion, feedback });
+      verdict = await llm.checkSummary({ storyId: input.storyId, promptVersion });
+      if (!verdict.ok) {
+        // The story is skipped: fail the child — the catch below discards the
+        // rejected summary so the renderer leaves the story out, the parent
+        // records the failure, and the edition still publishes without it.
+        // ApplicationFailure, not a plain Error: in the TypeScript SDK a plain
+        // error thrown from a workflow is an unhandled worker failure and the
+        // workflow task retries forever (proven live in this step's proof run:
+        // story-4 looped WorkflowTaskFailed until this was changed); an
+        // ApplicationFailure completes the child as failed, as intended.
+        throw ApplicationFailure.nonRetryable(
+          `story ${input.storyId}: summary failed the fact check twice: ${verdict.problems.join('; ')}`,
+          'SummaryCheckFailed',
+        );
+      }
+    }
+    return { storyId: input.storyId };
+  } catch (err) {
+    // Fail closed on every failure path, not just the double-check-failure
+    // one: if summarize or check throws after its retries (model down, an
+    // unparseable verdict), a stored summary may exist that never passed the
+    // check — discard it so the renderer leaves the story out, exactly like
+    // a story whose summarize kept failing before Step 8. The discard is
+    // best-effort (its own retries run first); the original failure is what
+    // fails the child.
+    try {
+      await llm.discardSummary({ storyId: input.storyId, promptVersion });
+    } catch {
+      // Nothing better is available from inside the child; the parent still
+      // records the child as failed.
+    }
+    throw err;
+  }
+}
 
 /**
  * The time this run was scheduled to start, when a Schedule started it.
@@ -87,6 +158,14 @@ function scheduledStartTimeIso(): string | undefined {
  * Step 6: a run started by the daily Schedule carries no `editionDate`; the
  * workflow then dates the edition from the schedule's scheduled start time
  * (see `scheduledStartTimeIso`), never from the time it happens to run.
+ *
+ * Step 8: two patch gates keep in-flight editions safe across deploys —
+ * 'story-workflows' (per-story work moves into child workflows) and
+ * 'render-v2' (the edition Markdown gains a contents block). Once no
+ * pre-patch run remained open, 'render-v2' was switched to `deprecatePatch`
+ * in the same step; 'story-workflows' deliberately stays a `patched` gate
+ * (see its call site for why). Both stay in the code until a later step
+ * removes them.
  */
 export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promise<DailyEditionResult> {
   // Validate the approval inputs before anything else (PR #16 review): an
@@ -197,16 +276,63 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
   state.storiesTotal = storyIds.length;
 
   state.stage = 'summarizing';
-  await Promise.allSettled(
-    storyIds.map(async (storyId) => {
-      await llm.summarizeStory({ storyId, promptVersion: PROMPT_VERSION });
-      state.storiesDone++;
-    }),
-  );
+  // Step 8: per-story work moves into `storyWorkflow` children behind the
+  // 'story-workflows' patch gate. The old branch below is the pre-Step-8 code
+  // verbatim, so histories recorded before this deploy replay through it
+  // command-for-command; new runs record the patch marker and take the child
+  // path. This gate deliberately stays `patched` (it is NOT switched to
+  // `deprecatePatch` with the old branch removed): the move is structural —
+  // child workflows instead of activity calls — so dropping the old branch
+  // would break replay of the Step 4 and pre-patch histories, which this
+  // step's command-compatibility constraint forbids. It can be deprecated
+  // once those fixtures are retired; the 'render-v2' gate below could be
+  // deprecated in this step because its divergence is not structural
+  // (see there).
+  if (patched('story-workflows')) {
+    await Promise.allSettled(
+      storyIds.map(async (storyId) => {
+        await executeChild(storyWorkflow, {
+          workflowId: `story-${storyId}`,
+          args: [{ storyId, promptVersion: PROMPT_VERSION }],
+          // Parent-close policy: TERMINATE. A child is a single-story unit of
+          // work whose only caller is this edition; if the edition closes
+          // first (terminated, or abandoned), a surviving child would keep
+          // spending serialized local-model calls writing a summary for an
+          // edition that will never render, and its result would be orphaned.
+          // The child's lifetime is exactly the edition's.
+          parentClosePolicy: ParentClosePolicy.TERMINATE,
+        });
+        state.storiesDone++;
+      }),
+    );
+  } else {
+    await Promise.allSettled(
+      storyIds.map(async (storyId) => {
+        await llm.summarizeStory({ storyId, promptVersion: PROMPT_VERSION });
+        state.storiesDone++;
+      }),
+    );
+  }
   // A story whose summary keeps failing is left out of the edition. That isn't fatal.
 
   state.stage = 'rendering';
-  const rendered = await io.renderEdition({ editionDate, missingSources: state.missingSources });
+  // Step 8: the 'render-v2' patch gate selected the edition's Markdown layout
+  // while pre-patch runs were still open (`patched`: no marker in a run's
+  // history → it rendered v1 via the argument-for-argument pre-patch call;
+  // marker → v2). Every pre-patch run is closed now, so the gate is
+  // deprecated in the SDK's form: an unconditional `deprecatePatch` call and
+  // the v2 path only. This is safe here — and only here — because the two
+  // paths issue the SAME single renderEdition command; they differ only in
+  // the activity's `layout` input, which replay does not compare. (The
+  // 'story-workflows' gate above cannot do this: its paths issue different
+  // commands.) New runs record the marker with `deprecated: true`; the
+  // replay suite over all fixtures is the standing proof.
+  deprecatePatch('render-v2');
+  const rendered = await io.renderEdition({
+    editionDate,
+    missingSources: state.missingSources,
+    layout: 'v2',
+  });
 
   if ((input.approval ?? 'auto') === 'required') {
     state.stage = 'awaiting-approval';
