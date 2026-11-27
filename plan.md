@@ -1,6 +1,6 @@
 # News-That-Is-Fit-to-Scrape: plan and handoff
 
-**Updated:** 2026-11-26.
+**Updated:** 2026-11-27.
 **Where it's heading:** an AI-first news site that works well in English and Mandarin, grown out of this repo's 2019 news app.
 **How it gets there:** by learning Temporal hands-on, one verified step at a time.
 **Where it stands:** Phase One, the TypeScript foundation (Steps 0–3), is built, committed and its GitHub Actions checks pass. Pull request #14 was approved in review round 3 and merged into `master` on 2026-11-22 at the owner's call, closing Phase One. Step 4 — the daily edition workflow and the v1 vocabulary feature — was merged into `master` on 2026-11-24 (pull request #15, merge commit `5fe3a8f`). Step 5 — progress, approval and the console — was merged into `master` on 2026-11-25 (pull request #16), and Step 6 — the daily schedule, unattended and local — the same day (pull request #17), as was the Step 7 prep (pull request #18). Steps 8 (safe code changes), 9-prep (the Cloud-exit runbook) and 10 (stretch goals) were merged into `master` on 2026-11-26, in that order (pull requests #22, #24, #25). Step 7 itself (Temporal Cloud) was never executed. Step 11, the retrospective, is next; it comes before Step 12. Phase Four (Steps 12–15: the published surface and the podcast) was approved by the owner on 2026-11-25 and is folded into this plan; none of its steps is started. One deployment check is failing — the Cloudflare Workers Builds check, for reasons recorded in Section 0.2; it is not a code failure. Section 0 has the exact state and the next actions. The state was independently re-verified in the takeover review of 2026-11-22 (Section 0.2, last rows).
@@ -70,7 +70,7 @@ Why pause here and not after Step 4:
 | Step 9 prep (Cloud-exit runbook) | **Merged:** PR #24 into `master` 2026-11-26 (merge commit `eb30c40`) | PR #24, `docs/step-9-cloud-exit.md` and the schedule-upsert test. Step 9 itself only applies if Step 7 runs |
 | Step 10 (stretch goals) | **Merged:** PR #25 into `master` 2026-11-26 (merge commit `949514e`) | PR #25 and the Step 10 results in Section 5: the Hacker News source (verdicts recorded in `hn_verdicts`, nothing deleted), the long-lived news-desk workflow (continue-as-new), and the deep-dive agent through `@temporalio/vercel-ai-sdk` (model calls on the `llm` queue). Three other bullets were closed or parked by owner decisions |
 | State check after the merges | **Pass**, 2026-11-26 | On the owner's Mac, at `8dc45f1` (the tree `master` now holds): `pnpm check` exits 0 with 158 tests passed and 1 skipped (the opt-in live test). A live edition from that head, on throwaway storage, published 16 of 20 stories in about 18 minutes with all 7 feeds fetched; the self-check skipped 4 (Section 0.4). CI passed on all three merge commits |
-| The daily pipeline on the owner's Mac | **Not running** (checked 2026-11-26) | No LaunchAgents are installed, no Temporal dev server is running, and there is no `.data/newsroom.db`. Step 6's owner install and two-mornings check are still to do; Step 12's backfill has nothing to export until they are |
+| The daily pipeline on the owner's Mac | **Installed 2026-11-27**; two-mornings check pending | `sh ops/launchd/install.sh` on the owner's Mac: server and worker running under launchd, `daily-edition` scheduled (first run 2026-11-27 06:30 America/Toronto). The two mornings and the reboot check are still to observe (Step 6 owner-install record). Step 12's backfill needs those published editions |
 | Phase Four (Steps 12–15: the surface and the sound) | **Approved 2026-11-25** (Draft 3, Decisions 1–6, Section 7.3) and folded into this plan; **not started** — no accounts created, nothing signed up for | Owner approval recorded 2026-11-25; the draft of record (`docs/news-publish-podcast-phase-plan.md`, with the reading-page prototype and the sample episode) reached `master` through PR #20 (merged 2026-11-25, merge commit `d316d150`). Building waits on the gates inside Steps 12–15 |
 
 **The same state, in the five categories the takeover review (2026-11-22) used:**
@@ -229,7 +229,7 @@ Then:
 | Node 24 | Installed with nvm (24.22.3). The default is still Node 26. | `nvm install 24`, then `nvm use` in the repo |
 | pnpm 12 | Installed | Install pnpm 12 |
 | Temporal CLI 1.10.1 | Installed with Homebrew | `brew install temporal` |
-| Temporal dev server | **Not running** (checked 2026-11-26). Step 6's LaunchAgents in `ops/launchd/` run it with `--db-filename`; they are not installed yet. | `temporal server start-dev` |
+| Temporal dev server and worker | **Running under launchd** since 2026-11-27 (`com.newsroom.temporal-server`, `com.newsroom.worker`), from the `master` checkout, with `--db-filename .data/temporal.db`. | `sh ops/launchd/install.sh` (README, "Run it every morning") |
 | Temporal `local` profile | In Temporal's own config file, in the owner's home folder | `temporal config set --profile local --prop address --value localhost:7233` |
 | Ollama and the `newsroom-qwen` model | Installed. Cloud models are blocked until the next reboot. | `ollama pull qwen3.5:9b`, then `ollama create newsroom-qwen -f ops/ollama/Modelfile` |
 | Step 1 playground | `~/Downloads/projects/temporal-playground/` | Reference only; not needed |
@@ -254,7 +254,7 @@ nvm use && pnpm install && pnpm check
 
 **Where to continue (2026-11-26):** Steps 0–6, the Step 7 prep and Steps 8, 9-prep and 10 are merged into `master` (PRs #14–#18, #22, #24, #25). Phase Four's plan is folded in (PRs #20, #21, #23). In order:
 
-1. **Owner, on the Mac:** install the LaunchAgents from `ops/launchd/` and let two mornings run unattended (Step 6's open item). Step 12 needs real published editions to export and backfill.
+1. **Owner, on the Mac:** the LaunchAgents are installed (2026-11-27, `sh ops/launchd/install.sh`). Let two mornings run unattended and check after a reboot (Step 6's open items); `sh ops/launchd/install.sh --check` is the quick look. Step 12 needs real published editions to export and backfill.
 2. **Step 11, the retrospective:** the owner writes `LEARNING.md`. It comes before Step 12.
 3. **Step 12:** editions on Cloudflare. It starts with the owner's dashboard setup (its item 1); agents don't enter the dashboard.
 
@@ -622,6 +622,7 @@ A first-time visitor should *see* each major feature working. Each GIF is record
 | `docs/approve-edition.gif` | The console's progress bar moving while summaries are written, then "Approve", and the published edition | Playwright on the console | Step 5 |
 | `docs/morning-schedule.gif` | The daily schedule, plus a backfill that produces a past date's edition | VHS | Step 6 |
 | `docs/safe-deploy.gif` | A code change deployed while an edition waits for approval: the old edition keeps the old layout, the new one gets the new layout | VHS + Playwright | Step 8 |
+| `docs/launchagents-install.gif` | Installing the LaunchAgents with `ops/launchd/install.sh`, then a later `--check` | VHS | Step 6 (owner install, 2026-11-27) |
 | `docs/deep-dive.gif` (optional) | The on-demand research agent | Playwright | Step 10 |
 | `docs/published-edition.gif` | A published edition read on the gated site, phone width | Playwright | Step 12 |
 | `docs/reading-page.gif` | The reading page on phone and desktop, in light and dark themes | Playwright | Step 13 |
@@ -1115,6 +1116,17 @@ What the build changed, compared with the plan above:
 - **Console caveat for schedule-started runs (noted, not changed in Step 6).** The console's live progress/approve/reject look workflows up by the manual `edition-<date>` workflow ID; schedule-started runs carry server-generated schedule-prefixed IDs, so their live progress is not shown in the progress panel — their editions do appear through the SQLite-backed edition list and the `/editions/[date]` pages once rendered. Approval is moot for `'auto'` runs.
 - **Verification reset local state in two places** (all gitignored): the whole `.data/` was reset before the first upsert so workflow IDs and clustering started clean, and before the GIF recording only the app database and editions were reset (Temporal's own database file was kept), so the GIF's backfill clusters a full 20-story edition instead of the leftovers of the earlier proofs.
 - **Still open, by design:** the Verify checklist's first item — two mornings of editions with nobody touching the Mac — cannot be checked in the build VM. It needs the LaunchAgents installed on the owner's Mac (README, "Run it every morning") and two real mornings; it stays an unchecked, pending-owner item rather than a claimed pass. The reboot row of the checklist is covered locally only in its server form (kill/restart on the same database file, above); the at-login form is the same LaunchAgent install.
+
+**Step 6 owner install (2026-11-27, on the owner's Mac):**
+
+| Check | Result |
+|---|---|
+| Checkout | Switched from the merged `rebuild/typescript` to `master` at `949514e` and installed; the agents run this checkout |
+| Install | New `ops/launchd/install.sh` replaces the README's copy-and-paste block: renders the three templates (no placeholder may survive; `plutil -lint`), `launchctl bootout`/`bootstrap` in the `gui/<uid>` domain, waits for `cluster health` = SERVING and for the worker's own PID among the `llm` pollers, then runs the schedule upsert. `--check` reports only; `--uninstall` removes the agents |
+| Result | Server and worker running under launchd; `newsroom` and `llm` polled by the worker; `daily-edition` created (06:30 America/Toronto, next run 2026-11-27T11:30Z); `OLLAMA_NO_CLOUD=1`, and the running Ollama already has it in its environment, so no restart was needed |
+| Re-run | Ran three more times (two GIF takes and a fix): each restart kept the schedule, so the `--db-filename` database carries it across server restarts |
+| GIF | `docs/launchagents-install.gif` recorded with VHS from the real install, embedded in the README. Paths print with `~`, so no user name appears |
+| Still open | The two-mornings check (first scheduled run 2026-11-27 06:30) and the reboot check — owner items; tick them in the Verify list above when they pass. `sh ops/launchd/install.sh --check` is the quick look |
 
 **Step 6 fix round (2026-11-24, PR #17 review):**
 
