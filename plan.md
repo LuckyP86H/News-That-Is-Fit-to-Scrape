@@ -1,9 +1,9 @@
 # News-That-Is-Fit-to-Scrape: plan and handoff
 
-**Updated:** 2026-11-25.
+**Updated:** 2026-11-26.
 **Where it's heading:** an AI-first news site that works well in English and Mandarin, grown out of this repo's 2019 news app.
 **How it gets there:** by learning Temporal hands-on, one verified step at a time.
-**Where it stands:** Phase One, the TypeScript foundation (Steps 0–3), is built, committed and its GitHub Actions checks pass. Pull request #14 was approved in review round 3 and merged into `master` on 2026-11-22 at the owner's call, closing Phase One. Step 4 — the daily edition workflow and the v1 vocabulary feature — was merged into `master` on 2026-11-24 (pull request #15, merge commit `5fe3a8f`). Step 5 — progress, approval and the console — was merged into `master` on 2026-11-25 (pull request #16), and Step 6 — the daily schedule, unattended and local — the same day (pull request #17), as was the Step 7 prep (pull request #18). Phase Four (Steps 12–15: the published surface and the podcast) was approved by the owner on 2026-11-25 and is folded into this plan; none of its steps is started. One deployment check is failing — the Cloudflare Workers Builds check, for reasons recorded in Section 0.2; it is not a code failure. Section 0 has the exact state and the next actions. The state was independently re-verified in the takeover review of 2026-11-22 (Section 0.2, last rows).
+**Where it stands:** Phase One, the TypeScript foundation (Steps 0–3), is built, committed and its GitHub Actions checks pass. Pull request #14 was approved in review round 3 and merged into `master` on 2026-11-22 at the owner's call, closing Phase One. Step 4 — the daily edition workflow and the v1 vocabulary feature — was merged into `master` on 2026-11-24 (pull request #15, merge commit `5fe3a8f`). Step 5 — progress, approval and the console — was merged into `master` on 2026-11-25 (pull request #16), and Step 6 — the daily schedule, unattended and local — the same day (pull request #17), as was the Step 7 prep (pull request #18). Steps 8 (safe code changes), 9-prep (the Cloud-exit runbook) and 10 (stretch goals) were merged into `master` on 2026-11-26, in that order (pull requests #22, #24, #25). Step 7 itself (Temporal Cloud) was never executed. Step 11, the retrospective, is next; it comes before Step 12. Phase Four (Steps 12–15: the published surface and the podcast) was approved by the owner on 2026-11-25 and is folded into this plan; none of its steps is started. One deployment check is failing — the Cloudflare Workers Builds check, for reasons recorded in Section 0.2; it is not a code failure. Section 0 has the exact state and the next actions. The state was independently re-verified in the takeover review of 2026-11-22 (Section 0.2, last rows).
 **Cost rule:** $0 by default. On 2026-11-22 the owner relaxed the old zero-cost constraint: paid experiments are allowed, but only after the owner approves each one. Nothing paid has been started (Sections 6 and 7).
 
 A fact is stated plainly only where it was checked, and each results table says how. Assumptions and unverified items are marked **(verify in Step N)** or listed in Section 6.
@@ -65,7 +65,13 @@ Why pause here and not after Step 4:
 | Step 4 (edition workflow + vocabulary) | **Merged:** PR #15 into `master` 2026-11-24 (merge commit `5fe3a8f`) | PR #15 and the Step 4 results table in Section 5: the first real edition (2026-11-22) produced 20 stories / 20 summaries with `missingSources` empty, over 191 history events in 10m 21s; `llm_calls` averaged 30,766 ms/story (min 20,379 / max 40,538); the kill test passed ×3 with the completeness re-run at 20 == 20 == 20; the test suite stands at 56 passed + 1 skipped |
 | Step 5 (progress, approval, console) | **Merged:** PR #16 into `master` 2026-11-25 (merge commit `5cb19acb`) | PR #16 and the Step 5 results table in Section 5: three real editions run through the console/CLI against the local dev server (approve → published; reject → not published; 45-second timeout → auto-published, 20 stories each); the Step 4 replay test still passes via the 'auto' default; the test suite stands at 86 passed + 1 skipped (local `createLocal` frame after the Lily-review fix round below; CI is the arbiter for the committed `createTimeSkipping` frame) |
 | Step 6 (daily schedule, unattended, local) | **Merged:** PR #17 into `master` 2026-11-25 (merge commit `643f4757`) | PR #17 and the Step 6 results table in Section 5: the schedule upsert created then updated the `daily-edition` schedule (06:30 America/Toronto, SKIP, 12-hour catch-up) on a persistent dev server; a 1-minute test schedule fired on its own and published that day's edition; two backfills produced the 2026-11-20 and 2026-11-19 editions (20 stories each) while running on 2026-11-24; the schedule and history survived a server kill/restart on the same `--db-filename`; the test suite stands at 106 passed + 1 skipped (local `createLocal` frame after the stack merge and the Lily-review fix round below; CI is the arbiter for the committed frame). The LaunchAgent install on the owner's Mac and the two-mornings check are still pending owner action |
-| Phase Four (Steps 12–15: the surface and the sound) | **Approved 2026-11-25** (Draft 3, Decisions 1–6, Section 7.3) and folded into this plan; **not started** — no accounts created, nothing signed up for | Owner approval recorded 2026-11-25; the draft of record (`docs/news-publish-podcast-phase-plan.md`, with the reading-page prototype and the sample episode) reaches `master` through PR #20. Building waits on the gates inside Steps 12–15 |
+| Step 7 prep (connection profiles, signup runbook) | **Merged:** PR #18 into `master` 2026-11-25 (merge commit `f6261140`). **Step 7 itself was never executed:** no Temporal Cloud account exists | PR #18 and the Step 7 section in Section 5 |
+| Step 8 (patching, replay fixtures, story child workflows) | **Merged:** PR #22 into `master` 2026-11-26 (merge commit `653ac09`) | PR #22 and the Step 8 results in Section 5: the `story-workflows` and `render-v2` patches replay against pre-patch and post-patch fixtures; each story runs as a child workflow that summarizes, self-checks, re-summarizes once and is skipped if it fails twice |
+| Step 9 prep (Cloud-exit runbook) | **Merged:** PR #24 into `master` 2026-11-26 (merge commit `eb30c40`) | PR #24, `docs/step-9-cloud-exit.md` and the schedule-upsert test. Step 9 itself only applies if Step 7 runs |
+| Step 10 (stretch goals) | **Merged:** PR #25 into `master` 2026-11-26 (merge commit `949514e`) | PR #25 and the Step 10 results in Section 5: the Hacker News source (verdicts recorded in `hn_verdicts`, nothing deleted), the long-lived news-desk workflow (continue-as-new), and the deep-dive agent through `@temporalio/vercel-ai-sdk` (model calls on the `llm` queue). Three other bullets were closed or parked by owner decisions |
+| State check after the merges | **Pass**, 2026-11-26 | On the owner's Mac, at `8dc45f1` (the tree `master` now holds): `pnpm check` exits 0 with 158 tests passed and 1 skipped (the opt-in live test). A live edition from that head, on throwaway storage, published 16 of 20 stories in about 18 minutes with all 7 feeds fetched; the self-check skipped 4 (Section 0.4). CI passed on all three merge commits |
+| The daily pipeline on the owner's Mac | **Not running** (checked 2026-11-26) | No LaunchAgents are installed, no Temporal dev server is running, and there is no `.data/newsroom.db`. Step 6's owner install and two-mornings check are still to do; Step 12's backfill has nothing to export until they are |
+| Phase Four (Steps 12–15: the surface and the sound) | **Approved 2026-11-25** (Draft 3, Decisions 1–6, Section 7.3) and folded into this plan; **not started** — no accounts created, nothing signed up for | Owner approval recorded 2026-11-25; the draft of record (`docs/news-publish-podcast-phase-plan.md`, with the reading-page prototype and the sample episode) reached `master` through PR #20 (merged 2026-11-25, merge commit `d316d150`). Building waits on the gates inside Steps 12–15 |
 
 **The same state, in the five categories the takeover review (2026-11-22) used:**
 
@@ -111,6 +117,7 @@ Why pause here and not after Step 4:
   - In Step 0, one of three summaries added a claim its excerpt didn't contain.
   - The model also translated the brand name Signal into Chinese (信号).
   - Nothing is published to readers in Phase One, so this doesn't block it.
+  - **Since Step 8, a summary that fails the self-check twice is skipped.** In the 2026-11-26 live edition, 4 of 20 stories were skipped (20%). Two of the four rejection reasons read as if the claim was supported, so the check is probably too strict in some cases *(estimate: 4 samples)*. A skipped story shows as a **Failed** child workflow in the Temporal UI, and the edition result reports `storiesDone` with no skipped count. Both are worth fixing before readers see editions (Steps 12–13).
 - **Story grouping.** Tested on the day's real feeds (48 articles from the last 72 hours):
   - It merged one true pair ("Meta's Muse Charm might cost $300" from two outlets) and made no wrong merges.
   - It missed two same-event pairs with different wording: similarity 0.36 and 0.14, against a threshold of 0.5.
@@ -222,7 +229,7 @@ Then:
 | Node 24 | Installed with nvm (24.22.3). The default is still Node 26. | `nvm install 24`, then `nvm use` in the repo |
 | pnpm 12 | Installed | Install pnpm 12 |
 | Temporal CLI 1.10.1 | Installed with Homebrew | `brew install temporal` |
-| Temporal dev server | **Not running permanently.** It was started by hand, in memory. | `temporal server start-dev` |
+| Temporal dev server | **Not running** (checked 2026-11-26). Step 6's LaunchAgents in `ops/launchd/` run it with `--db-filename`; they are not installed yet. | `temporal server start-dev` |
 | Temporal `local` profile | In Temporal's own config file, in the owner's home folder | `temporal config set --profile local --prop address --value localhost:7233` |
 | Ollama and the `newsroom-qwen` model | Installed. Cloud models are blocked until the next reboot. | `ollama pull qwen3.5:9b`, then `ollama create newsroom-qwen -f ops/ollama/Modelfile` |
 | Step 1 playground | `~/Downloads/projects/temporal-playground/` | Reference only; not needed |
@@ -232,7 +239,7 @@ Then:
 
 ```sh
 nvm use && pnpm install && pnpm check
-# expect: exit 0, 37 tests passed, 1 skipped
+# expect: exit 0, 158 tests passed, 1 skipped (as of 2026-11-26)
 ```
 
 **Rules:**
@@ -245,7 +252,13 @@ nvm use && pnpm install && pnpm check
 - **Keep the toolchain:** Node 24, pnpm, Biome, and no tool that needs TypeScript's compiler API (Section 2.1).
 - **Workflow files may not import the banned list** — key `node:` modules (`node:fs`, `node:crypto`, `node:child_process`), the database, or the LLM and feed libraries. Biome's `noRestrictedImports` enforces exactly that list for `apps/worker/src/workflows/**` (verified in the takeover review). It is a lint rule, not a runtime sandbox, so the discipline still matters.
 
-**Where to continue:** W1–W4 are done: pull request #14 was approved in review round 3 and merged into `master` on 2026-11-22 at the owner's call (Section 0.5). Step 4 was merged as pull request #15 on 2026-11-24. Step 5 is built and in review as pull request #16; Step 6 is built on top of it and in review as pull request #17 — its remaining items are owner actions on the Mac (install the LaunchAgents from `ops/launchd/`, then the two-mornings unattended check). Step 7 (Temporal Cloud) is not started and needs the owner's explicit go-ahead, because sign-up puts a card on file. The W5 post-merge cleanup is still open.
+**Where to continue (2026-11-26):** Steps 0–6, the Step 7 prep and Steps 8, 9-prep and 10 are merged into `master` (PRs #14–#18, #22, #24, #25). Phase Four's plan is folded in (PRs #20, #21, #23). In order:
+
+1. **Owner, on the Mac:** install the LaunchAgents from `ops/launchd/` and let two mornings run unattended (Step 6's open item). Step 12 needs real published editions to export and backfill.
+2. **Step 11, the retrospective:** the owner writes `LEARNING.md`. It comes before Step 12.
+3. **Step 12:** editions on Cloudflare. It starts with the owner's dashboard setup (its item 1); agents don't enter the dashboard.
+
+Step 7 (Temporal Cloud) stays unexecuted unless the owner gives an explicit go-ahead, because sign-up puts a card on file. The W5 post-merge cleanup is still open.
 
 ---
 
