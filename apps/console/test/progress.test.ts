@@ -6,12 +6,19 @@
 // 'published' row) — so every state except a truly untouched date must
 // refuse here, and `startEdition` backstops the same rule server-side.
 import { describe, expect, test } from 'vitest';
-import { canRunNow, type ProgressState } from '../lib/progress.ts';
+import { canRunNow, droppedStoryReasonLabel, formatDroppedStories, type ProgressState } from '../lib/progress.ts';
 
 const runningScheduled: ProgressState = {
   kind: 'running',
   source: 'scheduled',
-  progress: { editionDate: '2026-11-24', stage: 'summarizing', missingSources: [], storiesDone: 3, storiesTotal: 20 },
+  progress: {
+    editionDate: '2026-11-24',
+    stage: 'summarizing',
+    missingSources: [],
+    storiesDone: 3,
+    storiesTotal: 20,
+    droppedStories: [],
+  },
 };
 
 const finishedScheduled: ProgressState = {
@@ -23,6 +30,7 @@ const finishedScheduled: ProgressState = {
     missingSources: [],
     storiesDone: 20,
     storiesTotal: 20,
+    droppedStories: [],
     storyCount: 20,
   },
 };
@@ -52,5 +60,24 @@ describe('canRunNow (PR #17 fix)', () => {
 
   test('an unreachable Temporal offers no Run now (its start would fail anyway)', () => {
     expect(canRunNow({ kind: 'unreachable', error: 'boom' })).toBe(false);
+  });
+});
+
+describe('dropped-stories panel labels (LEARNING.md proposals 1+2)', () => {
+  test('each reason has a readable label', () => {
+    expect(droppedStoryReasonLabel('empty-source')).toBe('empty source');
+    expect(droppedStoryReasonLabel('summary-check-failed')).toBe('summary check failed');
+    expect(droppedStoryReasonLabel('failed')).toBe('failed');
+  });
+
+  test('formats the list the panel renders, story id + readable reason', () => {
+    expect(
+      formatDroppedStories([
+        { storyId: 2, reason: 'empty-source' },
+        { storyId: 13, reason: 'summary-check-failed' },
+        { storyId: 19, reason: 'failed' },
+      ]),
+    ).toBe('story 2 (empty source), story 13 (summary check failed), story 19 (failed)');
+    expect(formatDroppedStories([])).toBe('');
   });
 });

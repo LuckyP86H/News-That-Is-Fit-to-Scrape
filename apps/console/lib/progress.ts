@@ -2,7 +2,7 @@
 // the panel renders by. This module is deliberately free of server-only
 // imports (no Temporal client, no database) so the client panel can import
 // the predicate as a value, not just the types.
-import type { DailyEditionResult, EditionProgress } from '@newsroom/core';
+import type { DailyEditionResult, DroppedStory, EditionProgress, StoryDropReason } from '@newsroom/core';
 
 /** Which start path produced a date's workflow run: a person (console/CLI) or the daily schedule. */
 export type EditionRunSource = 'manual' | 'scheduled';
@@ -23,4 +23,21 @@ export type ProgressState =
  */
 export function canRunNow(state: ProgressState): boolean {
   return state.kind === 'not-running' && state.editionStatus === undefined;
+}
+
+/** Human-readable label for one drop reason, for the operator panel (not the reader-facing edition). */
+export function droppedStoryReasonLabel(reason: StoryDropReason): string {
+  switch (reason) {
+    case 'empty-source':
+      return 'empty source';
+    case 'summary-check-failed':
+      return 'summary check failed';
+    case 'failed':
+      return 'failed';
+  }
+}
+
+/** The panel's dropped-stories list, e.g. `story 2 (empty source), story 13 (summary check failed)`. */
+export function formatDroppedStories(droppedStories: readonly DroppedStory[]): string {
+  return droppedStories.map((d) => `story ${d.storyId} (${droppedStoryReasonLabel(d.reason)})`).join(', ');
 }

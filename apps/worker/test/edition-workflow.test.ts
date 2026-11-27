@@ -103,6 +103,12 @@ describe('dailyEditionWorkflow', () => {
     expect(result.storiesDone).toBe(2);
     expect(result.storyCount).toBe(2);
     expect(deps.db.select().from(schema.summaries).all()).toHaveLength(2);
+    // Proposal 2: the dropped story is visible in the result, as a generic failure.
+    const storiesB = deps.db.select().from(schema.stories).all();
+    const summariesB = deps.db.select().from(schema.summaries).all();
+    const droppedB = storiesB.filter((s) => !summariesB.some((sum) => sum.storyId === s.id));
+    expect(droppedB).toHaveLength(1);
+    expect(result.droppedStories).toEqual([{ storyId: droppedB[0]?.id, reason: 'failed' }]);
     const failed = deps.db
       .select()
       .from(schema.llmCalls)
@@ -172,5 +178,54 @@ describe('dailyEditionWorkflow', () => {
     const [skippedId, skippedCalls] = skipped[0] as [number, typeof calls];
     expect(skippedCalls.filter((c) => c.purpose === 'summarize')).toHaveLength(2);
     expect(summaries.some((s) => s.storyId === skippedId)).toBe(false);
+    // Proposal 2: the drop is recorded with the summary-check-failed reason,
+    // distinguished from a generic failure.
+    expect(result.droppedStories).toEqual([{ storyId: skippedId, reason: 'summary-check-failed' }]);
+  });
+
+  test('(e) empty-source story (HN link-only, excerpt ""): skipped before any model call, edition still published', async () => {
+    // Only Hacker News succeeds. Its top list is item 101 (real text) plus a
+    // custom link-only item 104: a URL and no `text`, so its article row
+    // carries excerpt '' — the 2026-11-27 story-2 case (an HN link to a
+    // tweet, summarized as if there were a source). The relevance check
+    // still runs for both (it precedes clustering); the empty story must
+    // then be skipped with no summarize/check child at all.
+    const overrides: Record<string, () => Response> = {};
+    for (const s of SOURCES) if (s.kind !== 'hackernews') overrides[s.feedUrl] = notFound;
+    overrides['https://hacker-news.firebaseio.com/v0/topstories.json'] = () => Response.json([101, 104]);
+    overrides['https://hacker-news.firebaseio.com/v0/item/104.json'] = () =>
+      Response.json({
+        id: 104,
+        type: 'story',
+        by: 'fixture',
+        time: 1795341600,
+        title: 'An AI announcement shared as a social media link',
+        url: 'https://example.com/social-media-link',
+      });
+    const deps = testDeps({ fetch: fixtureFetch(overrides) });
+
+    const result = await runEdition(deps, 'edition-workflow-test-e');
+
+    expect(result.stage).toBe('published');
+    expect(result.storiesTotal).toBe(2);
+    expect(result.storiesDone).toBe(1);
+    expect(result.storyCount).toBe(1);
+
+    const stories = deps.db.select().from(schema.stories).all();
+    expect(stories).toHaveLength(2);
+    const summaries = deps.db.select().from(schema.summaries).all();
+    expect(summaries).toHaveLength(1);
+    const emptyStory = stories.find((s) => !summaries.some((sum) => sum.storyId === s.id));
+    expect(emptyStory).toBeDefined();
+    expect(result.droppedStories).toEqual([{ storyId: emptyStory?.id, reason: 'empty-source' }]);
+
+    // No model call was made for the empty story: no llm_calls row carries
+    // its storyId (the HN relevance rows carry storyId null, by design).
+    const callsForEmpty = deps.db
+      .select()
+      .from(schema.llmCalls)
+      .all()
+      .filter((c) => c.storyId === emptyStory?.id);
+    expect(callsForEmpty).toEqual([]);
   });
 });

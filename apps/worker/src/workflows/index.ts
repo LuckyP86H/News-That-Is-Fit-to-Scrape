@@ -15,6 +15,7 @@ import {
   rejectUpdate,
   SCHEDULED_START_TIME_ATTRIBUTE,
   scanEditionsSignal,
+  storyDropReasonForError,
   validateDailyEditionInput,
   watchTopicSignal,
 } from '@newsroom/core';
@@ -49,6 +50,7 @@ const io = proxyActivities<
     | 'listSources'
     | 'resolveEditionDate'
     | 'clusterStories'
+    | 'listEmptySourceStoryIds'
     | 'renderEdition'
     | 'publishEdition'
     | 'markEditionRejected'
@@ -173,6 +175,12 @@ function scheduledStartTimeIso(): string | undefined {
  * workflow then dates the edition from the schedule's scheduled start time
  * (see `scheduledStartTimeIso`), never from the time it happens to run.
  *
+ * LEARNING.md proposals 1+2 (2026-11-27): stories whose articles all lack
+ * usable excerpt text are skipped before any model call behind the
+ * 'empty-source-skip' patch gate, and every dropped/skipped story is
+ * recorded in the result's `droppedStories` (storyId + reason) — see the
+ * call sites below.
+ *
  * Step 8: two patch gates keep in-flight editions safe across deploys —
  * 'story-workflows' (per-story work moves into child workflows) and
  * 'render-v2' (the edition Markdown gains a contents block). Once no
@@ -204,12 +212,17 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
     missingSources: [],
     storiesDone: 0,
     storiesTotal: 0,
+    droppedStories: [],
   };
   let decision: 'approved' | 'rejected' | undefined;
 
   // Handlers are registered before the first await, so a client can query progress
   // (or be refused by a validator) from the moment the workflow starts.
-  setHandler(progressQuery, () => ({ ...state, missingSources: [...state.missingSources] }));
+  setHandler(progressQuery, () => ({
+    ...state,
+    missingSources: [...state.missingSources],
+    droppedStories: [...state.droppedStories],
+  }));
   const refuseUnlessAwaiting = (action: string): void => {
     if (decision !== undefined) {
       throw new Error(
@@ -306,7 +319,29 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
 
   state.stage = 'clustering';
   const storyIds = await io.clusterStories({ editionDate });
+  // storiesTotal stays the clustered count: storiesDone counts successful
+  // children and droppedStories explains the gap between the two.
   state.storiesTotal = storyIds.length;
+
+  // LEARNING.md proposals 1+2 (2026-11-27): a story whose articles all have
+  // no usable excerpt text (the HN link-to-a-tweet case) must never reach
+  // the model — in the first real unattended edition such a story was
+  // published with a summary of nothing. Behind the 'empty-source-skip'
+  // patch gate, mirroring 'hackernews-filter' above: histories recorded
+  // before this deploy contain no such activity command, so the old path
+  // (every clustered story is runnable) must remain what they replay. New
+  // runs record the marker, make ONE io-queue read, record the skipped
+  // stories immediately as dropped/'empty-source', and start children only
+  // for the rest. A skipped story has no summary, so the renderer's
+  // summaries inner join already leaves it out of the published edition.
+  let runnableStoryIds = storyIds;
+  if (patched('empty-source-skip')) {
+    const emptySourceStoryIds = new Set(await io.listEmptySourceStoryIds({ editionDate }));
+    runnableStoryIds = storyIds.filter((storyId) => !emptySourceStoryIds.has(storyId));
+    for (const storyId of storyIds) {
+      if (emptySourceStoryIds.has(storyId)) state.droppedStories.push({ storyId, reason: 'empty-source' });
+    }
+  }
 
   state.stage = 'summarizing';
   // Step 8: per-story work moves into `storyWorkflow` children behind the
@@ -322,9 +357,13 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
   // deprecated in this step because its divergence is not structural
   // (see there).
   if (patched('story-workflows')) {
-    await Promise.allSettled(
-      storyIds.map(async (storyId) => {
-        await executeChild(storyWorkflow, {
+    // Capturing the allSettled results adds no commands: fulfilled children
+    // count toward storiesDone, rejected ones are recorded in
+    // droppedStories with their classified reason (proposal 2) instead of
+    // being silently discarded as before.
+    const settled = await Promise.allSettled(
+      runnableStoryIds.map((storyId) =>
+        executeChild(storyWorkflow, {
           workflowId: `story-${storyId}`,
           args: [{ storyId, promptVersion: PROMPT_VERSION }],
           // Parent-close policy: TERMINATE. A child is a single-story unit of
@@ -334,13 +373,25 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
           // edition that will never render, and its result would be orphaned.
           // The child's lifetime is exactly the edition's.
           parentClosePolicy: ParentClosePolicy.TERMINATE,
-        });
-        state.storiesDone++;
-      }),
+        }),
+      ),
     );
+    settled.forEach((outcome, i) => {
+      const storyId = runnableStoryIds[i] as number;
+      if (outcome.status === 'fulfilled') {
+        state.storiesDone++;
+      } else {
+        state.droppedStories.push({ storyId, reason: storyDropReasonForError(outcome.reason) });
+      }
+    });
   } else {
+    // Pre-Step-8 legacy branch, kept verbatim apart from running over
+    // runnableStoryIds — which equals storyIds on every history that can
+    // replay through here (those histories have no 'empty-source-skip'
+    // marker, so no story was partitioned out), hence command-identical.
+    // Its outcomes stay unrecorded, as they were when those histories ran.
     await Promise.allSettled(
-      storyIds.map(async (storyId) => {
+      runnableStoryIds.map(async (storyId) => {
         await llm.summarizeStory({ storyId, promptVersion: PROMPT_VERSION });
         state.storiesDone++;
       }),

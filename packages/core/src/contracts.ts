@@ -26,6 +26,53 @@ export interface DailyEditionInput {
   approvalTimeout?: string;
 }
 
+/**
+ * Why a clustered story did not make it into the published edition.
+ * 'empty-source' is the pre-model skip (all of the story's articles have no
+ * usable excerpt text); 'summary-check-failed' is a storyWorkflow child that
+ * failed with a `SummaryCheckFailed` ApplicationFailure; 'failed' is any
+ * other child failure (for example summarizeStory's retries exhausted).
+ */
+export type StoryDropReason = 'summary-check-failed' | 'empty-source' | 'failed';
+
+/** One story that was clustered for an edition but dropped/skipped, with its reason. Operator visibility only. */
+export interface DroppedStory {
+  storyId: number;
+  reason: StoryDropReason;
+}
+
+/**
+ * Classifies a rejected storyWorkflow child's error into a drop reason.
+ * Pure and duck-typed over unknown shapes so it is unit-testable with plain
+ * objects (no Temporal server): it walks the rejection's nested structure —
+ * `cause` chains, `failure` objects, and any other nested object values —
+ * looking for a Temporal failure whose `type` (or
+ * `applicationFailureInfo.type`) is 'SummaryCheckFailed'. Anything else,
+ * including non-object inputs, is a generic 'failed'.
+ */
+export function storyDropReasonForError(err: unknown): StoryDropReason {
+  const seen = new Set<unknown>();
+  const queue: unknown[] = [err];
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    if (cur === null || typeof cur !== 'object' || seen.has(cur)) continue;
+    seen.add(cur);
+    const obj = cur as Record<string, unknown>;
+    if (obj.type === 'SummaryCheckFailed') return 'summary-check-failed';
+    const info = obj.applicationFailureInfo;
+    if (info !== null && typeof info === 'object' && (info as Record<string, unknown>).type === 'SummaryCheckFailed') {
+      return 'summary-check-failed';
+    }
+    // `cause`/`failure` are followed explicitly as well as through the
+    // generic walk: on real Error/Failure instances they may be
+    // non-enumerable, which Object.values would miss.
+    for (const value of [obj.cause, obj.failure, ...Object.values(obj)]) {
+      if (value !== null && typeof value === 'object') queue.push(value);
+    }
+  }
+  return 'failed';
+}
+
 /** Live state of one edition run, returned by `progressQuery` and at completion. */
 export interface EditionProgress {
   editionDate: string;
@@ -33,6 +80,8 @@ export interface EditionProgress {
   missingSources: string[];
   storiesDone: number;
   storiesTotal: number;
+  /** Stories clustered but not published, with reasons; explains the storiesTotal − storiesDone gap. */
+  droppedStories: DroppedStory[];
   /** Set once an approve/reject update lands (or the timeout decides). */
   decision?: ApprovalDecision;
   /** The reason passed with a reject update, when one was given. */

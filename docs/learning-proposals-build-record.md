@@ -1,0 +1,101 @@
+# Build record — LEARNING.md proposals 1+2 (empty-source skip + dropped stories)
+
+Owner decision 2026-11-27, from the first real unattended edition (2026-11-27
+morning, published 18/20): story-13/story-19 were dropped with
+`SummaryCheckFailed` by design but invisibly, and story-2 was **published**
+with an empty source — an HN link to a tweet; the model summarized the fact
+that there was nothing to summarize. This PR fixes both before Step 12 puts
+editions on a public page. Base: master `caa087b`.
+
+## What was built
+
+1. **Empty-source skip (proposal 1).**
+   - New activity `listEmptySourceStoryIds({ editionDate })` in
+     `apps/worker/src/activities/stories.ts` (next to `clusterStories`): one
+     DB read returning the edition's story IDs whose articles all have an
+     empty or whitespace-only `excerpt` (a story with no articles also
+     qualifies, vacuously).
+   - Skip point: parent workflow, after `clusterStories`, behind the new
+     patch gate **`empty-source-skip`** (mirrors the `hackernews-filter`
+     precedent). Children start only for runnable stories; skipped stories
+     are recorded immediately in `droppedStories` as `empty-source`. They
+     are not published (no summary → the renderer's summaries inner join in
+     `getEditionStories` already excludes them), not failed, and cannot
+     wedge the edition.
+2. **Dropped stories in the edition result (proposal 2).**
+   - `packages/core/src/contracts.ts`: `StoryDropReason`
+     (`'summary-check-failed' | 'empty-source' | 'failed'`), `DroppedStory
+     { storyId, reason }`, and `droppedStories: DroppedStory[]` on
+     `EditionProgress` (flows into `DailyEditionResult` and the progress
+     query automatically).
+   - Pure helper `storyDropReasonForError(err: unknown)` in `@newsroom/core`:
+     walks a rejection's cause/failure structure (duck-typed, cycles safe)
+     for a Temporal failure `type === 'SummaryCheckFailed'`.
+   - In the `patched('story-workflows')` branch the parent now captures the
+     `Promise.allSettled` results (no new commands): fulfilled →
+     `storiesDone++`; rejected → `droppedStories.push({ storyId, reason })`.
+   - Console (operator visibility only; the published edition is
+     unchanged): the edition panel renders, mirroring the missing-sources
+     line, `Dropped stories: story 2 (empty source), story 13 (summary
+     check failed)` — label mapping in `apps/console/lib/progress.ts`
+     (`droppedStoryReasonLabel` / `formatDroppedStories`), rendered by
+     `apps/console/app/components/edition-panel.tsx`.
+
+## Decisions and deviations
+
+- **`storiesTotal` semantics unchanged**: it stays the clustered count;
+  `storiesDone` counts successful children; `droppedStories` explains the
+  gap.
+- **Legacy (pre-Step-8) branch**: outcomes stay unrecorded, as when those
+  histories ran. It now iterates `runnableStoryIds`, which equals
+  `storyIds` on every history that can replay through it (they carry no
+  `empty-source-skip` marker, so nothing was partitioned out) — hence
+  command-identical for replay.
+- **No database schema change / no migration** (deliberate scope line):
+  the workflow result is the record for dropped stories; nothing is
+  persisted to SQLite for them.
+- No extra ride-along fixes.
+
+## Tests added
+
+- Core (`packages/core/test/contracts.test.ts`): `storyDropReasonForError`
+  — top-level and child-failure-nested `SummaryCheckFailed`,
+  `applicationFailureInfo` shape, unrelated chain → `failed`, non-object
+  inputs, cyclic chain.
+- Worker activity (`apps/worker/test/stories.test.ts`):
+  `listEmptySourceStoryIds` — single `excerpt: ''` article listed,
+  whitespace-only listed, one non-empty excerpt among empties not listed,
+  other editions' stories not listed.
+- Worker workflow (`apps/worker/test/edition-workflow.test.ts`,
+  time-skipping): new test (e) — an HN link-only story is skipped before
+  any model call (no `llm_calls` row for it), the edition publishes, and
+  the result carries `{ storyId, reason: 'empty-source' }`; test (d) now
+  also asserts `summary-check-failed`; test (b) also asserts `failed`.
+- Console (`apps/console/test/progress.test.ts`): fixtures updated for
+  `droppedStories`; label/format tests for the panel line.
+
+## Verification
+
+Local (this VM):
+
+- `pnpm typecheck` — pass.
+- `pnpm lint` — pass.
+- `pnpm exec vitest run packages/core/test apps/console/test
+  apps/worker/test/{stories,editions,feeds,hackernews,llm,replay}.test.ts`
+  — 13 files, 124 tests, all pass; **replay 6/6** (all fixtures in
+  `apps/worker/test/replay.test.ts` still replay through the new code).
+- `pnpm exec vitest run apps/worker/test/{profile,schedule,
+  start-edition-cli,live}.test.ts` — 10 pass, 1 skipped (live, by design).
+- `pnpm --filter @newsroom/console build` — pass.
+
+Not runnable locally: the time-skipping workflow test files
+(`edition-workflow`, `story-workflow`, `approval-workflow`,
+`hackernews-workflow`, `news-desk`, `scheduled-edition`, `ping`,
+`schedule-upsert`, `deep-dive`) need the Java test server and this VM has
+no Java (`java: command not found`). CI is their arbiter — including the
+new workflow test (e) and the extended (b)/(d) assertions.
+
+No panel screenshot is attached: this build ran in an agent VM without a
+live browser session to capture the running console. The exact line the
+panel renders for the motivating case is:
+`Dropped stories: story 2 (empty source), story 13 (summary check failed)`.
