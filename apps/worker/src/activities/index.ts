@@ -5,6 +5,7 @@ import { editionActivities } from './editions.ts';
 import { feedActivities } from './feeds.ts';
 import { llmActivities } from './llm.ts';
 import { publishActivities } from './publish.ts';
+import { pageActivities } from './pages.ts';
 import { researchActivities } from './research.ts';
 import { storyActivities } from './stories.ts';
 
@@ -17,6 +18,7 @@ export function createActivities(deps: ActivityDeps) {
       return `pong: ${message}`;
     },
     ...feedActivities(deps),
+    ...pageActivities(deps),
     ...storyActivities(deps),
     ...llmActivities(deps),
     ...editionActivities(deps),

@@ -23,6 +23,8 @@
     "ai": "catalog:",
     "drizzle-orm": "catalog:",
     "feedsmith": "catalog:",
+    "@mozilla/readability": "catalog:",
+    "linkedom": "catalog:",
     "ollama-ai-provider-v2": "catalog:",
     "zod": "catalog:"
   },

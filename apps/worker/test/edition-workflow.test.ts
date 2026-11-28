@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SOURCES } from '@newsroom/core';
@@ -353,5 +353,56 @@ describe('dailyEditionWorkflow', () => {
     expect((outcome as WorkflowFailedError).cause).toBeInstanceOf(CancelledFailure);
     const [edition] = deps.db.select().from(schema.editions).all();
     expect(edition?.status).toBe('published');
+  });
+
+  test('(h) page excerpts: a link-only HN article gets its page text before it is summarized', async () => {
+    // The fix for (e)'s root cause, behind the 'page-excerpts' patch gate:
+    // item 104 again has no `text`, but its page is served, so the edition
+    // fetches it after clustering and the summarize prompt carries the
+    // page's text instead of "Excerpt: (none)".
+    const overrides: Record<string, () => Response> = {};
+    for (const s of SOURCES) if (s.kind !== 'hackernews') overrides[s.feedUrl] = notFound;
+    overrides['https://hacker-news.firebaseio.com/v0/topstories.json'] = () => Response.json([101, 104]);
+    overrides['https://hacker-news.firebaseio.com/v0/item/104.json'] = () =>
+      Response.json({
+        id: 104,
+        type: 'story',
+        by: 'fixture',
+        time: 1795341600,
+        title: 'Lab ships a smaller AI model',
+        url: 'https://example.com/smaller-model',
+      });
+    const articleHtml = readFileSync(new URL('./fixtures/pages/article.html', import.meta.url), 'utf8');
+    overrides['https://example.com/smaller-model'] = () =>
+      new Response(articleHtml, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+    const prompts: string[] = [];
+    const good = mockModel(GOOD_SUMMARY);
+    const checkOk = mockModel(CHECK_OK);
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) => {
+        const prompt = JSON.stringify(options.prompt);
+        if (prompt.includes('fact-checker')) return checkOk.doStream(options);
+        if (prompt.includes('relevance filter')) return mockModel('yes').doStream(options);
+        prompts.push(prompt);
+        return good.doStream(options);
+      },
+    });
+    const deps = testDeps({ fetch: fixtureFetch(overrides), model });
+
+    const result = await runEdition(deps, 'edition-workflow-test-h');
+
+    expect(result.stage).toBe('published');
+    expect(result.storiesDone).toBe(2);
+    const article = deps.db
+      .select()
+      .from(schema.articles)
+      .all()
+      .find((a) => a.canonicalUrl === 'https://example.com/smaller-model');
+    expect(article?.excerpt).toContain('compact language model');
+    expect(article?.excerpt.length).toBeLessThanOrEqual(600);
+    const prompt = prompts.find((p) => p.includes('Lab ships a smaller AI model'));
+    expect(prompt).toContain('compact language model');
+    expect(prompt).not.toContain('Excerpt: (none)');
   });
 });
