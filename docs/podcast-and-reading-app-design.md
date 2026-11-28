@@ -184,7 +184,7 @@ This replaces the phase plan's rule that the script invents nothing. Every turn 
 - No claims about what a source didn't say ("no answer yet").
 
 **Deterministic guards** (cheap, in code, run before the model check):
-- Every number in a `news`, `explain`, `observe` or `reflect` turn, written as digits or as words, must appear in one of that day's stories.
+- Every number in a `news`, `explain`, `observe` or `reflect` turn, written as digits or as words, must appear in one of that day's stories, or be episode metadata from the edition record (the date, the story count).
 - The Proposal 1 `sourceMaterialProblems` phrases are rejected.
 - Banned phrases, turn length, and the total length of the episode are checked.
 
