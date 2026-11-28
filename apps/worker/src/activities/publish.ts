@@ -1,0 +1,178 @@
+// Step 12: exportEdition — uploads a published edition to R2 (the
+// newsroom-editions bucket) through the S3 API, for the site Worker to
+// serve. The rendering itself is pure functions in @newsroom/core
+// (publish.ts); this module is the I/O: load the edition, refuse unless
+// published, render, PUT the edition's objects first and the archive
+// index last (so the index never links to a missing page).
+import { existsSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  type PublishedIndexEntry,
+  parseEditionDate,
+  renderPublishedEditionHtml,
+  renderPublishedEditionJson,
+  renderPublishedIndexHtml,
+  renderPublishedIndexJson,
+} from '@newsroom/core';
+import { getEditionStories, schema } from '@newsroom/core/db';
+import { ApplicationFailure } from '@temporalio/activity';
+import { asc, eq } from 'drizzle-orm';
+import type { ActivityDeps } from './deps.ts';
+
+/** The R2 bucket the site Worker serves (wrangler.jsonc's EDITIONS binding points at the same bucket). */
+export const R2_BUCKET = process.env.NEWSROOM_R2_BUCKET ?? 'newsroom-editions';
+
+/** Decision #8's secrets file: outside the repo, mode 600, only on the owner's Mac. */
+export const SECRETS_FILE = join(homedir(), 'Library', 'Application Support', 'newsroom', 'secrets.env');
+
+/** The minimal S3 surface exportEdition uses — the injectable seam tests fake. */
+export interface EditionUploader {
+  put(input: { key: string; body: string; contentType: string }): Promise<void>;
+}
+
+export interface R2Config {
+  accessKeyId: string;
+  secretAccessKey: string;
+  endpoint: string;
+  bucket: string;
+}
+
+/**
+ * Loads the R2 credentials: the secrets file first (when it exists —
+ * `process.loadEnvFile` throws on a missing file, so the call is guarded
+ * by an existence check; on any other machine the file is simply absent
+ * and the environment alone is consulted), then exactly the three
+ * R2_* variables from process.env. Missing values are a non-retryable
+ * configuration error: retrying cannot conjure credentials. Two more
+ * configuration failures are classified the same way: a secrets file
+ * that cannot be read, and one whose permissions expose it to other
+ * users (the plan's mode-600 premise — group/other must have no access;
+ * the owner's 700 also passes).
+ */
+export function loadR2Config(envFile: string = SECRETS_FILE): R2Config {
+  if (existsSync(envFile)) {
+    if ((statSync(envFile).mode & 0o077) !== 0) {
+      throw ApplicationFailure.nonRetryable(
+        `exportEdition is not configured: ${envFile} is accessible by group/other users; chmod 600 it`,
+        'ExportNotConfigured',
+      );
+    }
+    try {
+      process.loadEnvFile(envFile);
+    } catch (err) {
+      throw ApplicationFailure.nonRetryable(
+        `exportEdition is not configured: could not load ${envFile} (${err instanceof Error ? err.message : String(err)})`,
+        'ExportNotConfigured',
+      );
+    }
+  }
+  const accessKeyId = process.env.R2_ACCESS_KEY_ID;
+  const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY;
+  const endpoint = process.env.R2_ENDPOINT;
+  const missing = [
+    ...(accessKeyId ? [] : ['R2_ACCESS_KEY_ID']),
+    ...(secretAccessKey ? [] : ['R2_SECRET_ACCESS_KEY']),
+    ...(endpoint ? [] : ['R2_ENDPOINT']),
+  ];
+  if (missing.length > 0 || !accessKeyId || !secretAccessKey || !endpoint) {
+    throw ApplicationFailure.nonRetryable(
+      `exportEdition is not configured: missing ${missing.join(', ')} (expected in ${envFile} or the environment)`,
+      'ExportNotConfigured',
+    );
+  }
+  return { accessKeyId, secretAccessKey, endpoint, bucket: R2_BUCKET };
+}
+
+/** The production uploader: one S3 client for the R2 endpoint, plain PutObject per key. */
+export function createS3Uploader(config: R2Config): EditionUploader {
+  const client = new S3Client({
+    region: 'auto',
+    endpoint: config.endpoint,
+    credentials: { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey },
+  });
+  return {
+    async put({ key, body, contentType }) {
+      await client.send(
+        new PutObjectCommand({ Bucket: config.bucket, Key: key, Body: body, ContentType: contentType }),
+      );
+    },
+  };
+}
+
+export function publishActivities(deps: ActivityDeps) {
+  const { db } = deps;
+  return {
+    /**
+     * Exports one published edition to R2. Refuses — non-retryably, with
+     * zero uploads — unless the edition row's status is exactly
+     * 'published': a 'rejected' or 'draft' row must never reach the web
+     * (plan Step 12 item 3; the exact-match test is load-bearing).
+     *
+     * `uploader` is the test seam: production callers omit it and get the
+     * real S3 client built from the secrets-file configuration; tests
+     * pass a fake that records PUTs and never touches the network.
+     */
+    async exportEdition({
+      editionDate,
+      uploader,
+    }: {
+      editionDate: string;
+      uploader?: EditionUploader;
+    }): Promise<{ editionDate: string; keys: string[] }> {
+      // The date becomes R2 key material; validate its shape here too,
+      // not only in the CLI and the workflow's input validation, so the
+      // activity is safe to call on its own.
+      try {
+        parseEditionDate(editionDate);
+      } catch {
+        throw ApplicationFailure.nonRetryable(
+          `Edition date ${editionDate} is not a YYYY-MM-DD date; refusing to export`,
+          'InvalidEditionDate',
+        );
+      }
+      const edition = db.select().from(schema.editions).where(eq(schema.editions.date, editionDate)).get();
+      if (edition?.status !== 'published') {
+        throw ApplicationFailure.nonRetryable(
+          `Edition ${editionDate} is not published (status: ${edition ? edition.status : 'no edition row'}); refusing to export`,
+          'EditionNotPublished',
+        );
+      }
+
+      const upload = uploader ?? deps.exportUploader ?? createS3Uploader(loadR2Config());
+      const stories = getEditionStories(db, editionDate);
+      const input = { date: editionDate, stories, missingSources: edition.missingSources };
+
+      // The archive index is regenerated from ALL published editions,
+      // including this one (its row is already 'published').
+      const indexEntries: PublishedIndexEntry[] = db
+        .select()
+        .from(schema.editions)
+        .where(eq(schema.editions.status, 'published'))
+        .orderBy(asc(schema.editions.date))
+        .all()
+        .map((row) => ({ date: row.date, storyCount: row.storyCount, missingSources: row.missingSources }));
+
+      const objects: { key: string; body: string; contentType: string }[] = [
+        {
+          key: `editions/${editionDate}/index.html`,
+          body: renderPublishedEditionHtml(input),
+          contentType: 'text/html; charset=utf-8',
+        },
+        {
+          key: `editions/${editionDate}.json`,
+          body: renderPublishedEditionJson(input),
+          contentType: 'application/json',
+        },
+        { key: 'index.html', body: renderPublishedIndexHtml(indexEntries), contentType: 'text/html; charset=utf-8' },
+        { key: 'index.json', body: renderPublishedIndexJson(indexEntries), contentType: 'application/json' },
+      ];
+      // Edition objects first, index last — sequential, in array order.
+      for (const object of objects) {
+        await upload.put(object);
+      }
+      return { editionDate, keys: objects.map((o) => o.key) };
+    },
+  };
+}

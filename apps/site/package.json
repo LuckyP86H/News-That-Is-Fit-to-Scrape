@@ -1,0 +1,16 @@
+{
+  "dependencies": {
+    "jose": "^6.1.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20251125.0",
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  },
+  "name": "@newsroom/site",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "type": "module"
+}

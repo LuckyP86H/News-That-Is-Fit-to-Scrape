@@ -60,7 +60,20 @@ export function normalizeEditionProgress(progress: EditionProgress): EditionProg
   return { ...progress, droppedStories: progress.droppedStories ?? [] };
 }
 
-/** The finished-run counterpart of `normalizeEditionProgress`: a pre-PR run's result has no `droppedStories` key. */
+/**
+ * The finished-run counterpart of `normalizeEditionProgress`: a pre-PR run's
+ * result has no `droppedStories` key. Step 12 adds the same tolerance for
+ * `exportStatus`: a result from a pre-Step-12 run (or the rejected path)
+ * has no such key, so it stays absent — the panel renders nothing about
+ * the export — and a present-but-unrecognized value (a payload from a
+ * newer deploy than this console) is dropped to absent rather than
+ * rendered verbatim.
+ */
 export function normalizeDailyEditionResult(result: DailyEditionResult): DailyEditionResult {
-  return { ...result, droppedStories: result.droppedStories ?? [] };
+  return {
+    ...result,
+    droppedStories: result.droppedStories ?? [],
+    exportStatus:
+      result.exportStatus === 'exported' || result.exportStatus === 'failed' ? result.exportStatus : undefined,
+  };
 }

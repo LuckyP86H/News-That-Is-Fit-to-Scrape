@@ -8,6 +8,7 @@ import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { ollama } from 'ollama-ai-provider-v2';
 import type { ActivityDeps } from '../src/activities/index.ts';
+import type { EditionUploader } from '../src/activities/publish.ts';
 
 /**
  * Step 10: every worker hosting the workflows bundle needs the AI SDK
@@ -145,6 +146,28 @@ export function newsroomModel(): MockLanguageModelV4 {
   });
 }
 
+/** One recorded export PUT, in call order. */
+export interface RecordedExportPut {
+  key: string;
+  body: string;
+  contentType: string;
+}
+
+/** The export uploader tests get by default: records every PUT, never touches the network. */
+export interface RecordingExportUploader extends EditionUploader {
+  puts: RecordedExportPut[];
+}
+
+export function recordingExportUploader(): RecordingExportUploader {
+  const puts: RecordedExportPut[] = [];
+  return {
+    puts,
+    async put(input) {
+      puts.push({ ...input });
+    },
+  };
+}
+
 export function testDeps(overrides: Partial<ActivityDeps> = {}): ActivityDeps {
   return {
     db: openDb(':memory:'),
@@ -156,6 +179,10 @@ export function testDeps(overrides: Partial<ActivityDeps> = {}): ActivityDeps {
     editionTimeZone: 'America/Toronto',
     maxItemAgeHours: 24 * 365 * 10, // fixtures keep their real publish dates
     maxItemsPerFeed: 30,
+    // Step 12: suites must never reach the real R2 bucket — on a machine
+    // with the real secrets file, the un-seamed export would PUT fixture
+    // editions into production and overwrite the live index.
+    exportUploader: recordingExportUploader(),
     ...overrides,
   };
 }

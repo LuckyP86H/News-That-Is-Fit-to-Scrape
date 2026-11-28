@@ -1,5 +1,6 @@
 import type { Db } from '@newsroom/core/db';
 import type { LanguageModel } from 'ai';
+import type { EditionUploader } from './publish.ts';
 
 /** Everything activities touch in the outside world, injected so tests can replace it. */
 export interface ActivityDeps {
@@ -17,6 +18,14 @@ export interface ActivityDeps {
   maxItemAgeHours: number;
   /** Most items taken from one feed per fetch. */
   maxItemsPerFeed: number;
+  /**
+   * Step 12 export seam. Production leaves this unset: exportEdition then
+   * builds the real S3 uploader from the secrets-file configuration.
+   * Tests MUST inject a fake — otherwise a suite running on a machine
+   * that has the real secrets file would PUT fixture editions into the
+   * production bucket (the project's tests-never-touch-real-data rule).
+   */
+  exportUploader?: EditionUploader;
 }
 
 export const USER_AGENT = 'Mozilla/5.0 (newsroom-feed-reader; personal project)';

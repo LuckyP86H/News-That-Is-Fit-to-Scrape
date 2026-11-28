@@ -62,6 +62,19 @@ const deps: ActivityDeps = {
   editionTimeZone: 'America/Toronto',
   maxItemAgeHours: 24 * 365 * 10,
   maxItemsPerFeed: 30,
+  // Step 12: only when the driver asks for it (the export-success replay
+  // fixture recording) does the export succeed, against a recording fake
+  // — never the real bucket. Unset, the export fails as not-configured,
+  // which is what the kill test's runs have always recorded.
+  ...(process.env.KILL_TEST_EXPORT_OK === '1'
+    ? {
+        exportUploader: {
+          async put({ key }: { key: string }) {
+            appendFileSync(logFile, `${new Date().toISOString()} exportPut ${key}\n`);
+          },
+        },
+      }
+    : {}),
 };
 
 const acts = createActivities(deps);

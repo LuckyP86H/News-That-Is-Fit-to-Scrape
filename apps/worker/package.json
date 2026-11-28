@@ -7,10 +7,12 @@
     "start-edition": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/start-edition.ts",
     "schedule:upsert": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/upsert-schedule.ts",
     "edition:report": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/edition-report.ts",
+    "export:edition": "node src/export-edition.ts",
     "kill-test": "node scripts/kill-test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1178.0",
     "@newsroom/core": "workspace:*",
     "@temporalio/activity": "catalog:",
     "@temporalio/client": "catalog:",

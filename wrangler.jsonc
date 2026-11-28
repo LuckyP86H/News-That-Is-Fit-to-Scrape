@@ -1,0 +1,10 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "compatibility_date": "2026-11-01",
+  "keep_vars": true,
+  "main": "apps/site/src/index.ts",
+  "name": "news-that-is-fit-to-scrape",
+  "preview_urls": false,
+  "r2_buckets": [{ "binding": "EDITIONS", "bucket_name": "newsroom-editions" }],
+  "workers_dev": true
+}

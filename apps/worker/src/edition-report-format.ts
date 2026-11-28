@@ -71,6 +71,16 @@ export function formatEditionReport(input: {
     }
     lines.push(`Stories: ${data.result.storyCount} published of ${data.result.storiesTotal} clustered`);
     lines.push(droppedStoriesLine(data.result));
+    // Step 12: a pre-Step-12 result has no exportStatus key at all, which
+    // is reported distinctly from a present value, mirroring the
+    // dropped-stories line's treatment of a missing key.
+    if (data.result.stage === 'published') {
+      lines.push(
+        data.result.exportStatus === undefined
+          ? 'Web export: not recorded (this run predates the Step 12 export)'
+          : `Web export: ${data.result.exportStatus}`,
+      );
+    }
   } else {
     lines.push(`Status: ${data.statusName.toLowerCase().replaceAll('_', ' ')}`);
     if (data.failureMessage) {

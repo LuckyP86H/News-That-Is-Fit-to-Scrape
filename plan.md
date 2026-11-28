@@ -1426,6 +1426,36 @@ The deep-dive workflow test drives a scripted mock language model through the re
 
 **You learn:** patching a live workflow; that "publish" now means two idempotent steps, each safe to retry and neither able to corrupt the other; and the difference between a deployment placeholder and a deployment.
 
+**Step 12 results (2026-11-28, in this step's PR):**
+
+Built as specified: the export activity and its refusal, the pure templates in `packages/core`, the `apps/site` Worker, the root `wrangler.jsonc`, the workflow wiring behind `patched('export-edition')`, the tolerant result consumers (console, `edition:report`), and the manual `pnpm export:edition <date>`. The account side (item 6) was done by the owner in the dashboard on 2026-11-27; its record is in the table. What verification actually ran:
+
+| Check | Result |
+|---|---|
+| Typecheck (`pnpm -r typecheck`) | exit 0 |
+| Biome (`pnpm lint` — it does parse `wrangler.jsonc`) | exit 0; 125 files, no errors, no warnings |
+| Console production build | exit 0 |
+| Full vitest run (build VM) | 211 passed, 32 skipped, **0 failed**. The 7 time-skipping test files (approval, edition, story, Hacker News, news-desk, deep-dive, ping) time out in `beforeAll` — this VM has no Java, so their test server cannot start; CI is their arbiter, as for every earlier step |
+| Site Worker suite | 27 tests: Access gating (403s, unset config), token routes, ranges and conditionals incl. suffix ranges and `If-Range` |
+| Export suite | 13 tests: the 4-object PUT order, the exact-`'published'` refusals with zero PUTs, byte-identical re-export, the all-published index, `loadR2Config` (missing file, mode 600, mode 644 refusal, env-only) |
+| Replay | 8 of 8: both new export fixtures (below) plus all six pre-Step-12 histories, unchanged |
+| Item 6 (owner, dashboard, 2026-11-27) | R2 activated; bucket `newsroom-editions` created; budget alert set at **$2** (the owner's choice over the planned $1); Zero Trust organization created on the Free plan, team domain renamed to `paul-newsroom.cloudflareaccess.com`; Access application on the Worker — scope All traffic, the pre-configured Cloudflare-account-members Allow policy (a fail-closed placeholder; the email-allowlist refinement is deliberately after deploy), session duration 7 days (the longest the enable dialog offers; the plan's one month needs the full app settings, with the policy work); `TEAM_DOMAIN` and `POLICY_AUD` variables and the `PODCAST_TOKEN` secret set on the Worker; the R2 token (bucket-scoped, read/write) lives only in the owner's Mac secrets file |
+
+The two replay fixtures were recorded from real dev-server runs of the shipped code (fixture feeds, mock model, 20/20 stories published each): `edition-2026-11-26-export` — the recording environment has no secrets file, so the export failed fast with the non-retryable `ExportNotConfigured` and the workflow completed with `exportStatus: 'failed'` — and `edition-2026-11-25-export-success` — the export seam fed a recording fake uploader, the workflow completed with `exportStatus: 'exported'` after exactly four PUTs in order. Together they pin both outcomes of the patched branch; the result-value assertion at workflow level is `edition-workflow.test.ts` (a), which runs in CI.
+
+Deviations and fixes found by verification (the adversarial review round was clean-context; it found no blockers, and its four should-fixes are the middle four bullets):
+
+- The exported `editions/<date>.json` was initially **unreachable**: a blanket `/editions/` guard 404'd it, before the auth gate. A strict `/editions/<date>.json` route now maps to its key behind the same gate.
+- Traversal: the WHATWG URL parser resolves `%2e%2e` before a handler can see it, so the Worker checks the path cut from the raw request URL. One test passes a raw-URL stub, because Node's `Request` constructor normalizes at construction; workerd delivers the URL as the client sent it.
+- **Test isolation:** the workflow suites wired the full real activity set, so on any machine holding the real secrets file (the owner's Mac, once item 3 landed) they would have PUT fixture editions into the production bucket and overwritten the live index. Test deps now always inject a recording export uploader; production is the only path that builds the real one.
+- The workflow's export catch swallowed Temporal cancellation, completing a cancelled run as `exportStatus: 'failed'`; it now rethrows cancellation.
+- Range handling now follows RFC 9110 where the first cut did not: ranges outside the single byte-range grammar and stale `If-Range` validators are ignored (200, full body), not answered 416; preconditions on a missing key answer 404 unless `If-Match` / `If-Unmodified-Since` is present; a failing `If-Match` wins over a matching `If-None-Match` (412, not 304).
+- The workflow-level export **success** branch had no test; it is now covered by `edition-workflow.test.ts` (a) in CI and by the success replay fixture locally.
+- The publish-template test for non-http schemes originally asserted no anchor anywhere on the page, which the template's own "All editions" footer link makes unsatisfiable; the assertion now targets the source's anchor form. The safety property is unchanged: an unsafe URL never appears in the output in any form.
+- Small extras, each deliberate: the secrets loader refuses a group/other-readable secrets file and classifies an unreadable one as `ExportNotConfigured`; `exportEdition` validates the date shape itself, not only via its callers; `getEditionStories` orders each story's sources by article id, making the byte-identical re-export a guarantee rather than SQLite's de-facto row order; `@aws-sdk/client-s3` is pinned exactly (3.1178.0), as the repo pins elsewhere; HEAD error responses carry no body, 405 carries `Allow`, and error responses carry `Cache-Control: no-cache`.
+
+Still open after this PR: item 5's backfill (it runs on the owner's Mac — the real secrets and the real database live there, not in the build environment); the Verify items that need the deployed site (Workers Builds on this PR, the private-window PIN check, the `curl` checks, the durable kill-and-restart proof, `docs/published-edition.gif`); and the deferred dashboard work — the Access email-allowlist policy with the one-month session, and the second Access application bypassing `/pub/*` (Step 15's feed channel).
+
 ### Step 13: A reading page worth opening — every device, every theme (2–3 evenings)
 
 ![Step 13 overview: A reading page worth opening](docs/plan/step-13.svg)

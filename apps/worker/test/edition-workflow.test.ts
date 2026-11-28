@@ -9,7 +9,15 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { type ActivityDeps, createActivities } from '../src/activities/index.ts';
 import { type DailyEditionResult, dailyEditionWorkflow } from '../src/workflows/index.ts';
-import { aiSdkTestPlugin, CHECK_OK, fixtureFetch, GOOD_SUMMARY, mockModel, testDeps } from './helpers.ts';
+import {
+  aiSdkTestPlugin,
+  CHECK_OK,
+  fixtureFetch,
+  GOOD_SUMMARY,
+  mockModel,
+  type RecordingExportUploader,
+  testDeps,
+} from './helpers.ts';
 
 let env: TestWorkflowEnvironment;
 beforeAll(async () => {
@@ -70,6 +78,17 @@ describe('dailyEditionWorkflow', () => {
     expect(result.missingSources).toEqual(['qbitai']);
     expect(result.storiesTotal).toBeGreaterThan(0);
     expect(result.storyCount).toBeGreaterThan(0);
+    // Step 12: the export success branch, end to end — the result
+    // records 'exported', and the recording test uploader (never the
+    // real bucket) received the four objects, index last.
+    expect(result.exportStatus).toBe('exported');
+    const exportPuts = (deps.exportUploader as RecordingExportUploader).puts;
+    expect(exportPuts.map((p) => p.key)).toEqual([
+      'editions/2026-11-22/index.html',
+      'editions/2026-11-22.json',
+      'index.html',
+      'index.json',
+    ]);
     expect(existsSync(join(deps.dataDir, 'published', '2026-11-22.md'))).toBe(true);
     const [edition] = deps.db.select().from(schema.editions).all();
     expect(edition).toMatchObject({ status: 'published', missingSources: ['qbitai'] });

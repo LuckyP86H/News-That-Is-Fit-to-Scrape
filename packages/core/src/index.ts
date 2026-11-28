@@ -4,6 +4,7 @@
 export * from './contracts.ts';
 export * from './edition.ts';
 export * from './news.ts';
+export * from './publish.ts';
 export * from './render.ts';
 export * from './sources.ts';
 export * from './summary.ts';

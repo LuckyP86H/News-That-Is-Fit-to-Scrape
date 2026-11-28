@@ -119,3 +119,51 @@ test('replays a storyWorkflow child history (story-workflow-check-failed-twice)'
     'story-1',
   );
 });
+
+// Step 12: the first edition run on the export code. Its history records
+// the 'export-edition' patch marker and the exportEdition activity after
+// publishEdition. Recorded from a local dev-server run of the shipped
+// code with the mock model (fixture feeds, 20/20 stories published). The
+// recording machine has no newsroom secrets file, so the export failed
+// fast with the non-retryable ExportNotConfigured and the workflow
+// completed with exportStatus 'failed' — the fixture pins the patched
+// branch, the activity's scheduling and the failure handling; a
+// successful export issues the same commands, so no separate success
+// fixture is needed for command compatibility. Replaying the six
+// histories above through this same code is the other half of the proof:
+// none of them contains the marker, so none of them schedules the export.
+test('replays the export edition history (edition-2026-11-26-export)', async () => {
+  const history: unknown = JSON.parse(
+    readFileSync(new URL('./histories/edition-2026-11-26-export.json', import.meta.url), 'utf8'),
+  );
+  await Worker.runReplayHistory(
+    {
+      workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)),
+      plugins: [aiSdkTestPlugin()],
+    },
+    history,
+    'edition-2026-11-26',
+  );
+});
+
+// Step 12 (review fix round): the companion success fixture — the same
+// recording harness with the export seam fed a recording fake uploader
+// (KILL_TEST_EXPORT_OK=1), so the export activity succeeded and the
+// workflow completed with exportStatus 'exported' after exactly four
+// PUTs (edition HTML, edition JSON, index.html, index.json). Together
+// the two export fixtures pin both outcomes of the patched branch; the
+// workflow-level assertion on the result value itself lives in
+// edition-workflow.test.ts (a), which the time-skipping suite runs in CI.
+test('replays the export-success edition history (edition-2026-11-25-export-success)', async () => {
+  const history: unknown = JSON.parse(
+    readFileSync(new URL('./histories/edition-2026-11-25-export-success.json', import.meta.url), 'utf8'),
+  );
+  await Worker.runReplayHistory(
+    {
+      workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)),
+      plugins: [aiSdkTestPlugin()],
+    },
+    history,
+    'edition-2026-11-25',
+  );
+});

@@ -136,6 +136,19 @@ describe('old-shape payload normalization (fix round, Fix 1: pre-PR runs have no
     expect(() => formatDroppedStories(normalized.droppedStories)).not.toThrow();
   });
 
+  test('a result with no exportStatus key (pre-Step-12 run) normalizes to absent and renders without throwing', () => {
+    const normalized = normalizeDailyEditionResult(oldResult);
+    expect(normalized.exportStatus).toBeUndefined();
+    expect(() => formatDroppedStories(normalized.droppedStories)).not.toThrow();
+  });
+
+  test('a result carrying exportStatus keeps it; an unrecognized value drops to absent', () => {
+    expect(normalizeDailyEditionResult({ ...oldResult, exportStatus: 'exported' }).exportStatus).toBe('exported');
+    expect(normalizeDailyEditionResult({ ...oldResult, exportStatus: 'failed' }).exportStatus).toBe('failed');
+    const bogus = { ...oldResult, exportStatus: 'mystery' } as unknown as DailyEditionResult;
+    expect(normalizeDailyEditionResult(bogus).exportStatus).toBeUndefined();
+  });
+
   test('a payload that already carries droppedStories is left unchanged', () => {
     const dropped = [{ storyId: 2, reason: 'summary-check-failed' }] as const;
     expect(normalizeEditionProgress({ ...oldProgress, droppedStories: [...dropped] }).droppedStories).toEqual(dropped);

@@ -25,6 +25,7 @@ import {
   continueAsNew,
   deprecatePatch,
   executeChild,
+  isCancellation,
   ParentClosePolicy,
   patched,
   proxyActivities,
@@ -68,6 +69,22 @@ const feeds = proxyActivities<Pick<Activities, 'fetchFeed'>>({
     backoffCoefficient: 2,
     maximumAttempts: 4,
     nonRetryableErrorTypes: ['FeedNotFound', 'FeedParseError'],
+  },
+});
+// Step 12: the web export, on the newsroom queue like the other edition
+// activities but with its own proxy: its retries are the plan's bounded
+// export retries (about 10 s initial backoff, ×2, 6 attempts), and its
+// start-to-close covers four R2 PUTs of small objects. The failure type
+// EditionNotPublished is non-retryable at the activity level already
+// (ApplicationFailure.nonRetryable), so it is not listed here.
+const exporter = proxyActivities<Pick<Activities, 'exportEdition'>>({
+  taskQueue: 'newsroom',
+  startToCloseTimeout: '2 minutes',
+  retry: {
+    initialInterval: '10 seconds',
+    backoffCoefficient: 2,
+    maximumInterval: '5 minutes',
+    maximumAttempts: 6,
   },
 });
 const llm = proxyActivities<
@@ -178,6 +195,12 @@ function scheduledStartTimeIso(): string | undefined {
  * not published is recorded in the result's `droppedStories` (storyId +
  * reason) — see the child call site below. Proposal 1 (no summary of an
  * empty source) lives in the `checkSummary` activity, not here.
+ *
+ * Step 12: after publishEdition, the edition is exported to the web
+ * behind patched('export-edition'); the result gains exportStatus
+ * ('exported' | 'failed') and an export failure never fails the run.
+ * The rejected path returns before publish, so it never exports and its
+ * result carries no exportStatus.
  *
  * Step 8: two patch gates keep in-flight editions safe across deploys —
  * 'story-workflows' (per-story work moves into child workflows) and
@@ -425,7 +448,28 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
   await io.publishEdition({ editionDate }); // does nothing if this date is already published
   state.stage = 'published';
 
-  return { ...state, stage: 'published', storyCount: rendered.storyCount };
+  // Step 12: export the published edition to R2 for the site Worker.
+  // Behind patched('export-edition'): histories recorded before this
+  // deploy (the Step 4 fixture above all) end publishEdition → completed,
+  // so the old branch — return right after publishing — is what they
+  // replay. The export is a second, independent publish step: any
+  // failure (its retries exhausted, or a non-retryable refusal) is
+  // caught and recorded as exportStatus 'failed'; the workflow still
+  // completes and publishing is never undone or blocked by it.
+  // Cancellation is not a failure, though: it is rethrown, so a
+  // cancelled run ends as Cancelled instead of completing 'failed'.
+  let exportStatus: 'exported' | 'failed' | undefined;
+  if (patched('export-edition')) {
+    try {
+      await exporter.exportEdition({ editionDate });
+      exportStatus = 'exported';
+    } catch (err) {
+      if (isCancellation(err)) throw err;
+      exportStatus = 'failed';
+    }
+  }
+
+  return { ...state, stage: 'published', storyCount: rendered.storyCount, exportStatus };
 }
 
 export { type DeepDiveResult, deepDiveWorkflow } from './deep-dive.ts';
