@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1178.0",
+    "@mozilla/readability": "catalog:",
     "@newsroom/core": "workspace:*",
     "@temporalio/activity": "catalog:",
     "@temporalio/client": "catalog:",
@@ -23,9 +24,9 @@
     "ai": "catalog:",
     "drizzle-orm": "catalog:",
     "feedsmith": "catalog:",
-    "@mozilla/readability": "catalog:",
     "linkedom": "catalog:",
     "ollama-ai-provider-v2": "catalog:",
+    "undici": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

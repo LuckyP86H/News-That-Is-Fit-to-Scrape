@@ -407,4 +407,48 @@ describe('dailyEditionWorkflow', () => {
     // Item 101's 25-char fixture excerpt is thin too; its URL is not served (404).
     expect(result.pageExcerpts).toEqual({ enriched: 1, 'http-error': 1 });
   });
+
+  test('(i) page excerpts: a page that keeps answering 503 is tallied failed and the edition still publishes', async () => {
+    // The activity throws on 503 (retryable), its two attempts are spent,
+    // and the workflow records 'failed' for that article — never failing
+    // the edition (PR #31 review, S5). Item 101's fixture URL is not served
+    // (http-error); item 104's page is served (enriched).
+    const overrides: Record<string, () => Response> = {};
+    for (const s of SOURCES) if (s.kind !== 'hackernews') overrides[s.feedUrl] = notFound;
+    overrides['https://hacker-news.firebaseio.com/v0/topstories.json'] = () => Response.json([101, 104, 105]);
+    overrides['https://hacker-news.firebaseio.com/v0/item/104.json'] = () =>
+      Response.json({
+        id: 104,
+        type: 'story',
+        by: 'fixture',
+        time: 1795341600,
+        title: 'Lab ships a smaller AI model',
+        url: 'https://example.com/smaller-model',
+      });
+    overrides['https://hacker-news.firebaseio.com/v0/item/105.json'] = () =>
+      Response.json({
+        id: 105,
+        type: 'story',
+        by: 'fixture',
+        time: 1795341600,
+        title: 'Robots learn to fold laundry with AI',
+        url: 'https://flaky.example.com/robots',
+      });
+    const articleHtml = readFileSync(new URL('./fixtures/pages/article.html', import.meta.url), 'utf8');
+    overrides['https://example.com/smaller-model'] = () =>
+      new Response(articleHtml, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+    let flakyAttempts = 0;
+    overrides['https://flaky.example.com/robots'] = () => {
+      flakyAttempts++;
+      return new Response('unavailable', { status: 503 });
+    };
+    const deps = testDeps({ fetch: fixtureFetch(overrides) });
+
+    const result = await runEdition(deps, 'edition-workflow-test-i');
+
+    expect(result.stage).toBe('published');
+    expect(flakyAttempts).toBe(2); // the activity's two attempts
+    expect(result.pageExcerpts).toEqual({ enriched: 1, 'http-error': 1, failed: 1 });
+    expect(result.storyCount).toBeGreaterThan(0);
+  });
 });

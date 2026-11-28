@@ -1,27 +1,41 @@
 // Page excerpts (pre-summarize enrichment): for a clustered article whose feed
 // excerpt is empty or near-empty, fetch its page and keep a short plain-text
-// excerpt so the summarizer has source text, not just a title.
-//
-// Library: @mozilla/readability (Firefox Reader View's extraction algorithm,
-// zero runtime dependencies) over linkedom (a small DOM, far lighter than
-// jsdom). Only a capped excerpt is ever stored — never the article itself.
-
-import { lookup as dnsLookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
-import { Readability } from '@mozilla/readability';
+// excerpt so the summarizer has source text, not just a title. Extraction
+// lives in page-extract.ts (run in a worker thread), address rules in
+// page-address.ts. Only a capped excerpt is ever stored — never the article.
+import { Worker } from 'node:worker_threads';
 import { schema } from '@newsroom/core/db';
 import { ApplicationFailure } from '@temporalio/activity';
 import { and, eq, inArray, lt, sql } from 'drizzle-orm';
-import { parseHTML } from 'linkedom';
+import { Agent, fetch as undiciFetch } from 'undici';
 import { type ActivityDeps, USER_AGENT } from './deps.ts';
+import {
+  checkedLookup,
+  type HostLookup,
+  isLocalName,
+  isSpecialAddress,
+  normalizeHost,
+  systemLookup,
+} from './page-address.ts';
+import { type ExtractResult, extractExcerpt } from './page-extract.ts';
+
+export { checkedLookup, type HostLookup, isSpecialAddress, systemLookup } from './page-address.ts';
+export {
+  capText,
+  type ExtractResult,
+  extractExcerpt,
+  MIN_USABLE_CHARS,
+  PAGE_EXCERPT_CHARS,
+} from './page-extract.ts';
+export { inlineExtractor };
 
 /** A feed excerpt shorter than this many characters counts as "thin" and is worth a page fetch. */
 export const THIN_EXCERPT_CHARS = 80;
-/** The stored excerpt's cap — the same 600 characters `normalizeFeed` keeps from a feed. */
-export const PAGE_EXCERPT_CHARS = 600;
-/** Extracted text shorter than this is not usable source material (a cookie wall, a JS shell). */
-export const MIN_USABLE_CHARS = 120;
-// 15 s: qbitai.com pages took 4–10 s on 2026-11-28; still well inside the 30 s activity timeout.
+/**
+ * One deadline for a whole page: every hop's DNS check, the fetch, the body
+ * and the extraction (PR #31 review, S3). 15 s because qbitai.com pages took
+ * 4–10 s on 2026-11-28; it stays inside the workflow's 30 s activity timeout.
+ */
 export const PAGE_TIMEOUT_MS = 15_000;
 /** Bytes read from a page at most. Past the cap the rest is not downloaded; the prefix is still parsed. */
 export const PAGE_MAX_BYTES = 3_000_000;
@@ -53,152 +67,7 @@ export interface PageExcerptResult {
   chars: number;
 }
 
-/** Collapses whitespace and caps the text the way the feed excerpts are capped. */
-export function capText(text: string, max: number = PAGE_EXCERPT_CHARS): string {
-  const t = text.replace(/\s+/g, ' ').trim();
-  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
-}
-
-const PAYWALL_PHRASES =
-  /subscribe to (?:continue|read)|subscribers? only|to continue reading|already a subscriber|sign in to (?:continue|read)|create a free account to|this (?:article|content) is (?:for|available to) (?:paid )?subscribers|订阅后|付费阅读|登录后(?:查看|阅读)/i;
-
-/** True when the page's JSON-LD marks it as not free to read (Google's paywalled-content markup). */
-function markedNotFree(html: string): boolean {
-  return /"isAccessibleForFree"\s*:\s*(?:false|"false")/i.test(html);
-}
-
-/** Inline styles that hide an element: display:none, visibility:hidden, or zero width and height. */
-const HIDDEN_STYLE =
-  /display\s*:\s*none|visibility\s*:\s*hidden|^(?=.*(?:^|;)\s*width\s*:\s*0(?:px)?\s*(?:;|$))(?=.*(?:^|;)\s*height\s*:\s*0(?:px)?\s*(?:;|$))/i;
-
-/** A broken tag that parsed as text ("< img src=...>"). Named tags only, so "x < y and z > w" survives. */
-const MARKUP_LEFTOVER =
-  /<\s*\/?\s*(?:img|a|p|div|span|br|hr|script|style|iframe|video|audio|source|figure|picture|svg|input|meta|link)\b[^<>]*>/gi;
-
-/**
- * Byline boilerplate that Readability keeps at the top of an article body
- * and that tells the summarizer nothing. qbitai.com (verified on all nine
- * 2026-11-27 articles): a "2026-11-27 15:39:18 来源：量子位" date-and-source
- * line and an "<author> 发自 凹非寺 量子位 | 公众号 QbitAI" dateline.
- */
-const BOILERPLATE: RegExp[] = [
-  /\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?\s+来源[：:]\s*量子位/g,
-  /(?:[\p{Script=Han}A-Za-z·]{1,12}\s+)?发自\s+凹非寺\s*量子位\s*[|｜]\s*公众号\s*QbitAI/giu,
-];
-
-/** Plain text with markup-shaped leftovers (broken tags that parsed as text) removed, whitespace collapsed. */
-function cleanText(text: string): string {
-  let t = text.replace(MARKUP_LEFTOVER, ' ');
-  for (const pattern of BOILERPLATE) t = t.replace(pattern, ' ');
-  return capText(t, 4 * PAGE_EXCERPT_CHARS);
-}
-
-export type ExtractResult = { outcome: 'enriched'; excerpt: string } | { outcome: 'paywall' | 'no-text' };
-
-/**
- * Extracts a capped plain-text excerpt from one HTML page. Pure, so it is
- * unit-tested on fixture HTML. A page marked not-free, or a short text that
- * reads like a subscription prompt, is a paywall; text too short to be
- * source material is `no-text`. Readability's own fallback (the page's meta
- * description) is accepted when the article body cannot be found.
- */
-export function extractExcerpt(html: string, url: string): ExtractResult {
-  if (markedNotFree(html)) return { outcome: 'paywall' };
-  let text = '';
-  try {
-    // Content after </body> or </html> belongs in the body (the HTML parsing
-    // spec moves it there; browsers do). linkedom keeps it outside, and
-    // Readability then crashes walking up to <body> — seen on devnull.land,
-    // whose <main> follows </html>. Dropping the two closing tags matches
-    // what a browser builds.
-    const { document } = parseHTML(html.replace(/<\/(?:body|html)\s*>/gi, ''));
-    // Readability resolves relative links against the document's URL; linkedom has none, so set a base.
-    const head = document.querySelector('head');
-    if (head && !document.querySelector('base')) {
-      const base = document.createElement('base');
-      base.setAttribute('href', url);
-      head.prepend(base);
-    }
-    // Hidden elements are not article text. qbitai.com, for one, puts a
-    // zero-size div holding a malformed "< img ...>" (text, not a tag) at the
-    // top of every article body, and Readability keeps it.
-    for (const el of document.querySelectorAll('[hidden], [aria-hidden="true"], [style]')) {
-      if (
-        el.hasAttribute('hidden') ||
-        el.getAttribute('aria-hidden') === 'true' ||
-        HIDDEN_STYLE.test(el.getAttribute('style') ?? '')
-      ) {
-        el.remove();
-      }
-    }
-    const article = new Readability(document as unknown as Document, { charThreshold: 200 }).parse();
-    text = cleanText(article?.textContent ?? '');
-    if (text.length < MIN_USABLE_CHARS) text = cleanText(article?.excerpt ?? '');
-  } catch {
-    return { outcome: 'no-text' };
-  }
-  if (text.length < 4 * MIN_USABLE_CHARS && PAYWALL_PHRASES.test(text)) return { outcome: 'paywall' };
-  if (text.length < MIN_USABLE_CHARS) return { outcome: 'no-text' };
-  return { outcome: 'enriched', excerpt: capText(text) };
-}
-
-/** Literal loopback, private, link-local and unspecified addresses, plus localhost names. */
-function isPrivateHost(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
-  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])];
-    return (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 100 && b >= 64 && b <= 127)
-    );
-  }
-  if (h.includes(':'))
-    return (
-      h === '::' ||
-      h === '::1' ||
-      h.startsWith('fc') ||
-      h.startsWith('fd') ||
-      h.startsWith('fe80') ||
-      h.startsWith('::ffff:')
-    );
-  return false;
-}
-
-/** Resolves a host name to its addresses (injected so tests never touch DNS). */
-export type HostLookup = (hostname: string) => Promise<string[]>;
-
-/** The production lookup: every A/AAAA address the system resolver returns. */
-export const systemLookup: HostLookup = async (hostname) =>
-  (await dnsLookup(hostname, { all: true })).map((a) => a.address);
-
-/**
- * True when a host name resolves to any loopback, private or link-local
- * address, so a public-looking name pointing inside the owner's network is
- * refused like a literal private address. A host that does not resolve is
- * not refused here; the fetch then fails as a network error. This checks
- * the resolution before the fetch, not the fetch's own connection (a DNS
- * rebinding race is not covered).
- */
-async function resolvesPrivate(hostname: string, lookup: HostLookup): Promise<boolean> {
-  const h = hostname.replace(/^\[|\]$/g, '');
-  if (isIP(h)) return false; // literal addresses are refuseUrl's job
-  let addresses: string[];
-  try {
-    addresses = await lookup(h);
-  } catch {
-    return false;
-  }
-  return addresses.some(isPrivateHost);
-}
-
-/** Why a URL may not be fetched, or null when it may. */
+/** Why a URL may not be fetched, judged from the URL alone, or null when it may. */
 export function refuseUrl(raw: string): 'unsupported-host' | 'blocked-address' | null {
   let u: URL;
   try {
@@ -207,9 +76,96 @@ export function refuseUrl(raw: string): 'unsupported-host' | 'blocked-address' |
     return 'blocked-address';
   }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') return 'blocked-address';
-  if (isPrivateHost(u.hostname)) return 'blocked-address';
-  if (UNSUPPORTED_HOSTS.has(u.hostname.toLowerCase())) return 'unsupported-host';
+  const host = normalizeHost(u.hostname);
+  if (isLocalName(host)) return 'blocked-address';
+  if (/^[\d.]+$|:/.test(host) && isSpecialAddress(host)) return 'blocked-address';
+  if (UNSUPPORTED_HOSTS.has(host)) return 'unsupported-host';
   return null;
+}
+
+/** Rejects with the signal's reason when it aborts first. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (v) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(v);
+      },
+      (e: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(e);
+      },
+    );
+  });
+}
+
+/**
+ * The pre-fetch address check for one hop, under the page deadline. Fails
+ * closed: a host that does not resolve, resolves to nothing, or resolves to
+ * any non-public address is refused. (In production the fetch's own
+ * connection is pinned to checked addresses too; see `pinnedPageFetch`.)
+ */
+async function hostAllowed(hostname: string, lookup: HostLookup, signal: AbortSignal): Promise<boolean> {
+  const host = normalizeHost(hostname);
+  if (/^[\d.]+$|:/.test(host)) return !isSpecialAddress(host); // literal: refuseUrl's rule
+  let addresses: string[];
+  try {
+    addresses = await untilAborted(lookup(host), signal);
+  } catch (err) {
+    if (signal.aborted) throw err;
+    return false;
+  }
+  return addresses.length > 0 && !addresses.some(isSpecialAddress);
+}
+
+/**
+ * Runs `extractExcerpt` in a worker thread and terminates it if the page
+ * deadline passes first (PR #31 review, S1): synchronous parsing cannot be
+ * interrupted on the main thread, and both Temporal workers share it.
+ */
+export function extractInWorker(html: string, url: string, signal: AbortSignal): Promise<ExtractResult> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<ExtractResult>((resolve, reject) => {
+    const worker = new Worker(new URL('./page-extract-worker.ts', import.meta.url), { workerData: { html, url } });
+    const onAbort = () => {
+      void worker.terminate();
+      reject(signal.reason);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    const settle = () => signal.removeEventListener('abort', onAbort);
+    worker.once('message', (result: ExtractResult) => {
+      settle();
+      resolve(result);
+      void worker.terminate();
+    });
+    worker.once('error', () => {
+      settle();
+      resolve({ outcome: 'no-text' });
+    });
+    worker.once('exit', () => {
+      settle();
+      resolve({ outcome: 'no-text' }); // no-op if already settled
+    });
+  });
+}
+
+/** How the extraction runs: in a worker thread in production; tests may run it inline. */
+export type Extractor = (html: string, url: string, signal: AbortSignal) => Promise<ExtractResult>;
+const inlineExtractor: Extractor = async (html, url) => extractExcerpt(html, url);
+
+/**
+ * The production page fetch: undici's fetch through a dispatcher whose DNS
+ * lookup is `checkedLookup`, so the connection can only reach addresses
+ * that passed the public-address check, from the same resolution — DNS
+ * rebinding between check and connect is closed (PR #31 review, S2).
+ */
+export function pinnedPageFetch(resolve: HostLookup = systemLookup): typeof fetch {
+  const dispatcher = new Agent({ connect: { lookup: checkedLookup(resolve) as never } });
+  return ((input: string | URL | Request, init?: RequestInit) =>
+    undiciFetch(input as never, { ...(init as object), dispatcher } as never)) as unknown as typeof fetch;
 }
 
 /** The charset a Content-Type header names, or one a <meta> in the first bytes names. */
@@ -270,8 +226,12 @@ export async function fetchPageExcerpt(
   fetchFn: typeof fetch,
   startUrl: string,
   timeoutMs: number = PAGE_TIMEOUT_MS,
-  /** When given, every hop's host name is resolved and refused if it points at a private address. */
+  /**
+   * When given, every hop's host name is resolved under the page deadline
+   * and refused unless all its addresses are public (fails closed).
+   */
   lookup?: HostLookup,
+  extract: Extractor = extractInWorker,
 ): Promise<PageFetchResult> {
   const signal = AbortSignal.timeout(timeoutMs);
   let url = startUrl;
@@ -279,7 +239,7 @@ export async function fetchPageExcerpt(
     for (let hop = 0; ; hop++) {
       const refused = refuseUrl(url);
       if (refused) return { outcome: refused };
-      if (lookup && (await resolvesPrivate(new URL(url).hostname, lookup))) return { outcome: 'blocked-address' };
+      if (lookup && !(await hostAllowed(new URL(url).hostname, lookup, signal))) return { outcome: 'blocked-address' };
       const res = await fetchFn(url, {
         headers: {
           'User-Agent': USER_AGENT,
@@ -315,7 +275,7 @@ export async function fetchPageExcerpt(
       }
       const bytes = await readCapped(res, PAGE_MAX_BYTES);
       if (!declaredHtml && !looksLikeHtml(bytes)) return { outcome: 'not-html' };
-      return extractExcerpt(decode(bytes, contentType), url);
+      return await extract(decode(bytes, contentType), url, signal);
     }
   } catch (err) {
     if (signal.aborted) return { outcome: 'timeout' };
@@ -365,7 +325,12 @@ export function pageActivities(deps: ActivityDeps) {
         .get();
       if (!article) throw ApplicationFailure.nonRetryable(`Unknown article ${articleId}`, 'ArticleNotFound');
       if (article.excerpt.length >= THIN_EXCERPT_CHARS) return { articleId, outcome: 'not-thin', chars: 0 };
-      const result = await fetchPageExcerpt(deps.fetch, article.url, PAGE_TIMEOUT_MS, deps.lookupHost ?? systemLookup);
+      const result = await fetchPageExcerpt(
+        deps.pageFetch ?? deps.fetch,
+        article.url,
+        PAGE_TIMEOUT_MS,
+        deps.lookupHost ?? systemLookup,
+      );
       if (result.outcome !== 'enriched' || result.excerpt.length <= article.excerpt.length) {
         return { articleId, outcome: result.outcome === 'enriched' ? 'no-text' : result.outcome, chars: 0 };
       }

@@ -170,3 +170,25 @@ test('replays the export-success edition history (edition-2026-11-25-export-succ
     'edition-2026-11-25',
   );
 });
+
+// PR #31 (page excerpts, review round 1, S5): an edition run on the
+// 'page-excerpts' code. Recorded from edition-workflow.test.ts (i) in the
+// time-skipping test server (fixture feeds, mock model): its history holds
+// the patch marker, one listThinExcerptArticleIds and three
+// enrichArticleExcerpt activities — one enriched, one http-error, and one
+// that failed both attempts on HTTP 503 — and the edition still published.
+// Local paths and the worker identity were scrubbed after recording (replay
+// compares neither). This pins the patched branch's command sequence.
+test('replays the page-excerpts edition history (edition-2026-11-27-page-excerpts)', async () => {
+  const history: unknown = JSON.parse(
+    readFileSync(new URL('./histories/edition-2026-11-27-page-excerpts.json', import.meta.url), 'utf8'),
+  );
+  await Worker.runReplayHistory(
+    {
+      workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)),
+      plugins: [aiSdkTestPlugin()],
+    },
+    history,
+    'edition-workflow-test-i',
+  );
+});

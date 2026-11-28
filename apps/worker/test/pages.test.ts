@@ -4,8 +4,11 @@ import { eq } from 'drizzle-orm';
 import { describe, expect, test } from 'vitest';
 import { createActivities } from '../src/activities/index.ts';
 import {
+  checkedLookup,
   extractExcerpt,
+  extractInWorker,
   fetchPageExcerpt,
+  isSpecialAddress,
   PAGE_EXCERPT_CHARS,
   PAGE_MAX_BYTES,
   refuseUrl,
@@ -112,6 +115,112 @@ describe('refuseUrl', () => {
     ['https://example.com/post', null],
   ])('%s → %s', (url, expected) => {
     expect(refuseUrl(url)).toBe(expected);
+  });
+});
+
+describe('address checks (PR #31 review, S2)', () => {
+  test.each([
+    'fe80::1',
+    'fea0::1',
+    'febf::1',
+    'fec0::1',
+    '::7f00:1',
+    '64:ff9b::7f00:1',
+    '2002:7f00:1::1',
+    '::ffff:127.0.0.1',
+    'fd12::1',
+    'ff02::1',
+    '198.18.0.1',
+    '240.0.0.1',
+    '255.255.255.255',
+    '192.0.0.8',
+    '100.64.0.1',
+    'not-an-address',
+  ])('%s is special', (a) => {
+    expect(isSpecialAddress(a)).toBe(true);
+  });
+
+  test.each(['93.184.215.14', '1.1.1.1', '2606:4700:4700::1111'])('%s is public', (a) => {
+    expect(isSpecialAddress(a)).toBe(false);
+  });
+
+  test.each([
+    ['http://[fea0::1]/', 'blocked-address'],
+    ['http://[::7f00:1]/', 'blocked-address'],
+    ['http://localhost./', 'blocked-address'],
+    ['https://x.com./a/status/1', 'unsupported-host'],
+    ['http://2130706433/', 'blocked-address'], // 127.0.0.1 as one integer
+  ])('refuseUrl(%s) → %s', (url, expected) => {
+    expect(refuseUrl(url)).toBe(expected);
+  });
+
+  test('a lookup that fails or answers nothing fails closed, with no request', async () => {
+    const { fn, calls } = routedFetch({ 'https://news.example.com/a': () => html(page('article')) });
+    const throwing = async () => {
+      throw new Error('SERVFAIL');
+    };
+    expect(await fetchPageExcerpt(fn, 'https://news.example.com/a', 1000, throwing)).toEqual({
+      outcome: 'blocked-address',
+    });
+    expect(await fetchPageExcerpt(fn, 'https://news.example.com/a', 1000, async () => [])).toEqual({
+      outcome: 'blocked-address',
+    });
+    expect(calls).toHaveLength(0);
+  });
+
+  test('a link-local answer outside fe80:: is refused', async () => {
+    const { fn, calls } = routedFetch({ 'https://news.example.com/a': () => html(page('article')) });
+    expect(await fetchPageExcerpt(fn, 'https://news.example.com/a', 1000, async () => ['fea0::1'])).toEqual({
+      outcome: 'blocked-address',
+    });
+    expect(calls).toHaveLength(0);
+  });
+
+  test('checkedLookup (the pinned connection lookup) passes only all-public answers, and fails closed', async () => {
+    const run = (answer: () => Promise<string[]>, all: boolean) =>
+      new Promise<{ err: NodeJS.ErrnoException | null; address: unknown }>((resolve) => {
+        checkedLookup(answer)('h.example', { all }, (err, address) => resolve({ err, address }));
+      });
+    expect(await run(async () => ['93.184.215.14'], true)).toEqual({
+      err: null,
+      address: [{ address: '93.184.215.14', family: 4 }],
+    });
+    expect((await run(async () => ['93.184.215.14'], false)).address).toBe('93.184.215.14');
+    expect((await run(async () => ['93.184.215.14', '10.0.0.1'], true)).err?.code).toBe('EADDRBLOCKED');
+    expect((await run(async () => [], true)).err?.code).toBe('EADDRBLOCKED');
+    expect((await run(async () => Promise.reject(new Error('SERVFAIL')), true)).err?.message).toBe('SERVFAIL');
+  });
+});
+
+describe('one page deadline (PR #31 review, S1 and S3)', () => {
+  test('a never-resolving lookup ends in a timeout at the deadline', async () => {
+    const { fn, calls } = routedFetch({});
+    const t = Date.now();
+    const hang = () => new Promise<string[]>(() => {});
+    expect(await fetchPageExcerpt(fn, 'https://news.example.com/a', 50, hang)).toEqual({ outcome: 'timeout' });
+    expect(Date.now() - t).toBeLessThan(1000);
+    expect(calls).toHaveLength(0);
+  });
+
+  test('a deeply nested page is cut off at the deadline without blocking the event loop', async () => {
+    const depth = 3000;
+    const nested = `<!doctype html><html lang="en"><body>${'<div>'.repeat(depth)}<p>${'word '.repeat(60)}</p>${'</div>'.repeat(depth)}</body></html>`;
+    const { fn } = routedFetch({ 'https://deep.example.com/': () => html(nested) });
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 20);
+    const t = Date.now();
+    const r = await fetchPageExcerpt(fn, 'https://deep.example.com/', 1500);
+    clearInterval(timer);
+    expect(r).toEqual({ outcome: 'timeout' });
+    expect(Date.now() - t).toBeLessThan(4000);
+    expect(ticks).toBeGreaterThan(20); // the main thread kept running throughout
+  }, 10_000);
+
+  test('extractInWorker returns the same result as the inline extractor', async () => {
+    const signal = AbortSignal.timeout(10_000);
+    expect(await extractInWorker(page('article'), 'https://news.example.com/a', signal)).toEqual(
+      extractExcerpt(page('article'), 'https://news.example.com/a'),
+    );
   });
 });
 
@@ -298,6 +407,14 @@ describe('page activities', () => {
     expect(row?.excerpt.length).toBe(first.chars);
     expect(row?.excerpt.length).toBeLessThanOrEqual(PAGE_EXCERPT_CHARS);
     expect((await acts.enrichArticleExcerpt({ articleId })).outcome).toBe('not-thin');
+  });
+
+  test('an unknown article id fails non-retryably (ArticleNotFound)', async () => {
+    const { deps } = seed('');
+    await expect(createActivities(deps).enrichArticleExcerpt({ articleId: 9999 })).rejects.toMatchObject({
+      type: 'ArticleNotFound',
+      nonRetryable: true,
+    });
   });
 
   test('a failed fetch leaves the feed excerpt untouched', async () => {

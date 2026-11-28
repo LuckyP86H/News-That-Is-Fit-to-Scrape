@@ -183,6 +183,10 @@ export function testDeps(overrides: Partial<ActivityDeps> = {}): ActivityDeps {
     // with the real secrets file, the un-seamed export would PUT fixture
     // editions into production and overwrite the live index.
     exportUploader: recordingExportUploader(),
+    // Page excerpts: the address check resolves every host name; suites
+    // never touch real DNS (PR #31 review, S4). A public documentation-free
+    // address, so fixture hosts pass the check.
+    lookupHost: async () => ['93.184.215.14'],
     ...overrides,
   };
 }

@@ -4,7 +4,7 @@ import type { ActivityDeps } from './deps.ts';
 import { editionActivities } from './editions.ts';
 import { feedActivities } from './feeds.ts';
 import { llmActivities } from './llm.ts';
-import { pageActivities } from './pages.ts';
+import { pageActivities, pinnedPageFetch } from './pages.ts';
 import { publishActivities } from './publish.ts';
 import { researchActivities } from './research.ts';
 import { storyActivities } from './stories.ts';
@@ -42,6 +42,7 @@ export function defaultDeps(overrides: Partial<ActivityDeps> = {}): ActivityDeps
     editionTimeZone: process.env.NEWSROOM_TIME_ZONE ?? 'America/Toronto',
     maxItemAgeHours: 48,
     maxItemsPerFeed: 30,
+    pageFetch: pinnedPageFetch(),
     ...overrides,
   };
 }

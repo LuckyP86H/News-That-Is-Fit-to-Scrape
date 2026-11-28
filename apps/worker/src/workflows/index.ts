@@ -381,7 +381,13 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
       await Promise.allSettled(
         thinIds.slice(i, i + PAGE_FETCH_CONCURRENCY).map((articleId) =>
           pages.enrichArticleExcerpt({ articleId }).then(
-            (r) => tally(r.outcome),
+            // 'not-thin' is not a fetch outcome: it is what a retry sees when
+            // an earlier attempt already stored the excerpt but its
+            // completion was lost. Counting it would understate 'enriched'
+            // (PR #31 review, S7), so it is left out.
+            (r) => {
+              if (r.outcome !== 'not-thin') tally(r.outcome);
+            },
             () => tally('failed'),
           ),
         ),
