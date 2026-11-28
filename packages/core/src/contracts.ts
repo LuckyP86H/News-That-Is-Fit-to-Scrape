@@ -103,9 +103,22 @@ export interface EditionProgress {
   rejectionReason?: string;
 }
 
+/**
+ * Step 12: whether the published edition was exported to the web (R2).
+ * 'exported' — the export activity completed; 'failed' — it gave up after
+ * its bounded retries and the workflow still completed (publishing is
+ * never undone or blocked by an export failure). Absent on the rejected
+ * path (export is never attempted) and on results from runs executed by
+ * pre-Step-12 code — consumers must tolerate a missing field exactly as
+ * they tolerate a missing `droppedStories` (see the normalize helpers in
+ * apps/console/lib/progress.ts).
+ */
+export type ExportStatus = 'exported' | 'failed';
+
 export interface DailyEditionResult extends EditionProgress {
   stage: 'published' | 'rejected';
   storyCount: number;
+  exportStatus?: ExportStatus;
 }
 
 /** The default approval wait: plan Section 2.3 decision 10 (auto-publish on timeout). */

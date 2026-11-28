@@ -1,0 +1,143 @@
+import { describe, expect, test } from 'vitest';
+import type { RenderedStory } from '../src/index.ts';
+import {
+  escapeHtml,
+  isSafeLinkUrl,
+  renderPublishedEditionHtml,
+  renderPublishedEditionJson,
+  renderPublishedIndexHtml,
+  renderPublishedIndexJson,
+} from '../src/index.ts';
+
+function story(overrides: Partial<RenderedStory> = {}): RenderedStory {
+  return {
+    headlineEn: 'Nvidia posts record revenue',
+    summaryEn: 'Nvidia reported record quarterly revenue.',
+    headlineZh: '英伟达营收创纪录',
+    summaryZh: '英伟达公布创纪录的季度营收。',
+    vocabulary: [{ term: 'revenue', definitionEn: 'Income from sales', glossZh: '营收' }],
+    sources: [{ name: 'Example Feed', url: 'https://example.com/story' }],
+    ...overrides,
+  };
+}
+
+const edition = { date: '2026-11-23', stories: [story()], missingSources: ['qbitai'] };
+
+describe('renderPublishedEditionHtml safety (Step 12)', () => {
+  test('a summary containing <script> renders escaped, never as markup', () => {
+    const html = renderPublishedEditionHtml({
+      ...edition,
+      stories: [story({ summaryEn: 'Big news <script>alert(1)</script> & "quotes"' })],
+    });
+    expect(html).toContain('Big news &lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;quotes&quot;');
+    expect(html).not.toContain('<script>alert(1)</script>');
+  });
+
+  test('escapes headlines, vocabulary and source names too', () => {
+    const html = renderPublishedEditionHtml({
+      ...edition,
+      stories: [
+        story({
+          headlineEn: '<img src=x onerror=alert(1)>',
+          vocabulary: [{ term: '<b>term</b>', definitionEn: 'a & b', glossZh: '释义' }],
+          sources: [{ name: '<i>Feed</i>', url: 'https://example.com/story' }],
+        }),
+      ],
+    });
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(html).toContain('<strong>&lt;b&gt;term&lt;/b&gt;</strong> — a &amp; b');
+    expect(html).toContain('<a href="https://example.com/story">&lt;i&gt;Feed&lt;/i&gt;</a>');
+    expect(html).not.toContain('<img src=x');
+  });
+
+  test('a javascript: link renders as plain text with no anchor', () => {
+    const html = renderPublishedEditionHtml({
+      ...edition,
+      stories: [story({ sources: [{ name: 'Evil Feed', url: 'javascript:alert(1)' }] })],
+    });
+    expect(html).toContain('Sources: Evil Feed');
+    expect(html).not.toContain('javascript:');
+    expect(html).not.toContain('<a href="javascript');
+  });
+
+  test('data: and other non-http schemes also render as plain text', () => {
+    for (const url of ['data:text/html,<script>1</script>', 'ftp://example.com/x', 'not a url', '']) {
+      const html = renderPublishedEditionHtml({ ...edition, stories: [story({ sources: [{ name: 'F', url }] })] });
+      // The source renders as plain text and no anchor carries its URL.
+      // (The page's own footer link to "/" is template furniture, so the
+      // assertion targets the source's anchor form, not every anchor.)
+      expect(html).toContain('Sources: F');
+      expect(html).not.toContain(`<a href="${url}"`);
+      expect(isSafeLinkUrl(url)).toBe(false);
+    }
+  });
+
+  test('http and https links render as anchors', () => {
+    for (const url of ['http://example.com/a', 'https://example.com/b?x=1&y=2']) {
+      const html = renderPublishedEditionHtml({ ...edition, stories: [story({ sources: [{ name: 'F', url }] })] });
+      expect(html).toContain(`<a href="${url.replace(/&/g, '&amp;')}">F</a>`);
+      expect(isSafeLinkUrl(url)).toBe(true);
+    }
+  });
+});
+
+describe('published rendering determinism', () => {
+  test('the same edition input renders identical bytes twice (page and JSON)', () => {
+    expect(renderPublishedEditionHtml(edition)).toBe(renderPublishedEditionHtml(edition));
+    expect(renderPublishedEditionJson(edition)).toBe(renderPublishedEditionJson(edition));
+  });
+
+  test('the edition JSON has the stable shape: date, count, missing sources, bilingual stories', () => {
+    const parsed = JSON.parse(renderPublishedEditionJson(edition)) as Record<string, unknown>;
+    expect(Object.keys(parsed)).toEqual(['date', 'storyCount', 'missingSources', 'stories']);
+    expect(parsed).toMatchObject({ date: '2026-11-23', storyCount: 1, missingSources: ['qbitai'] });
+    const stories = parsed.stories as { headlineZh: string; sources: { url: string }[] }[];
+    expect(stories[0]?.headlineZh).toBe('英伟达营收创纪录');
+    expect(stories[0]?.sources[0]?.url).toBe('https://example.com/story');
+  });
+
+  test('no wall-clock value appears in any rendered output', () => {
+    const all = [
+      renderPublishedEditionHtml(edition),
+      renderPublishedEditionJson(edition),
+      renderPublishedIndexHtml([{ date: '2026-11-23', storyCount: 1, missingSources: [] }]),
+      renderPublishedIndexJson([{ date: '2026-11-23', storyCount: 1, missingSources: [] }]),
+    ].join('\n');
+    expect(all).not.toMatch(/\d{2}:\d{2}:\d{2}/);
+  });
+});
+
+describe('published archive index', () => {
+  const entries = [
+    { date: '2026-11-21', storyCount: 3, missingSources: [] },
+    { date: '2026-11-23', storyCount: 1, missingSources: ['qbitai'] },
+    { date: '2026-11-22', storyCount: 2, missingSources: [] },
+  ];
+
+  test('lists each published date exactly once, descending, in HTML and JSON', () => {
+    const withDupe = [...entries, { date: '2026-11-22', storyCount: 99, missingSources: [] }];
+    const html = renderPublishedIndexHtml(withDupe);
+    for (const date of ['2026-11-21', '2026-11-22', '2026-11-23']) {
+      expect(html.match(new RegExp(`/editions/${date}/`, 'g'))).toHaveLength(1);
+    }
+    expect(html.indexOf('2026-11-23')).toBeLessThan(html.indexOf('2026-11-22'));
+    expect(html.indexOf('2026-11-22')).toBeLessThan(html.indexOf('2026-11-21'));
+    const parsed = JSON.parse(renderPublishedIndexJson(withDupe)) as { editions: { date: string }[] };
+    expect(parsed.editions.map((e) => e.date)).toEqual(['2026-11-23', '2026-11-22', '2026-11-21']);
+  });
+
+  test('index rendering is deterministic', () => {
+    expect(renderPublishedIndexHtml(entries)).toBe(renderPublishedIndexHtml(entries));
+    expect(renderPublishedIndexJson(entries)).toBe(renderPublishedIndexJson(entries));
+  });
+});
+
+describe('escapeHtml', () => {
+  test('escapes the five HTML-significant characters', () => {
+    expect(escapeHtml(`<a href="x">&'</a>`)).toBe('&lt;a href=&quot;x&quot;&gt;&amp;&#39;&lt;/a&gt;');
+  });
+
+  test('leaves CJK and ordinary text unchanged', () => {
+    expect(escapeHtml('中文标题，标点。plain text 123')).toBe('中文标题，标点。plain text 123');
+  });
+});

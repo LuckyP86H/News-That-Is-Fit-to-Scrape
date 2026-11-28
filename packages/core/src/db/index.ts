@@ -82,6 +82,11 @@ export function getEditionStories(db: Db, editionDate: string): RenderedStory[] 
       .innerJoin(schema.articles, eq(schema.articles.id, schema.storyArticles.articleId))
       .innerJoin(schema.sources, eq(schema.sources.id, schema.articles.sourceId))
       .where(eq(schema.storyArticles.storyId, storyId))
+      // Article-id order is the insertion order the renderer has always
+      // shown; making it explicit guarantees the published export's
+      // byte-identical re-renders instead of relying on SQLite's
+      // de-facto row order for the join.
+      .orderBy(asc(schema.storyArticles.articleId))
       .all(),
   }));
 }

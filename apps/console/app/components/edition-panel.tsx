@@ -121,6 +121,11 @@ export default function EditionPanel({ date, initial }: { date: string; initial:
           {progress.decision && (
             <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">Decision: {progress.decision}</p>
           )}
+          {state.kind === 'finished' && state.result.exportStatus && (
+            <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
+              Web export: {state.result.exportStatus === 'exported' ? 'exported' : 'failed (edition still published)'}
+            </p>
+          )}
         </div>
       )}
 

@@ -18,7 +18,7 @@ The foundation of an AI-first news site in English and Mandarin, built to learn 
 
 *Reader view — sample edition assembled from the repo's real feed fixtures + mock-model summaries; the console (Step 5) now renders real editions at `/editions/[date]`.*
 
-## Status: Phase One + Steps 4–6, Step 7 prepped, Step 8, Step 9 prepped, Step 10 (three of six stretch goals built)
+## Status: Phase One + Steps 4–6, Step 7 prepped, Step 8, Step 9 prepped, Step 10 (three of six stretch goals built), Step 12 (published editions on Cloudflare, behind Access)
 
 **Where it's heading:** every morning, collect AI news from RSS feeds, merge duplicate articles into stories, have an LLM write a short English and Chinese summary of each story, wait for approval, and publish the edition. Each step will run inside a durable Temporal workflow, so a crashed worker picks up where it stopped.
 
@@ -40,6 +40,7 @@ The foundation of an AI-first news site in English and Mandarin, built to learn 
 - **Step 7: prepped, not started.** The codebase was already profile-driven, so the prep is tests and a runbook, both merged: profile-resolution tests pin the `local`/`cloud` connection shapes, and `docs/step-7-cloud-signup.md` rehearses signup day. No Temporal Cloud account exists and the 90-day clock has not started — signing up puts a card on file, so it waits on the owner's explicit approval.
 - **Step 8: changing code safely on a live system.** The edition's Markdown layout changed behind `patched('render-v2')` (later deprecated) while editions were in flight — an edition waiting for approval kept the old layout, the next one got the new contents block — and replay tests pin the histories from before and after the change. Per-story work moved into a `storyWorkflow` child workflow that adds a fact self-check: each summary is checked against its excerpts, re-written once with the checker's feedback if it fails, and skipped if it fails again; the edition still publishes.
 - **Step 10: Hacker News as an eighth source**, through its public API, with a cheap local-LLM check ("is this about AI?", on the `llm` queue) filtering its stories before clustering — anything that isn't a clear yes never forms a story. A **news-desk workflow** keeps a watchlist by Signal, scans published editions for watched topics, records matches in its queryable state, and continues as new to keep its history small. A **deep-dive agent**: a button on each story in the console starts a `deepDiveWorkflow` built on Temporal's AI SDK plugin — the model calls tools (fetch the article page, find related stories) as activities, progress streams back through a query, and the briefing lands in `.data/deep-dives/`. The other three stretch goals were not built: the public edition and the audio edition moved into Phase Four (Steps 12 and 14), and Langfuse traces are parked until an external account exists.
+- **Step 12: every published edition is also a website.** Right after `publishEdition`, the workflow runs a second, independent publish step behind `patched('export-edition')`: the `exportEdition` activity renders the edition page (HTML), a JSON view and the archive index from the stored summaries — pure templates in `packages/core`, every field escaped, links only for http/https URLs — and uploads them to Cloudflare R2, the edition's objects first and the index last. A small Worker (`apps/site`) serves the bucket: everything sits behind Cloudflare Access (email PIN login), and the Worker verifies the Access JWT itself and fails closed — no valid token, no page — while `/pub/<token>/feeds|audio` serves podcast clients that can't do a PIN login and `/pub/static/` stays open. A failed export never unpublishes anything: the workflow result records `exportStatus: 'failed'`, and the manual command below re-runs the same activity for backfills and retries. *Status (2026-11-28, in review in PR #30): the archive fills once the backfill below runs. Access currently uses a placeholder policy (Cloudflare account members only, 7-day session); the email PIN login and the `/pub/*` bypass that opens the podcast and static routes come after the first deploy (`plan.md` Step 12, "Still open").*
 
 **Not built yet:** audio (Phase Four Step 14). **Not started:** the move to Temporal Cloud (Step 7, prepped above). The roadmap is in [`plan.md`](plan.md).
 
@@ -78,6 +79,7 @@ Everything runs locally at no cost: local LLM, local Temporal dev server, SQLite
 | `packages/core` | Shared types and contracts (including the workflow's query/update definitions), the source list, pure helpers (URL canonicalizing, story grouping, edition rendering), and the database schema (`@newsroom/core/db`) |
 | `apps/worker` | Temporal activities, workflows and the worker process |
 | `apps/console` | Next.js console: today's edition progress, approve/reject, and past editions read from SQLite |
+| `apps/site` | Cloudflare Worker: serves the exported editions from R2 behind Access (Step 12) |
 
 ## Run it
 
@@ -149,6 +151,26 @@ temporal schedule backfill --schedule-id daily-edition \
 pnpm --filter @newsroom/worker edition:report              # today
 pnpm --filter @newsroom/worker edition:report 2026-11-27   # a specific date
 # The report itself is the result: exit 0 whenever a report prints (even for a failed or terminated run); exit 1 only when no report could be produced (bad date, extra arguments, server unreachable).
+```
+
+Publish an edition to the web (Step 12):
+
+```sh
+# Automatic: an edition the workflow publishes is exported to R2 right
+# after publishing — watch for exportStatus in the report above.
+# By hand — the same activity code, no Temporal server needed — for
+# backfills (every already-published date) and failed exports:
+pnpm export:edition 2026-11-27
+# Credentials come from ~/Library/Application Support/newsroom/secrets.env
+# (mode 600, outside the repo): R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and
+# R2_ENDPOINT. Without them the export refuses, non-retryably; the edition
+# stays local and its result records exportStatus: 'failed'.
+# Read the result at https://news-that-is-fit-to-scrape.paulxu155.workers.dev
+# (Cloudflare Access login; the email PIN policy replaces the current
+# account-members placeholder after the first deploy — plan.md Step 12).
+# After each deploy or Access policy change, check what a stranger sees
+# (no credentials; exits 1 if any gated path answers):
+pnpm site:smoke https://news-that-is-fit-to-scrape.paulxu155.workers.dev
 ```
 
 Keep it running at login (macOS LaunchAgents, templates in `ops/launchd/`). One idempotent script fills in the templates' paths, starts the agents, waits until the server is healthy and the worker polls, creates the daily schedule, and prints the state:

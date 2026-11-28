@@ -29,3 +29,4 @@ allowBuilds:
   "@swc/core": true
   protobufjs: false
   esbuild: true # needed by drizzle-kit (migrations), added in Step 3
+  workerd: true # wrangler's runtime binary (Step 12: wrangler is pinned in the root package.json)
