@@ -57,7 +57,7 @@ function seedEdition(deps: ReturnType<typeof testDeps>, status: 'draft' | 'publi
 }
 
 describe('exportEdition (Step 12)', () => {
-  test('a published edition uploads the 4 objects in order, index last, with content types', async () => {
+  test('a published edition uploads robots.txt and its 4 objects in order, index last, with content types', async () => {
     const deps = testDeps();
     const acts = createActivities(deps);
     await acts.listSources();
@@ -65,6 +65,7 @@ describe('exportEdition (Step 12)', () => {
     const puts: RecordedPut[] = [];
     const result = await acts.exportEdition({ editionDate: '2026-11-22', uploader: fakeUploader(puts) });
     expect(result.keys).toEqual([
+      'pub/static/robots.txt',
       'editions/2026-11-22/index.html',
       'editions/2026-11-22.json',
       'index.html',
@@ -72,18 +73,20 @@ describe('exportEdition (Step 12)', () => {
     ]);
     expect(puts.map((p) => p.key)).toEqual(result.keys);
     expect(puts.map((p) => p.contentType)).toEqual([
+      'text/plain; charset=utf-8',
       'text/html; charset=utf-8',
       'application/json',
       'text/html; charset=utf-8',
       'application/json',
     ]);
-    expect(puts[0]?.body).toContain('<h1>AI News · AI 新闻 — 2026-11-22</h1>');
-    expect(puts[0]?.body).toContain('Headline');
-    expect(puts[0]?.body).toContain('摘要。');
-    const editionJson = JSON.parse(puts[1]?.body ?? '{}') as { date: string; storyCount: number };
+    expect(puts[0]?.body).toBe('User-agent: *\nDisallow: /\n');
+    expect(puts[1]?.body).toContain('<h1>AI News · AI 新闻 — 2026-11-22</h1>');
+    expect(puts[1]?.body).toContain('Headline');
+    expect(puts[1]?.body).toContain('摘要。');
+    const editionJson = JSON.parse(puts[2]?.body ?? '{}') as { date: string; storyCount: number };
     expect(editionJson).toMatchObject({ date: '2026-11-22', storyCount: 1 });
-    expect(puts[2]?.body).toContain('/editions/2026-11-22/');
-    const indexJson = JSON.parse(puts[3]?.body ?? '{}') as { editions: { date: string }[] };
+    expect(puts[3]?.body).toContain('/editions/2026-11-22/');
+    const indexJson = JSON.parse(puts[4]?.body ?? '{}') as { editions: { date: string }[] };
     expect(indexJson.editions.map((e) => e.date)).toEqual(['2026-11-22']);
   });
 
@@ -156,9 +159,9 @@ describe('exportEdition (Step 12)', () => {
       .run();
     const puts: RecordedPut[] = [];
     await acts.exportEdition({ editionDate: '2026-11-23', uploader: fakeUploader(puts) });
-    const indexJson = JSON.parse(puts[3]?.body ?? '{}') as { editions: { date: string }[] };
+    const indexJson = JSON.parse(puts[4]?.body ?? '{}') as { editions: { date: string }[] };
     expect(indexJson.editions.map((e) => e.date)).toEqual(['2026-11-23', '2026-11-22']);
-    expect(puts[2]?.body).not.toContain('2026-11-24');
+    expect(puts[3]?.body).not.toContain('2026-11-24');
   });
 });
 

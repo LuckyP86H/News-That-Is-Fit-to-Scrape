@@ -84,15 +84,41 @@ function plain(
   );
 }
 
-/** Does an If-Match / If-None-Match value match this object's etag ('*' matches any current representation)? */
-function etagHeaderMatches(value: string, object: { etag: string; httpEtag: string }): boolean {
+/** The entity tags listed in an If-Match / If-None-Match / If-Range value. */
+function listedEtags(value: string): string[] {
   return value
     .split(',')
-    .map((t) => t.trim().replace(/^W\//, ''))
-    .some((t) => t === '*' || t === object.httpEtag || t === object.etag);
+    .map((t) => t.trim())
+    .filter((t) => t !== '');
 }
 
-/** Immutable caching only for hashed assets and MP3s; pages, feeds and JSON always revalidate. */
+function isCurrentEtag(tag: string, object: { etag: string; httpEtag: string }): boolean {
+  return tag === object.httpEtag || tag === object.etag;
+}
+
+/**
+ * Weak comparison (RFC 9110 §8.8.3.2): `W/` is ignored. Only
+ * If-None-Match uses it; '*' matches any current representation.
+ */
+function etagMatchesWeak(value: string, object: { etag: string; httpEtag: string }): boolean {
+  return listedEtags(value).some((t) => t === '*' || isCurrentEtag(t.replace(/^W\//, ''), object));
+}
+
+/**
+ * Strong comparison, required for If-Match and If-Range: a weak tag
+ * never matches, even when its opaque value equals the current etag.
+ */
+function etagMatchesStrong(value: string, object: { etag: string; httpEtag: string }): boolean {
+  return listedEtags(value).some((t) => t === '*' || (!t.startsWith('W/') && isCurrentEtag(t, object)));
+}
+
+/**
+ * Immutable caching only for hashed assets and MP3s; pages, feeds and
+ * JSON always revalidate. Applied to 200/206/304 only: every error
+ * answer is `no-cache`, so a 404 for a not-yet-uploaded MP3 is never
+ * cached for a year, and a right-token miss looks exactly like a
+ * wrong-token miss.
+ */
 function cacheControlFor(key: string): string {
   if (key.startsWith('assets/') || key.toLowerCase().endsWith('.mp3')) {
     return 'public, max-age=31536000, immutable';
@@ -164,13 +190,38 @@ function routeFor(pathname: string, env: SiteEnv): Route {
   return { kind: 'gated', key: pathname.slice(1) };
 }
 
+/** A single byte-range: `first-[last]`, or the final `suffix` bytes. */
+type ByteRange = { first: number; last?: number } | { suffix: number };
+
 /**
- * A single byte-range in the RFC 9110 grammar. Anything else — another
- * unit, several ranges, malformed specifiers — is not an unsatisfiable
- * range: the RFC says the server ignores such a header and serves the
- * full object.
+ * Parses a single byte-range in the RFC 9110 grammar (§14.1.1).
+ * Anything else — another unit, several ranges, malformed specifiers,
+ * or `last < first` (e.g. `bytes=5-3`, invalid per §14.1.1) — is null:
+ * not an unsatisfiable range but an invalid one, which the server
+ * ignores and answers with the full object (§14.2).
  */
-const SINGLE_RANGE = /^bytes=(\d+-\d*|-\d+)$/i;
+function parseSingleRange(value: string): ByteRange | null {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(value.trim());
+  if (!match) return null;
+  const [, first, last] = match;
+  if (first === '' && last === '') return null;
+  if (first === '') return { suffix: Number(last) };
+  if (last === '') return { first: Number(first) };
+  if (Number(last) < Number(first)) return null;
+  return { first: Number(first), last: Number(last) };
+}
+
+/** §14.1.1: satisfiable when the first byte exists, or for a non-zero suffix of a non-empty object. */
+function isSatisfiable(range: ByteRange, size: number): boolean {
+  return 'suffix' in range ? range.suffix > 0 && size > 0 : range.first < size;
+}
+
+function rangeNotSatisfiable(size: number): Response {
+  return new Response(
+    null,
+    withSecurityHeaders({ status: 416, headers: { 'Content-Range': `bytes */${size}` } }, 'no-cache'),
+  );
+}
 
 /**
  * Whether the request's If-Range validator still matches the object:
@@ -183,7 +234,9 @@ async function ifRangeMatches(request: Request, env: SiteEnv, key: string): Prom
   if (!value) return true;
   const head = await env.EDITIONS.head(key).catch(() => null);
   if (!head) return true; // a missing key surfaces through the get below; the range decision is moot there
-  if (value.startsWith('"') || value.startsWith('W/"')) return etagHeaderMatches(value, head);
+  // An entity-tag If-Range uses strong comparison: a weak tag never
+  // matches, so the range is ignored and the full object is served.
+  if (value.startsWith('"') || value.startsWith('W/"')) return etagMatchesStrong(value, head);
   const since = Date.parse(value);
   if (Number.isNaN(since)) return true;
   return head.uploaded.getTime() <= since + 999;
@@ -200,39 +253,57 @@ function withoutRangeHeaders(headers: Headers): Headers {
 async function serveObject(request: Request, env: SiteEnv, key: string): Promise<Response> {
   const cacheControl = cacheControlFor(key);
   const head = request.method === 'HEAD';
+  // Every error answer below is no-cache (cacheControlFor's comment).
+  const fail = (status: number, text: string) => plain(status, text, { head });
 
-  // Range handling (RFC 9110): only a grammatical single byte-range
-  // whose If-Range (when present) still matches is handed to R2. That
+  // Range handling (RFC 9110): only a valid single byte-range whose
+  // If-Range (when present) still matches is handed to R2. That
   // narrowing is what makes "range requested but no range served"
   // below mean genuinely unsatisfiable (→ 416), never merely invalid.
   const rangeHeader = request.headers.get('Range');
-  let rangeApplies = rangeHeader !== null && SINGLE_RANGE.test(rangeHeader.trim());
-  if (rangeApplies && request.headers.has('If-Range')) {
-    rangeApplies = await ifRangeMatches(request, env, key);
+  let range = rangeHeader === null ? null : parseSingleRange(rangeHeader);
+  if (range && request.headers.has('If-Range') && !(await ifRangeMatches(request, env, key))) {
+    range = null;
   }
-  const rangeHeaders = rangeApplies ? request.headers : withoutRangeHeaders(request.headers);
+  const rangeHeaders = range ? request.headers : withoutRangeHeaders(request.headers);
+
+  // If-Match needs strong comparison. Only its strong tags go to R2, so
+  // the answer does not depend on how R2 compares a weak one; a list
+  // with no strong tag can never match (→ 412).
+  const onlyIf = new Headers(request.headers);
+  const ifMatch = request.headers.get('If-Match');
+  if (ifMatch !== null) {
+    const strong = listedEtags(ifMatch).filter((t) => !t.startsWith('W/'));
+    if (strong.length === 0) return fail(412, 'Precondition failed');
+    onlyIf.set('If-Match', strong.join(', '));
+  }
 
   let object: R2ObjectBody | R2Object | null;
   try {
-    object = await env.EDITIONS.get(key, { range: rangeHeaders, onlyIf: request.headers });
-  } catch {
-    // Real R2 throws on an unsatisfiable range; the fake (and the
-    // documented semantics) surface it as a range-less object instead.
-    // Either way the client answer is 416 — but the size is needed for
-    // Content-Range, so fall back to a head lookup.
-    const headObject = await env.EDITIONS.head(key).catch(() => null);
-    if (!headObject) return plain(404, 'Not found', { cacheControl, head });
-    return new Response(null, { status: 416, headers: withRangeHeaders(cacheControl, headObject.size) });
+    object = await env.EDITIONS.get(key, { range: rangeHeaders, onlyIf });
+  } catch (err) {
+    // Real R2 throws on an unsatisfiable range (the fake, like the
+    // documented semantics, returns a range-less object instead). 416
+    // only when a range was applied and really is unsatisfiable for
+    // this object — podcast clients read 416 as end-of-file, so any
+    // other failure (transient, internal) is a 500.
+    if (range) {
+      const current = await env.EDITIONS.head(key).catch(() => undefined);
+      if (current === null) return fail(404, 'Not found');
+      if (current && !isSatisfiable(range, current.size)) return rangeNotSatisfiable(current.size);
+    }
+    console.error(`R2 get failed for ${key}`, err);
+    return fail(500, 'Storage error');
   }
   if (object === null) {
     // A null with an If-Match / If-Unmodified-Since header means that
     // precondition failed. With only If-None-Match / If-Modified-Since
     // (or no preconditions) the key simply misses: those conditions
     // cannot fail against a representation that does not exist.
-    if (request.headers.has('If-Match') || request.headers.has('If-Unmodified-Since')) {
-      return plain(412, 'Precondition failed', { cacheControl, head });
+    if (ifMatch !== null || request.headers.has('If-Unmodified-Since')) {
+      return fail(412, 'Precondition failed');
     }
-    return plain(404, 'Not found', { cacheControl, head });
+    return fail(404, 'Not found');
   }
 
   const headers = new Headers();
@@ -245,9 +316,8 @@ async function serveObject(request: Request, env: SiteEnv, key: string): Promise
     // Precedence (RFC 9110 §13.2.2): If-Match and If-Unmodified-Since
     // are evaluated before If-None-Match / If-Modified-Since, so their
     // failure is a 412 even when a not-modified condition also holds.
-    const ifMatch = request.headers.get('If-Match');
-    if (ifMatch && !etagHeaderMatches(ifMatch, object)) {
-      return plain(412, 'Precondition failed', { cacheControl, head });
+    if (ifMatch !== null && !etagMatchesStrong(ifMatch, object)) {
+      return fail(412, 'Precondition failed');
     }
     const ifUnmodifiedSince = request.headers.get('If-Unmodified-Since');
     if (
@@ -255,10 +325,10 @@ async function serveObject(request: Request, env: SiteEnv, key: string): Promise
       !Number.isNaN(Date.parse(ifUnmodifiedSince)) &&
       object.uploaded.getTime() > Date.parse(ifUnmodifiedSince)
     ) {
-      return plain(412, 'Precondition failed', { cacheControl, head });
+      return fail(412, 'Precondition failed');
     }
     const ifNoneMatch = request.headers.get('If-None-Match');
-    const etagMatches = ifNoneMatch !== null && etagHeaderMatches(ifNoneMatch, object);
+    const etagMatches = ifNoneMatch !== null && etagMatchesWeak(ifNoneMatch, object);
     const ifModifiedSince = request.headers.get('If-Modified-Since');
     const notModifiedByDate =
       ifModifiedSince !== null &&
@@ -267,54 +337,35 @@ async function serveObject(request: Request, env: SiteEnv, key: string): Promise
     if (etagMatches || notModifiedByDate) {
       return new Response(null, withSecurityHeaders({ status: 304, headers }, cacheControl));
     }
-    return plain(412, 'Precondition failed', { cacheControl, head });
+    return fail(412, 'Precondition failed');
   }
 
   if (object.range) {
-    const range = object.range;
+    const served = object.range;
     let offset = 0;
     let length = object.size;
-    if ('suffix' in range) {
-      length = Math.min(range.suffix, object.size);
+    if ('suffix' in served) {
+      length = Math.min(served.suffix, object.size);
       offset = object.size - length;
     } else {
-      offset = range.offset ?? 0;
-      length = range.length ?? object.size - offset;
+      offset = served.offset ?? 0;
+      length = served.length ?? object.size - offset;
     }
-    if (offset >= object.size || length <= 0) {
-      headers.set('Content-Range', `bytes */${object.size}`);
-      return new Response(null, withSecurityHeaders({ status: 416, headers }, cacheControl));
-    }
+    if (offset >= object.size || length <= 0) return rangeNotSatisfiable(object.size);
     const end = Math.min(offset + length, object.size) - 1;
     headers.set('Content-Range', `bytes ${offset}-${end}/${object.size}`);
     headers.set('Content-Length', String(end - offset + 1));
-    return new Response(request.method === 'HEAD' ? null : object.body, {
-      ...withSecurityHeaders({ status: 206, headers }, cacheControl),
-    });
+    return new Response(head ? null : object.body, withSecurityHeaders({ status: 206, headers }, cacheControl));
   }
 
-  // A grammatical Range (with a matching or absent If-Range) that
-  // produced no range on the object was unsatisfiable (R2 clamps
-  // satisfiable ranges instead). Ignored ranges never reach this
-  // branch — they were stripped before the get.
-  if (rangeApplies) {
-    headers.set('Content-Range', `bytes */${object.size}`);
-    return new Response(null, withSecurityHeaders({ status: 416, headers }, cacheControl));
-  }
+  // A valid Range (with a matching or absent If-Range) that produced no
+  // range on the object was unsatisfiable (R2 clamps satisfiable ranges
+  // instead). Ignored ranges never reach this branch — they were
+  // stripped before the get.
+  if (range) return rangeNotSatisfiable(object.size);
 
   headers.set('Content-Length', String(object.size));
-  return new Response(request.method === 'HEAD' ? null : object.body, {
-    ...withSecurityHeaders({ status: 200, headers }, cacheControl),
-  });
-}
-
-function withRangeHeaders(cacheControl: string, size: number): Headers {
-  const headers = new Headers();
-  headers.set('Content-Range', `bytes */${size}`);
-  for (const [name, value] of Object.entries(SECURITY_HEADERS)) headers.set(name, value);
-  headers.set('Accept-Ranges', 'bytes');
-  headers.set('Cache-Control', cacheControl);
-  return headers;
+  return new Response(head ? null : object.body, withSecurityHeaders({ status: 200, headers }, cacheControl));
 }
 
 export function createSiteHandler(resolveJwks: JwksResolver = remoteJwksResolver) {

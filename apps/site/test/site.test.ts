@@ -1,5 +1,5 @@
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { createSiteHandler, type SiteEnv } from '../src/index.ts';
 
 // Offline tests: a locally generated RS256 key pair stands in for the
@@ -401,7 +401,7 @@ describe('ranges and conditional requests', () => {
 
   test('a Range outside the single byte-range grammar is ignored (200, full body), never a 416', async () => {
     const token = await accessJwt();
-    for (const range of ['bytes=abc', 'items=0-3', 'bytes=0-1,3-4', 'bytes=-']) {
+    for (const range of ['bytes=abc', 'items=0-3', 'bytes=0-1,3-4', 'bytes=-', 'bytes=5-3']) {
       const res = await handler(
         req('/audio/2026-11-27.mp3', { headers: { 'Cf-Access-Jwt-Assertion': token, Range: range } }),
         env(seededBucket()),
@@ -454,5 +454,89 @@ describe('ranges and conditional requests', () => {
     );
     expect(res.status).toBe(404);
     expect(await res.text()).toBe('');
+  });
+
+  test('weak entity tags never pass a strong comparison: If-Range ignores the range, If-Match is a 412', async () => {
+    const token = await accessJwt();
+    const etag = '"etag-audio/2026-11-27.mp3"';
+    const weakIfRange = await handler(
+      req('/audio/2026-11-27.mp3', {
+        headers: { 'Cf-Access-Jwt-Assertion': token, Range: 'bytes=0-3', 'If-Range': `W/${etag}` },
+      }),
+      env(seededBucket()),
+    );
+    expect(weakIfRange.status).toBe(200);
+    expect(await weakIfRange.text()).toBe('0123456789abcdef');
+    const weakIfMatch = await handler(
+      req('/audio/2026-11-27.mp3', { headers: { 'Cf-Access-Jwt-Assertion': token, 'If-Match': `W/${etag}` } }),
+      env(seededBucket()),
+    );
+    expect(weakIfMatch.status).toBe(412);
+    const strongIfMatch = await handler(
+      req('/audio/2026-11-27.mp3', { headers: { 'Cf-Access-Jwt-Assertion': token, 'If-Match': `W/"x", ${etag}` } }),
+      env(seededBucket()),
+    );
+    expect(strongIfMatch.status).toBe(200);
+  });
+});
+
+describe('error answers are never cached', () => {
+  test('a right-token miss on an MP3 is no-cache, like a wrong-token miss', async () => {
+    const missing = await handler(req(`/pub/${PODCAST_TOKEN}/audio/2026-12-01.mp3`), env(seededBucket()));
+    const wrongToken = await handler(req('/pub/wrong-token/audio/2026-12-01.mp3'), env(seededBucket()));
+    expect(missing.status).toBe(404);
+    expect(wrongToken.status).toBe(404);
+    expect(missing.headers.get('Cache-Control')).toBe('no-cache');
+    expect([...missing.headers]).toEqual([...wrongToken.headers]);
+  });
+
+  test('412 and 416 on an MP3 are no-cache', async () => {
+    const token = await accessJwt();
+    const failedIfMatch = await handler(
+      req('/audio/2026-11-27.mp3', { headers: { 'Cf-Access-Jwt-Assertion': token, 'If-Match': '"nope"' } }),
+      env(seededBucket()),
+    );
+    expect(failedIfMatch.status).toBe(412);
+    expect(failedIfMatch.headers.get('Cache-Control')).toBe('no-cache');
+    const unsatisfiable = await handler(
+      req('/audio/2026-11-27.mp3', { headers: { 'Cf-Access-Jwt-Assertion': token, Range: 'bytes=1000-2000' } }),
+      env(seededBucket()),
+    );
+    expect(unsatisfiable.status).toBe(416);
+    expect(unsatisfiable.headers.get('Cache-Control')).toBe('no-cache');
+  });
+});
+
+/** A bucket whose get always throws, as real R2 does for an unsatisfiable range — or on an internal failure. */
+class ThrowingBucket extends FakeBucket {
+  override async get(): Promise<R2ObjectBody | R2Object | null> {
+    throw new Error('R2 get failed');
+  }
+}
+
+describe('when R2 get throws', () => {
+  const audio = async (range?: string) => {
+    const bucket = new ThrowingBucket();
+    bucket.put('audio/2026-11-27.mp3', '0123456789abcdef', 'audio/mpeg');
+    const headers: Record<string, string> = { 'Cf-Access-Jwt-Assertion': await accessJwt() };
+    if (range) headers.Range = range;
+    return handler(req('/audio/2026-11-27.mp3', { headers }), env(bucket));
+  };
+
+  test('an unsatisfiable range is a 416 with the size', async () => {
+    const res = await audio('bytes=1000-2000');
+    expect(res.status).toBe(416);
+    expect(res.headers.get('Content-Range')).toBe('bytes */16');
+  });
+
+  test('anything else is a 500, never a 416 a podcast client would read as end-of-file', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect((await audio()).status).toBe(500);
+      expect((await audio('bytes=0-3')).status).toBe(500);
+      expect((await audio('bytes=abc')).status).toBe(500);
+    } finally {
+      quiet.mockRestore();
+    }
   });
 });

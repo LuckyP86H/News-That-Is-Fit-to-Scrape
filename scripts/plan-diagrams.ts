@@ -32,7 +32,7 @@ const STATUS: Record<Status, { label: string; fill: string; text: string }> = {
   review15: { label: 'Done · in PR #15', fill: '#1a7f37', text: '#ffffff' },
   review16: { label: 'Done · in PR #16', fill: '#1a7f37', text: '#ffffff' },
   review17: { label: 'Done · in PR #17', fill: '#1a7f37', text: '#ffffff' },
-  review30: { label: 'Done · in PR #30', fill: '#1a7f37', text: '#ffffff' },
+  review30: { label: 'In review · PR #30', fill: '#9a6700', text: '#ffffff' },
   next: { label: 'Next', fill: '#0969da', text: '#ffffff' },
   planned: { label: 'Planned', fill: '#6e7781', text: '#ffffff' },
   approval: { label: 'Planned · needs approval', fill: '#9a6700', text: '#ffffff' },

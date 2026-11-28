@@ -2,13 +2,14 @@
 // newsroom-editions bucket) through the S3 API, for the site Worker to
 // serve. The rendering itself is pure functions in @newsroom/core
 // (publish.ts); this module is the I/O: load the edition, refuse unless
-// published, render, PUT the edition's objects first and the archive
-// index last (so the index never links to a missing page).
+// published, render, PUT robots.txt and the edition's objects first and
+// the archive index last (so the index never links to a missing page).
 import { existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import {
+  PUBLISHED_ROBOTS_TXT,
   type PublishedIndexEntry,
   parseEditionDate,
   renderPublishedEditionHtml,
@@ -155,6 +156,8 @@ export function publishActivities(deps: ActivityDeps) {
         .map((row) => ({ date: row.date, storyCount: row.storyCount, missingSources: row.missingSources }));
 
       const objects: { key: string; body: string; contentType: string }[] = [
+        // The one open static object (plan Step 12's robots.txt verify item).
+        { key: 'pub/static/robots.txt', body: PUBLISHED_ROBOTS_TXT, contentType: 'text/plain; charset=utf-8' },
         {
           key: `editions/${editionDate}/index.html`,
           body: renderPublishedEditionHtml(input),
@@ -168,7 +171,7 @@ export function publishActivities(deps: ActivityDeps) {
         { key: 'index.html', body: renderPublishedIndexHtml(indexEntries), contentType: 'text/html; charset=utf-8' },
         { key: 'index.json', body: renderPublishedIndexJson(indexEntries), contentType: 'application/json' },
       ];
-      // Edition objects first, index last — sequential, in array order.
+      // robots.txt and the edition's objects first, index last — sequential, in array order.
       for (const object of objects) {
         await upload.put(object);
       }

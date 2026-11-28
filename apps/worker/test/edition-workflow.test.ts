@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SOURCES } from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
+import { CancelledFailure, WorkflowFailedError } from '@temporalio/client';
 import { TestWorkflowEnvironment } from '@temporalio/testing';
 import { Worker } from '@temporalio/worker';
 import { MockLanguageModelV4 } from 'ai/test';
@@ -16,6 +17,7 @@ import {
   GOOD_SUMMARY,
   mockModel,
   type RecordingExportUploader,
+  recordingExportUploader,
   testDeps,
 } from './helpers.ts';
 
@@ -29,12 +31,12 @@ afterAll(async () => {
 
 const WORKFLOWS_PATH = fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url));
 
-/** Runs one edition workflow against the given deps, with the production two-queue worker split. */
-async function runEdition(
+/** Runs `body` while the production two-queue worker split serves the given deps. */
+async function withEditionWorkers<T>(
   deps: ActivityDeps,
-  workflowId: string,
+  body: () => Promise<T>,
   wrap?: (acts: ReturnType<typeof createActivities>) => ReturnType<typeof createActivities>,
-): Promise<DailyEditionResult> {
+): Promise<T> {
   const acts = wrap ? wrap(createActivities(deps)) : createActivities(deps);
   const { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, ...newsroomActivities } = acts;
   const newsroom = await Worker.create({
@@ -52,16 +54,30 @@ async function runEdition(
   });
   const runs = Promise.all([newsroom.run(), llmWorker.run()]);
   try {
-    return await env.client.workflow.execute(dailyEditionWorkflow, {
-      taskQueue: 'newsroom',
-      workflowId,
-      args: [{ editionDate: '2026-11-22' }],
-    });
+    return await body();
   } finally {
     newsroom.shutdown();
     llmWorker.shutdown();
     await runs;
   }
+}
+
+/** Runs one edition workflow against the given deps, with the production two-queue worker split. */
+async function runEdition(
+  deps: ActivityDeps,
+  workflowId: string,
+  wrap?: (acts: ReturnType<typeof createActivities>) => ReturnType<typeof createActivities>,
+): Promise<DailyEditionResult> {
+  return withEditionWorkers(
+    deps,
+    () =>
+      env.client.workflow.execute(dailyEditionWorkflow, {
+        taskQueue: 'newsroom',
+        workflowId,
+        args: [{ editionDate: '2026-11-22' }],
+      }),
+    wrap,
+  );
 }
 
 const notFound = () => new Response('not found', { status: 404 });
@@ -80,10 +96,11 @@ describe('dailyEditionWorkflow', () => {
     expect(result.storyCount).toBeGreaterThan(0);
     // Step 12: the export success branch, end to end — the result
     // records 'exported', and the recording test uploader (never the
-    // real bucket) received the four objects, index last.
+    // real bucket) received robots.txt and the four edition objects, index last.
     expect(result.exportStatus).toBe('exported');
     const exportPuts = (deps.exportUploader as RecordingExportUploader).puts;
     expect(exportPuts.map((p) => p.key)).toEqual([
+      'pub/static/robots.txt',
       'editions/2026-11-22/index.html',
       'editions/2026-11-22.json',
       'index.html',
@@ -267,5 +284,74 @@ describe('dailyEditionWorkflow', () => {
       .filter((c) => c.storyId === metaStory?.id);
     expect(calls.filter((c) => c.purpose === 'summarize')).toHaveLength(2);
     expect(calls.filter((c) => c.purpose === 'check')).toHaveLength(0);
+  });
+
+  test('(f) the export keeps failing partway: the edition stays published, exportStatus is failed, the index is never uploaded', async () => {
+    // Every attempt uploads robots.txt and the edition's objects, then the
+    // index PUT throws (a retryable error). The workflow must exhaust the
+    // export's bounded retries, record 'failed', and still complete with
+    // the edition published — publishing is never undone by the export.
+    const recorder = recordingExportUploader();
+    let indexAttempts = 0;
+    const deps = testDeps({
+      exportUploader: {
+        async put(input) {
+          if (input.key === 'index.html') {
+            indexAttempts++;
+            throw new Error('R2 is unavailable');
+          }
+          await recorder.put(input);
+        },
+      },
+    });
+
+    const result = await runEdition(deps, 'edition-workflow-test-f');
+
+    expect(result.stage).toBe('published');
+    expect(result.exportStatus).toBe('failed');
+    expect(indexAttempts).toBe(6); // the plan's 6 attempts
+    expect(recorder.puts.some((p) => p.key.startsWith('index.'))).toBe(false);
+    const [edition] = deps.db.select().from(schema.editions).all();
+    expect(edition?.status).toBe('published');
+    expect(existsSync(join(deps.dataDir, 'published', '2026-11-22.md'))).toBe(true);
+  });
+
+  test('(g) cancelling the run during the export ends it Cancelled, not completed with exportStatus failed', async () => {
+    let exportStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      exportStarted = resolve;
+    });
+    let releaseUpload!: () => void;
+    const released = new Promise<void>((resolve) => {
+      releaseUpload = resolve;
+    });
+    const deps = testDeps({
+      exportUploader: {
+        async put() {
+          exportStarted();
+          await released;
+        },
+      },
+    });
+
+    const outcome = await withEditionWorkers(deps, async () => {
+      const handle = await env.client.workflow.start(dailyEditionWorkflow, {
+        taskQueue: 'newsroom',
+        workflowId: 'edition-workflow-test-g',
+        args: [{ editionDate: '2026-11-22' }],
+      });
+      await started;
+      await handle.cancel();
+      try {
+        return await handle.result().catch((err: unknown) => err);
+      } finally {
+        releaseUpload(); // let the abandoned activity finish so the worker can shut down
+      }
+    });
+
+    expect(outcome).toBeInstanceOf(WorkflowFailedError);
+    expect((outcome as WorkflowFailedError).cause).toBeInstanceOf(CancelledFailure);
+    const [edition] = deps.db.select().from(schema.editions).all();
+    expect(edition?.status).toBe('published');
   });
 });

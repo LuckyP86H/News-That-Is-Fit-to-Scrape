@@ -14,6 +14,14 @@ import type { RenderedStory } from './render.ts';
 
 export type { RenderedStory } from './render.ts';
 
+/**
+ * The site's robots.txt, served open at /pub/static/robots.txt. The
+ * whole site is private (Access, and `X-Robots-Tag: noindex` on every
+ * response), so it disallows everything; exportEdition uploads it with
+ * every export, which keeps it present after a backfill or a bucket reset.
+ */
+export const PUBLISHED_ROBOTS_TXT = 'User-agent: *\nDisallow: /\n';
+
 /** Escapes a string for interpolation into HTML text or a double-quoted attribute. */
 export function escapeHtml(text: string): string {
   return text

@@ -10,7 +10,8 @@
   "name": "@newsroom/site",
   "private": true,
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "smoke": "node scripts/smoke.ts"
   },
   "type": "module"
 }
