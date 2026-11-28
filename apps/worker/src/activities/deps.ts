@@ -18,6 +18,8 @@ export interface ActivityDeps {
   maxItemAgeHours: number;
   /** Most items taken from one feed per fetch. */
   maxItemsPerFeed: number;
+  /** Host-name resolver for the page-excerpt private-address check; the system resolver when absent. */
+  lookupHost?: (hostname: string) => Promise<string[]>;
   /**
    * Step 12 export seam. Production leaves this unset: exportEdition then
    * builds the real S3 uploader from the secrets-file configuration.

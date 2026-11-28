@@ -6,6 +6,8 @@
 // zero runtime dependencies) over linkedom (a small DOM, far lighter than
 // jsdom). Only a capped excerpt is ever stored — never the article itself.
 
+import { lookup as dnsLookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import { Readability } from '@mozilla/readability';
 import { schema } from '@newsroom/core/db';
 import { ApplicationFailure } from '@temporalio/activity';
@@ -19,7 +21,8 @@ export const THIN_EXCERPT_CHARS = 80;
 export const PAGE_EXCERPT_CHARS = 600;
 /** Extracted text shorter than this is not usable source material (a cookie wall, a JS shell). */
 export const MIN_USABLE_CHARS = 120;
-export const PAGE_TIMEOUT_MS = 10_000;
+// 15 s: qbitai.com pages took 4–10 s on 2026-11-28; still well inside the 30 s activity timeout.
+export const PAGE_TIMEOUT_MS = 15_000;
 /** Bytes read from a page at most. Past the cap the rest is not downloaded; the prefix is still parsed. */
 export const PAGE_MAX_BYTES = 3_000_000;
 const MAX_REDIRECTS = 5;
@@ -72,9 +75,22 @@ const HIDDEN_STYLE =
 const MARKUP_LEFTOVER =
   /<\s*\/?\s*(?:img|a|p|div|span|br|hr|script|style|iframe|video|audio|source|figure|picture|svg|input|meta|link)\b[^<>]*>/gi;
 
+/**
+ * Byline boilerplate that Readability keeps at the top of an article body
+ * and that tells the summarizer nothing. qbitai.com (verified on all nine
+ * 2026-11-27 articles): a "2026-11-27 15:39:18 来源：量子位" date-and-source
+ * line and an "<author> 发自 凹非寺 量子位 | 公众号 QbitAI" dateline.
+ */
+const BOILERPLATE: RegExp[] = [
+  /\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?\s+来源[：:]\s*量子位/g,
+  /(?:[\p{Script=Han}A-Za-z·]{1,12}\s+)?发自\s+凹非寺\s*量子位\s*[|｜]\s*公众号\s*QbitAI/giu,
+];
+
 /** Plain text with markup-shaped leftovers (broken tags that parsed as text) removed, whitespace collapsed. */
 function cleanText(text: string): string {
-  return capText(text.replace(MARKUP_LEFTOVER, ' '), 4 * PAGE_EXCERPT_CHARS);
+  let t = text.replace(MARKUP_LEFTOVER, ' ');
+  for (const pattern of BOILERPLATE) t = t.replace(pattern, ' ');
+  return capText(t, 4 * PAGE_EXCERPT_CHARS);
 }
 
 export type ExtractResult = { outcome: 'enriched'; excerpt: string } | { outcome: 'paywall' | 'no-text' };
@@ -155,6 +171,33 @@ function isPrivateHost(hostname: string): boolean {
   return false;
 }
 
+/** Resolves a host name to its addresses (injected so tests never touch DNS). */
+export type HostLookup = (hostname: string) => Promise<string[]>;
+
+/** The production lookup: every A/AAAA address the system resolver returns. */
+export const systemLookup: HostLookup = async (hostname) =>
+  (await dnsLookup(hostname, { all: true })).map((a) => a.address);
+
+/**
+ * True when a host name resolves to any loopback, private or link-local
+ * address, so a public-looking name pointing inside the owner's network is
+ * refused like a literal private address. A host that does not resolve is
+ * not refused here; the fetch then fails as a network error. This checks
+ * the resolution before the fetch, not the fetch's own connection (a DNS
+ * rebinding race is not covered).
+ */
+async function resolvesPrivate(hostname: string, lookup: HostLookup): Promise<boolean> {
+  const h = hostname.replace(/^\[|\]$/g, '');
+  if (isIP(h)) return false; // literal addresses are refuseUrl's job
+  let addresses: string[];
+  try {
+    addresses = await lookup(h);
+  } catch {
+    return false;
+  }
+  return addresses.some(isPrivateHost);
+}
+
 /** Why a URL may not be fetched, or null when it may. */
 export function refuseUrl(raw: string): 'unsupported-host' | 'blocked-address' | null {
   let u: URL;
@@ -227,6 +270,8 @@ export async function fetchPageExcerpt(
   fetchFn: typeof fetch,
   startUrl: string,
   timeoutMs: number = PAGE_TIMEOUT_MS,
+  /** When given, every hop's host name is resolved and refused if it points at a private address. */
+  lookup?: HostLookup,
 ): Promise<PageFetchResult> {
   const signal = AbortSignal.timeout(timeoutMs);
   let url = startUrl;
@@ -234,6 +279,7 @@ export async function fetchPageExcerpt(
     for (let hop = 0; ; hop++) {
       const refused = refuseUrl(url);
       if (refused) return { outcome: refused };
+      if (lookup && (await resolvesPrivate(new URL(url).hostname, lookup))) return { outcome: 'blocked-address' };
       const res = await fetchFn(url, {
         headers: {
           'User-Agent': USER_AGENT,
@@ -319,7 +365,7 @@ export function pageActivities(deps: ActivityDeps) {
         .get();
       if (!article) throw ApplicationFailure.nonRetryable(`Unknown article ${articleId}`, 'ArticleNotFound');
       if (article.excerpt.length >= THIN_EXCERPT_CHARS) return { articleId, outcome: 'not-thin', chars: 0 };
-      const result = await fetchPageExcerpt(deps.fetch, article.url);
+      const result = await fetchPageExcerpt(deps.fetch, article.url, PAGE_TIMEOUT_MS, deps.lookupHost ?? systemLookup);
       if (result.outcome !== 'enriched' || result.excerpt.length <= article.excerpt.length) {
         return { articleId, outcome: result.outcome === 'enriched' ? 'no-text' : result.outcome, chars: 0 };
       }

@@ -90,7 +90,7 @@ const exporter = proxyActivities<Pick<Activities, 'exportEdition'>>({
 });
 // Page excerpts: one fetch per thin-excerpt article, each its own activity so
 // a slow or failing site is retried (429/5xx) and recorded on its own. Every
-// expected failure is a returned outcome, never a thrown error; the 10 s
+// expected failure is a returned outcome, never a thrown error; the 15 s
 // fetch timeout sits well inside the 30 s activity timeout.
 const pages = proxyActivities<Pick<Activities, 'enrichArticleExcerpt'>>({
   taskQueue: 'newsroom',
@@ -256,6 +256,7 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
     ...state,
     missingSources: [...state.missingSources],
     droppedStories: [...state.droppedStories],
+    ...(state.pageExcerpts ? { pageExcerpts: { ...state.pageExcerpts } } : {}),
   }));
   const refuseUnlessAwaiting = (action: string): void => {
     if (decision !== undefined) {
@@ -369,9 +370,21 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
   // PAGE_FETCH_CONCURRENCY run in id order, so the commands are deterministic.
   if (patched('page-excerpts')) {
     const thinIds = await io.listThinExcerptArticleIds({ storyIds });
+    // Outcome counts go into workflow state as each fetch settles, so the
+    // progress query and the result show them. `.then` issues no command.
+    const counts: Record<string, number> = {};
+    state.pageExcerpts = counts;
+    const tally = (outcome: string) => {
+      counts[outcome] = (counts[outcome] ?? 0) + 1;
+    };
     for (let i = 0; i < thinIds.length; i += PAGE_FETCH_CONCURRENCY) {
       await Promise.allSettled(
-        thinIds.slice(i, i + PAGE_FETCH_CONCURRENCY).map((articleId) => pages.enrichArticleExcerpt({ articleId })),
+        thinIds.slice(i, i + PAGE_FETCH_CONCURRENCY).map((articleId) =>
+          pages.enrichArticleExcerpt({ articleId }).then(
+            (r) => tally(r.outcome),
+            () => tally('failed'),
+          ),
+        ),
       );
     }
   }

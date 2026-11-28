@@ -4,8 +4,8 @@ import type { ActivityDeps } from './deps.ts';
 import { editionActivities } from './editions.ts';
 import { feedActivities } from './feeds.ts';
 import { llmActivities } from './llm.ts';
-import { publishActivities } from './publish.ts';
 import { pageActivities } from './pages.ts';
+import { publishActivities } from './publish.ts';
 import { researchActivities } from './research.ts';
 import { storyActivities } from './stories.ts';
 

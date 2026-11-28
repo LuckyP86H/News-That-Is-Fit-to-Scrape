@@ -48,6 +48,24 @@ export function formatDroppedStories(droppedStories: readonly DroppedStory[]): s
 }
 
 /**
+ * The panel's page-excerpts line, e.g. `16 of 18 enriched (1 paywall, 1
+ * unsupported-host)`. Mirrors `formatPageExcerpts` in @newsroom/core (used
+ * by `edition:report`); it is copied, not imported, because importing a
+ * value from @newsroom/core would pull @temporalio/workflow into the client
+ * bundle. The two are pinned to the same output by tests on both sides.
+ */
+export function formatPageExcerpts(counts: Readonly<Record<string, number>>): string {
+  const entries = Object.entries(counts).filter(([, n]) => n > 0);
+  const total = entries.reduce((sum, [, n]) => sum + n, 0);
+  const enriched = counts.enriched ?? 0;
+  const others = entries
+    .filter(([k]) => k !== 'enriched')
+    .sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+    .map(([k, n]) => `${n} ${k}`);
+  return `${enriched} of ${total} enriched${others.length > 0 ? ` (${others.join(', ')})` : ''}`;
+}
+
+/**
  * Normalizes a progress-query payload from a workflow run (fix round,
  * Fix 1). Runs executed by pre-PR code have no `droppedStories` key at
  * all — the field did not exist — so an unguarded read in the panel

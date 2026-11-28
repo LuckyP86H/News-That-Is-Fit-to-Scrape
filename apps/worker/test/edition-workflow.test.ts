@@ -404,5 +404,7 @@ describe('dailyEditionWorkflow', () => {
     const prompt = prompts.find((p) => p.includes('Lab ships a smaller AI model'));
     expect(prompt).toContain('compact language model');
     expect(prompt).not.toContain('Excerpt: (none)');
+    // Item 101's 25-char fixture excerpt is thin too; its URL is not served (404).
+    expect(result.pageExcerpts).toEqual({ enriched: 1, 'http-error': 1 });
   });
 });

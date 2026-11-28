@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import {
   type DailyEditionInput,
   DEFAULT_APPROVAL_TIMEOUT,
+  formatPageExcerpts,
   parseApprovalTimeoutMs,
   storyDropReasonForError,
   validateDailyEditionInput,
@@ -109,5 +110,17 @@ describe('validateDailyEditionInput (Step 5 fix round: approval inputs validated
     expect(() => validateDailyEditionInput({ approvalTimeout: '0 seconds' })).toThrow(/Invalid approval timeout/);
     const numeric = { approvalTimeout: 5000 } as unknown as DailyEditionInput;
     expect(() => validateDailyEditionInput(numeric)).toThrow(/Invalid approval timeout/);
+  });
+});
+
+const PAGE_CASES: [Record<string, number>, string][] = [
+  [{ enriched: 16, paywall: 1, 'unsupported-host': 1 }, '16 of 18 enriched (1 paywall, 1 unsupported-host)'],
+  [{ enriched: 3 }, '3 of 3 enriched'],
+  [{ 'no-text': 1, failed: 2, enriched: 0 }, '0 of 3 enriched (2 failed, 1 no-text)'],
+];
+
+describe('formatPageExcerpts (pinned to the console copy in apps/console/lib/progress.ts)', () => {
+  test.each(PAGE_CASES)('%o → %s', (counts, line) => {
+    expect(formatPageExcerpts(counts)).toBe(line);
   });
 });

@@ -61,6 +61,21 @@ describe('extractExcerpt', () => {
     }
   });
 
+  test('strips the qbitai date/source line and dateline, keeping the body', () => {
+    const r = extractExcerpt(
+      page('zh-article').replace(
+        '<h1>某实验室发布新模型</h1>',
+        '<h1>某实验室发布新模型</h1><p>2026-11-27 15:39:18 来源：量子位</p><p>推理成本下降一半</p><p>文婷 发自 凹非寺 量子位 | 公众号 QbitAI</p>',
+      ),
+      'https://www.qbitai.com/2026/11/1.html',
+    );
+    expect(r.outcome).toBe('enriched');
+    if (r.outcome === 'enriched') {
+      expect(r.excerpt).not.toMatch(/来源：量子位|发自 凹非寺|QbitAI|15:39:18/);
+      expect(r.excerpt).toContain('多模态模型');
+    }
+  });
+
   test('keeps Chinese text intact', () => {
     const r = extractExcerpt(page('zh-article'), 'https://qbitai.example/x');
     expect(r.outcome).toBe('enriched');
@@ -188,6 +203,29 @@ describe('fetchPageExcerpt', () => {
     expect(await fetchPageExcerpt(fn, 'https://a.example.com/missing')).toEqual({ outcome: 'http-error' });
     await expect(fetchPageExcerpt(fn, 'https://a.example.com/429')).rejects.toThrow(/HTTP 429/);
     await expect(fetchPageExcerpt(fn, 'https://a.example.com/503')).rejects.toThrow(/HTTP 503/);
+  });
+
+  test('a public host name that resolves to a private address is refused before any request', async () => {
+    const { fn, calls } = routedFetch({ 'https://intranet.example.com/': () => html(page('article')) });
+    const lookup = async (host: string) => (host === 'intranet.example.com' ? ['192.168.1.20'] : ['93.184.215.14']);
+    expect(await fetchPageExcerpt(fn, 'https://intranet.example.com/', 1000, lookup)).toEqual({
+      outcome: 'blocked-address',
+    });
+    expect(calls).toHaveLength(0);
+    const ok = routedFetch({ 'https://news.example.com/a': () => html(page('article')) });
+    expect((await fetchPageExcerpt(ok.fn, 'https://news.example.com/a', 1000, lookup)).outcome).toBe('enriched');
+  });
+
+  test('a redirect to a host that resolves privately is refused', async () => {
+    const { fn, calls } = routedFetch({
+      'https://short.example/a': () =>
+        new Response(null, { status: 302, headers: { location: 'https://internal.example/' } }),
+    });
+    const lookup = async (host: string) => (host === 'internal.example' ? ['10.0.0.5'] : ['93.184.215.14']);
+    expect(await fetchPageExcerpt(fn, 'https://short.example/a', 1000, lookup)).toEqual({
+      outcome: 'blocked-address',
+    });
+    expect(calls.map((c) => c.url)).toEqual(['https://short.example/a']);
   });
 
   test('a network error is an outcome', async () => {
