@@ -11,6 +11,7 @@ import {
   canRunNow,
   droppedStoryReasonLabel,
   formatDroppedStories,
+  formatPageExcerpts,
   normalizeDailyEditionResult,
   normalizeEditionProgress,
   type ProgressState,
@@ -153,5 +154,17 @@ describe('old-shape payload normalization (fix round, Fix 1: pre-PR runs have no
     const dropped = [{ storyId: 2, reason: 'summary-check-failed' }] as const;
     expect(normalizeEditionProgress({ ...oldProgress, droppedStories: [...dropped] }).droppedStories).toEqual(dropped);
     expect(normalizeDailyEditionResult({ ...oldResult, droppedStories: [...dropped] }).droppedStories).toEqual(dropped);
+  });
+});
+
+const PAGE_CASES: [Record<string, number>, string][] = [
+  [{ enriched: 16, paywall: 1, 'unsupported-host': 1 }, '16 of 18 enriched (1 paywall, 1 unsupported-host)'],
+  [{ enriched: 3 }, '3 of 3 enriched'],
+  [{ 'no-text': 1, failed: 2, enriched: 0 }, '0 of 3 enriched (2 failed, 1 no-text)'],
+];
+
+describe('formatPageExcerpts (pinned to @newsroom/core formatPageExcerpts: same cases)', () => {
+  test.each(PAGE_CASES)('%o → %s', (counts, line) => {
+    expect(formatPageExcerpts(counts)).toBe(line);
   });
 });

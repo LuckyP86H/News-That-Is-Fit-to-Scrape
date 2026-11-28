@@ -9,7 +9,13 @@
 // from the CLI script itself so the formatting is unit-testable without
 // a Temporal server: it takes plain progress/result data and returns the
 // exact lines the CLI prints.
-import type { DailyEditionResult, DroppedStory, EditionProgress, StoryDropReason } from '@newsroom/core';
+import {
+  type DailyEditionResult,
+  type DroppedStory,
+  type EditionProgress,
+  formatPageExcerpts,
+  type StoryDropReason,
+} from '@newsroom/core';
 
 export type EditionReportData =
   | { kind: 'running'; progress: EditionProgress }
@@ -49,6 +55,17 @@ function droppedStoriesLine(payload: EditionProgress | DailyEditionResult): stri
   return `Dropped stories: ${list}`;
 }
 
+/**
+ * The page-excerpts line. A run before the 'page-excerpts' patch (or one
+ * still before its fetch step) has no counts; an empty count object means
+ * no clustered article had a thin excerpt.
+ */
+function pageExcerptsLine(payload: EditionProgress | DailyEditionResult): string {
+  if (payload.pageExcerpts === undefined) return 'Page excerpts: not recorded';
+  if (Object.keys(payload.pageExcerpts).length === 0) return 'Page excerpts: none needed';
+  return `Page excerpts: ${formatPageExcerpts(payload.pageExcerpts)}`;
+}
+
 export function formatEditionReport(input: {
   editionDate: string;
   source: 'manual' | 'scheduled';
@@ -61,6 +78,7 @@ export function formatEditionReport(input: {
     lines.push(`Status: running (stage: ${data.progress.stage})`);
     lines.push(`Stories: ${data.progress.storiesDone} done of ${data.progress.storiesTotal} clustered`);
     lines.push(droppedStoriesLine(data.progress));
+    lines.push(pageExcerptsLine(data.progress));
   } else if (data.kind === 'finished') {
     lines.push(`Status: completed (${data.result.stage})`);
     if (data.result.decision) {
@@ -71,6 +89,7 @@ export function formatEditionReport(input: {
     }
     lines.push(`Stories: ${data.result.storyCount} published of ${data.result.storiesTotal} clustered`);
     lines.push(droppedStoriesLine(data.result));
+    lines.push(pageExcerptsLine(data.result));
     // Step 12: a pre-Step-12 result has no exportStatus key at all, which
     // is reported distinctly from a present value, mirroring the
     // dropped-stories line's treatment of a missing key.

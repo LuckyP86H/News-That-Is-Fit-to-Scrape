@@ -55,6 +55,7 @@ const io = proxyActivities<
     | 'publishEdition'
     | 'markEditionRejected'
     | 'listHackerNewsArticleIds'
+    | 'listThinExcerptArticleIds'
   >
 >({
   taskQueue: 'newsroom',
@@ -87,6 +88,18 @@ const exporter = proxyActivities<Pick<Activities, 'exportEdition'>>({
     maximumAttempts: 6,
   },
 });
+// Page excerpts: one fetch per thin-excerpt article, each its own activity so
+// a slow or failing site is retried (429/5xx) and recorded on its own. Every
+// expected failure is a returned outcome, never a thrown error; the 15 s
+// fetch timeout sits well inside the 30 s activity timeout.
+const pages = proxyActivities<Pick<Activities, 'enrichArticleExcerpt'>>({
+  taskQueue: 'newsroom',
+  startToCloseTimeout: '30 seconds',
+  retry: { initialInterval: '5 seconds', maximumAttempts: 2, nonRetryableErrorTypes: ['ArticleNotFound'] },
+});
+/** Page fetches in flight at once: polite to sites that several articles share (qbitai.com). */
+const PAGE_FETCH_CONCURRENCY = 4;
+
 const llm = proxyActivities<
   Pick<Activities, 'summarizeStory' | 'checkSummary' | 'discardSummary' | 'checkHackerNewsArticle'>
 >({
@@ -243,6 +256,7 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
     ...state,
     missingSources: [...state.missingSources],
     droppedStories: [...state.droppedStories],
+    ...(state.pageExcerpts ? { pageExcerpts: { ...state.pageExcerpts } } : {}),
   }));
   const refuseUnlessAwaiting = (action: string): void => {
     if (decision !== undefined) {
@@ -343,6 +357,43 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
   // storiesTotal stays the clustered count: storiesDone counts successful
   // children and droppedStories explains the gap between the two.
   state.storiesTotal = storyIds.length;
+
+  // Page excerpts (2026-11-27): before summarizing, fetch the page of every
+  // clustered article whose feed excerpt is empty or near-empty (every HN
+  // link item, most qbitai items), so the summarizer has source text rather
+  // than only a title. Behind the 'page-excerpts' patch gate like the other
+  // command-adding changes: histories recorded before this deploy contain
+  // none of these activities and replay through the old path. Best-effort:
+  // a page that cannot be read leaves the feed excerpt as it was, and the
+  // stage is still 'clustering' to the progress query (no new stage name,
+  // so the console's progress mapping is unchanged). Batches of
+  // PAGE_FETCH_CONCURRENCY run in id order, so the commands are deterministic.
+  if (patched('page-excerpts')) {
+    const thinIds = await io.listThinExcerptArticleIds({ storyIds });
+    // Outcome counts go into workflow state as each fetch settles, so the
+    // progress query and the result show them. `.then` issues no command.
+    const counts: Record<string, number> = {};
+    state.pageExcerpts = counts;
+    const tally = (outcome: string) => {
+      counts[outcome] = (counts[outcome] ?? 0) + 1;
+    };
+    for (let i = 0; i < thinIds.length; i += PAGE_FETCH_CONCURRENCY) {
+      await Promise.allSettled(
+        thinIds.slice(i, i + PAGE_FETCH_CONCURRENCY).map((articleId) =>
+          pages.enrichArticleExcerpt({ articleId }).then(
+            // 'not-thin' is not a fetch outcome: it is what a retry sees when
+            // an earlier attempt already stored the excerpt but its
+            // completion was lost. Counting it would understate 'enriched'
+            // (PR #31 review, S7), so it is left out.
+            (r) => {
+              if (r.outcome !== 'not-thin') tally(r.outcome);
+            },
+            () => tally('failed'),
+          ),
+        ),
+      );
+    }
+  }
 
   state.stage = 'summarizing';
   // Step 8: per-story work moves into `storyWorkflow` children behind the

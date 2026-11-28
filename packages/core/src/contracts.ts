@@ -88,6 +88,23 @@ export function storyDropReasonForError(err: unknown): StoryDropReason {
   return 'failed';
 }
 
+/**
+ * One line for the page-excerpt counts, shared by the console panel and
+ * `edition:report`: e.g. `16 of 18 enriched (1 paywall, 1 unsupported-host)`.
+ * Outcomes other than 'enriched' are listed by name, most frequent first
+ * (ties by name), so the line is deterministic.
+ */
+export function formatPageExcerpts(counts: Readonly<Record<string, number>>): string {
+  const entries = Object.entries(counts).filter(([, n]) => n > 0);
+  const total = entries.reduce((sum, [, n]) => sum + n, 0);
+  const enriched = counts.enriched ?? 0;
+  const others = entries
+    .filter(([k]) => k !== 'enriched')
+    .sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+    .map(([k, n]) => `${n} ${k}`);
+  return `${enriched} of ${total} enriched${others.length > 0 ? ` (${others.join(', ')})` : ''}`;
+}
+
 /** Live state of one edition run, returned by `progressQuery` and at completion. */
 export interface EditionProgress {
   editionDate: string;
@@ -97,6 +114,13 @@ export interface EditionProgress {
   storiesTotal: number;
   /** Stories clustered but not published, with reasons; explains the storiesTotal − storiesDone gap. */
   droppedStories: DroppedStory[];
+  /**
+   * Page-excerpt fetches for thin-excerpt articles, counted by outcome
+   * ('enriched', 'paywall', 'unsupported-host', ...; 'failed' when the
+   * activity itself failed after its retries). Absent for runs before the
+   * 'page-excerpts' patch, and until the fetches start.
+   */
+  pageExcerpts?: Record<string, number>;
   /** Set once an approve/reject update lands (or the timeout decides). */
   decision?: ApprovalDecision;
   /** The reason passed with a reject update, when one was given. */

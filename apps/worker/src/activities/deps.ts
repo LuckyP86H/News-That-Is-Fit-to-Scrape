@@ -18,6 +18,13 @@ export interface ActivityDeps {
   maxItemAgeHours: number;
   /** Most items taken from one feed per fetch. */
   maxItemsPerFeed: number;
+  /** Host-name resolver for the page-excerpt address check; the system resolver when absent. */
+  lookupHost?: (hostname: string) => Promise<string[]>;
+  /**
+   * The fetch page excerpts use. Production sets the DNS-pinned fetch
+   * (`pinnedPageFetch`); when absent (tests), `fetch` above is used.
+   */
+  pageFetch?: typeof fetch;
   /**
    * Step 12 export seam. Production leaves this unset: exportEdition then
    * builds the real S3 uploader from the secrets-file configuration.

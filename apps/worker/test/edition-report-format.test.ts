@@ -54,6 +54,21 @@ describe('formatEditionReport', () => {
       data: { kind: 'finished', result: baseResult },
     });
     expect(out).toContain('Dropped stories: none');
+    expect(out).toContain('Page excerpts: not recorded');
+  });
+
+  test('page-excerpt counts: a line when present, "none needed" when empty', () => {
+    const report = (pageExcerpts: Record<string, number>) =>
+      formatEditionReport({
+        editionDate: '2026-11-27',
+        source: 'manual',
+        workflowId: 'edition-2026-11-27',
+        data: { kind: 'finished', result: { ...baseResult, pageExcerpts } },
+      });
+    expect(report({ enriched: 16, paywall: 1, 'unsupported-host': 1 })).toContain(
+      'Page excerpts: 16 of 18 enriched (1 paywall, 1 unsupported-host)',
+    );
+    expect(report({})).toContain('Page excerpts: none needed');
   });
 
   test('finished old-shape payload with no droppedStories key prints the not-recorded line', () => {
