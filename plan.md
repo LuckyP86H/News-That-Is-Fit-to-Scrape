@@ -282,7 +282,7 @@ The owner asked for an overhaul of content, reading and listening after Step 12.
 |---|---|---|
 | 1a Vocabulary self-check (P1) | `feature/p1-vocab-check` | Done and committed |
 | 1b News quality, plus shared contracts | `feature/p1-content-quality` (on top of 1a) | Done and committed |
-| 2 Reading and listening app | `feature/p2-reading-app` | Paused, WIP commit; see `HANDOFF.md` in its worktree |
+| 2 Reading and listening app | `feature/p2-reading-app` (on top of 1b) | Done and committed; device checks open |
 | 3 Two-host podcast | `feature/p3-podcast` | Paused, WIP commit; see `HANDOFF.md` in its worktree |
 
 **Phase 1a results** (P1, the vocabulary half of the self-check).
@@ -302,6 +302,20 @@ The owner asked for an overhaul of content, reading and listening after Step 12.
 - `pnpm eval:news` runs six synthetic writing cases and seven checker cases; with the final models both sets pass (6 of 6, 7 of 7) *(verified, one run)*.
 - A live edition on a separate Temporal server (port 7244, export to a local folder) published 19 of 20 stories in about 6 minutes, with 18 vocabulary cards passed, 4 failed and 1 unchecked, and its history replays against this code *(verified)*.
 - Known limit: the local vocabulary checker still rejects some correct definitions of named things, as the strict source rule requires, and a few of its stated reasons are incoherent.
+
+**Phase 2 results** (Step 13 as revised by design Section 6).
+
+![The reading page: phone in light and dark, an expanded story, the transcript, desktop. Synthetic content.](docs/reading-page.gif)
+
+- English and 中文 tabs; one lead, two featured stories, then a scannable list with a topic filter; "why it matters" under each summary; the other language and vocabulary on request.
+- A Listen card above the headlines, a mini player, a transcript and chapter panel, per-story ▶, and Media Session controls. Auto, Light and Dark themes; web app manifest and icons; `feeds/reading.xml`.
+- Site Worker: one token per listener (`PODCAST_TOKENS`, a JSON object of name to token; `PODCAST_TOKEN` still works). Stored feeds are templates filled in per request and served as `private, no-cache`; there is no gated feed.
+- Once every listener has their own entry, delete the old shared secret with `wrangler secret delete PODCAST_TOKEN`: while it is set, anyone holding it is still admitted.
+- Preview without Cloudflare: `NEWSROOM_EXPORT_DIR=<dir> pnpm export:edition <date>`, then `pnpm preview:site <dir>`. The export CLI opens the secrets file only for a real upload.
+- Checked in headless browsers with the Worker's own headers and synthetic episodes: 396 combinations of size, theme, language and JavaScript on or off with no layout problems and AA contrast; 51 of 51 player checks in Chromium, 50 in WebKit (its one flag is WebKit's own same-origin `blob:` media request). On a 375×812 phone, the Listen card is 72 px and four headlines are fully visible *(verified, 2026-11-29)*.
+- **Not met:** the 60 KB page budget. A real bilingual edition of 19 stories with an episode is about 80 KB uncompressed, about 25 KB gzipped. Meeting 60 KB means putting each language on its own page. **Owner decision, still open:** accept about 80 KB, or split the pages.
+- **Not verified:** real phones and tablets, the installed app and its Access login, lock-screen controls, Lighthouse, a real feed reader, real R2 and Access.
+- After the merge, run `pnpm export:edition <date>` for each past date to restyle old pages.
 
 **Open for the owner.** Whether the Google key is on the free or a paid tier is unconfirmed (check AI Studio). The listening audition (P0) still gates enabling any podcast language.
 

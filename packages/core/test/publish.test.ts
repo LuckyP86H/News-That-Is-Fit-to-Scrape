@@ -45,7 +45,7 @@ describe('renderPublishedEditionHtml safety (Step 12)', () => {
       ],
     });
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
-    expect(html).toContain('<strong>&lt;b&gt;term&lt;/b&gt;</strong> — a &amp; b');
+    expect(html).toContain('<dt>&lt;b&gt;term&lt;/b&gt; <i lang="zh-Hans">释义</i></dt><dd>a &amp; b</dd>');
     expect(html).toContain('<a href="https://example.com/story">&lt;i&gt;Feed&lt;/i&gt;</a>');
     expect(html).not.toContain('<img src=x');
   });
@@ -55,7 +55,7 @@ describe('renderPublishedEditionHtml safety (Step 12)', () => {
       ...edition,
       stories: [story({ sources: [{ name: 'Evil Feed', url: 'javascript:alert(1)' }] })],
     });
-    expect(html).toContain('Sources: Evil Feed');
+    expect(html).toContain('<p class="from"><span>Evil Feed</span></p>');
     expect(html).not.toContain('javascript:');
     expect(html).not.toContain('<a href="javascript');
   });
@@ -64,9 +64,9 @@ describe('renderPublishedEditionHtml safety (Step 12)', () => {
     for (const url of ['data:text/html,<script>1</script>', 'ftp://example.com/x', 'not a url', '']) {
       const html = renderPublishedEditionHtml({ ...edition, stories: [story({ sources: [{ name: 'F', url }] })] });
       // The source renders as plain text and no anchor carries its URL.
-      // (The page's own footer link to "/" is template furniture, so the
-      // assertion targets the source's anchor form, not every anchor.)
-      expect(html).toContain('Sources: F');
+      // (The page's own furniture links to "/", so the assertion targets
+      // the source's anchor form, not every anchor.)
+      expect(html).toContain('<p class="from"><span>F</span></p>');
       expect(html).not.toContain(`<a href="${url}"`);
       expect(isSafeLinkUrl(url)).toBe(false);
     }
@@ -89,7 +89,7 @@ describe('published rendering determinism', () => {
 
   test('the edition JSON has the stable shape: date, count, missing sources, bilingual stories', () => {
     const parsed = JSON.parse(renderPublishedEditionJson(edition)) as Record<string, unknown>;
-    expect(Object.keys(parsed)).toEqual(['date', 'storyCount', 'missingSources', 'stories']);
+    expect(Object.keys(parsed)).toEqual(['schemaVersion', 'date', 'storyCount', 'missingSources', 'stories']);
     expect(parsed).toMatchObject({ date: '2026-11-23', storyCount: 1, missingSources: ['qbitai'] });
     const stories = parsed.stories as { headlineZh: string; sources: { url: string }[] }[];
     expect(stories[0]?.headlineZh).toBe('英伟达营收创纪录');
@@ -117,6 +117,7 @@ describe('published archive index', () => {
   test('lists each published date exactly once, descending, in HTML and JSON', () => {
     const withDupe = [...entries, { date: '2026-11-22', storyCount: 99, missingSources: [] }];
     const html = renderPublishedIndexHtml(withDupe);
+    expect(html).not.toContain('99');
     for (const date of ['2026-11-21', '2026-11-22', '2026-11-23']) {
       expect(html.match(new RegExp(`/editions/${date}/`, 'g'))).toHaveLength(1);
     }

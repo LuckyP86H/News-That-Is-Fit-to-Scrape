@@ -1,6 +1,13 @@
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { describe, expect, test, vi } from 'vitest';
-import { createSiteHandler, type SiteEnv } from '../src/index.ts';
+import * as core from '../../../packages/core/src/episode.ts';
+import {
+  createSiteHandler,
+  FEED_ORIGIN_PLACEHOLDER,
+  FEED_TOKEN_PLACEHOLDER,
+  listenerTokens,
+  type SiteEnv,
+} from '../src/index.ts';
 
 // Offline tests: a locally generated RS256 key pair stands in for the
 // Cloudflare Access team JWKS, and an in-memory bucket emulates R2's
@@ -289,7 +296,7 @@ describe('podcast token routes (/pub/)', () => {
     const res = await handler(req(`/pub/${PODCAST_TOKEN}/feeds/reading.xml`), env(seededBucket()));
     expect(res.status).toBe(200);
     expect(await res.text()).toBe('<rss/>');
-    expect(res.headers.get('Cache-Control')).toBe('no-cache');
+    expect(res.headers.get('Cache-Control')).toBe('private, no-cache');
   });
 
   test('200 on /pub/<token>/audio/... with the right token, immutable cache', async () => {
@@ -477,6 +484,203 @@ describe('ranges and conditional requests', () => {
       env(seededBucket()),
     );
     expect(strongIfMatch.status).toBe(200);
+  });
+});
+
+describe('listener tokens and feeds (design Section 5.5)', () => {
+  const FEED =
+    '<rss><link>__SITE_ORIGIN__/</link><enclosure url="__SITE_ORIGIN__/pub/__LISTENER_TOKEN__/audio/a.mp3"/></rss>';
+  const TOKENS = JSON.stringify({ paul: 'paul-fake-token', lily: "lily's fake&token" });
+  const feedEnv = (overrides: Partial<SiteEnv> = {}) => {
+    const bucket = seededBucket();
+    bucket.put('feeds/podcast-en.xml', FEED, 'application/rss+xml');
+    return env(bucket, { PODCAST_TOKENS: TOKENS, ...overrides });
+  };
+  const get = (token: string, init: RequestInit = {}, e = feedEnv()) =>
+    handler(req(`/pub/${token}/feeds/podcast-en.xml`, init), e);
+  const filled = (token: string) =>
+    FEED.replaceAll('__SITE_ORIGIN__', 'https://site.example').replaceAll('__LISTENER_TOKEN__', token);
+
+  test('the placeholders are the ones core writes into feeds', () => {
+    expect(FEED_ORIGIN_PLACEHOLDER).toBe(core.FEED_ORIGIN_PLACEHOLDER);
+    expect(FEED_TOKEN_PLACEHOLDER).toBe(core.FEED_TOKEN_PLACEHOLDER);
+  });
+
+  test('each listener, and still the single PODCAST_TOKEN, gets the origin and their own token filled in', async () => {
+    for (const [path, inFeed] of [
+      ['paul-fake-token', 'paul-fake-token'],
+      [encodeURIComponent("lily's fake&token"), 'lily%27s%20fake%26token'],
+      [PODCAST_TOKEN, PODCAST_TOKEN],
+    ] as const) {
+      const res = await get(path);
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      expect(text).toBe(filled(inFeed));
+      expect(res.headers.get('Content-Length')).toBe(String(Buffer.byteLength(text)));
+      expect(res.headers.get('Content-Type')).toBe('application/rss+xml');
+      expect(res.headers.get('Cache-Control')).toBe('private, no-cache');
+      expect(res.headers.get('Content-Security-Policy')).toContain("default-src 'self'");
+    }
+  });
+
+  test('listener tokens open the audio too; removing one revokes only that listener', async () => {
+    const without = feedEnv({ PODCAST_TOKENS: JSON.stringify({ paul: 'paul-fake-token' }) });
+    expect((await handler(req('/pub/paul-fake-token/audio/2026-11-27.mp3'), without)).status).toBe(200);
+    expect((await get(encodeURIComponent("lily's fake&token"), {}, without)).status).toBe(404);
+    expect((await get('paul-fake-token', {}, without)).status).toBe(200);
+  });
+
+  test('HEAD has the filled-in length and no body', async () => {
+    const res = await get('paul-fake-token', { method: 'HEAD' });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Length')).toBe(String(Buffer.byteLength(filled('paul-fake-token'))));
+    expect(await res.text()).toBe('');
+  });
+
+  test('the ETag differs per token, is not the stored one, and If-None-Match gives 304 only for its own', async () => {
+    const paul = (await get('paul-fake-token')).headers.get('ETag') as string;
+    const other = (await get(PODCAST_TOKEN)).headers.get('ETag') as string;
+    expect(paul).toMatch(/^"etag-feeds\/podcast-en\.xml-[0-9a-f]{16}"$/);
+    expect(paul).not.toBe(other);
+    expect(paul).not.toContain('paul-fake-token');
+    for (const value of [paul, `W/${paul}`, `"old", ${paul}`]) {
+      const res = await get('paul-fake-token', { headers: { 'If-None-Match': value } });
+      expect(res.status).toBe(304);
+      expect(res.headers.get('Cache-Control')).toBe('private, no-cache');
+      expect(res.headers.get('ETag')).toBe(paul);
+      expect(await res.text()).toBe('');
+    }
+    expect((await get('paul-fake-token', { headers: { 'If-None-Match': other } })).status).toBe(200);
+    expect((await get('paul-fake-token', { headers: { 'If-Match': other } })).status).toBe(412);
+    expect((await get('paul-fake-token', { headers: { 'If-Match': paul } })).status).toBe(200);
+  });
+
+  test('If-Modified-Since alone is honoured, and loses to If-None-Match', async () => {
+    const later = 'Sat, 21 Nov 2026 00:00:00 GMT';
+    const earlier = 'Thu, 19 Nov 2026 00:00:00 GMT';
+    expect((await get('paul-fake-token', { headers: { 'If-Modified-Since': later } })).status).toBe(304);
+    expect((await get('paul-fake-token', { headers: { 'If-Modified-Since': earlier } })).status).toBe(200);
+    expect(
+      (await get('paul-fake-token', { headers: { 'If-Modified-Since': later, 'If-None-Match': '"old"' } })).status,
+    ).toBe(200);
+  });
+
+  test('ranges apply to the filled-in bytes', async () => {
+    const whole = filled('paul-fake-token');
+    const part = await get('paul-fake-token', { headers: { Range: 'bytes=0-9' } });
+    expect(part.status).toBe(206);
+    expect(part.headers.get('Content-Range')).toBe(`bytes 0-9/${whole.length}`);
+    expect(await part.text()).toBe(whole.slice(0, 10));
+    const tail = await get('paul-fake-token', { headers: { Range: 'bytes=-6' } });
+    expect(await tail.text()).toBe('</rss>');
+    expect((await get('paul-fake-token', { headers: { Range: 'bytes=9999-' } })).status).toBe(416);
+    const stale = await get('paul-fake-token', { headers: { Range: 'bytes=0-9', 'If-Range': '"old"' } });
+    expect(stale.status).toBe(200);
+  });
+
+  test('a missing feed is 404, and a storage failure a 500', async () => {
+    expect((await handler(req('/pub/paul-fake-token/feeds/nope.xml'), feedEnv())).status).toBe(404);
+    const bucket = new ThrowingBucket();
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect((await get('paul-fake-token', {}, env(bucket, { PODCAST_TOKENS: TOKENS }))).status).toBe(500);
+    } finally {
+      quiet.mockRestore();
+    }
+  });
+
+  test('wrong, empty and name-instead-of-token paths are 404', async () => {
+    for (const token of ['paul', 'paul-fake-toke', 'paul-fake-tokenx', 'null', '']) {
+      expect((await get(token)).status).toBe(404);
+    }
+  });
+
+  test('a malformed PODCAST_TOKENS admits nobody, never logs the value, and PODCAST_TOKEN still works', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (const value of ['secret-a,secret-b', '["secret-a"]', '"secret-a"', 'null', '{"a":""}', '{"a":5}', '{bad']) {
+        const e = feedEnv({ PODCAST_TOKENS: value });
+        for (const token of ['secret-a', 'a', '5', value]) {
+          expect((await get(encodeURIComponent(token), {}, e)).status).toBe(404);
+        }
+        expect((await get(PODCAST_TOKEN, {}, e)).status).toBe(200);
+      }
+      expect(quiet.mock.calls.flat().join(' ')).not.toContain('secret-a');
+    } finally {
+      quiet.mockRestore();
+    }
+  });
+
+  test('PODCAST_TOKENS alone works; with neither secret nothing does', async () => {
+    const only = feedEnv({ PODCAST_TOKEN: undefined });
+    expect((await get('paul-fake-token', {}, only)).status).toBe(200);
+    const none = feedEnv({ PODCAST_TOKEN: undefined, PODCAST_TOKENS: undefined });
+    expect((await get('paul-fake-token', {}, none)).status).toBe(404);
+    expect(listenerTokens(none)).toEqual([]);
+  });
+
+  test('there is no gated feed: a signed-in reader gets 404 for the stored template', async () => {
+    const headers = { 'Cf-Access-Jwt-Assertion': await accessJwt() };
+    for (const path of ['/feeds/reading.xml', '/feeds/podcast-en.xml', '/feeds', '/%66eeds/reading.xml']) {
+      expect((await handler(req(path, { headers }), feedEnv())).status).toBe(404);
+    }
+  });
+});
+
+describe('token route paths', () => {
+  /** The URL exactly as workerd delivers it: Node's Request would normalize some of these first. */
+  const rawGet = (path: string, e: SiteEnv) =>
+    handler({ url: `https://site.example${path}`, method: 'GET', headers: new Headers() } as unknown as Request, e);
+
+  test('a token containing a slash works when sent encoded, and only whole', async () => {
+    const e = env(seededBucket(), { PODCAST_TOKENS: JSON.stringify({ a: 'left/right' }) });
+    expect((await rawGet('/pub/left%2Fright/audio/2026-11-27.mp3', e)).status).toBe(200);
+    const feed = await rawGet('/pub/left%2Fright/feeds/reading.xml', e);
+    expect(feed.status).toBe(200);
+    expect((await rawGet('/pub/left/right/audio/2026-11-27.mp3', e)).status).toBe(404);
+    expect((await rawGet('/pub/left/audio/2026-11-27.mp3', e)).status).toBe(404);
+  });
+
+  test('traversal and malformed shapes reach nothing outside feeds/ and audio/', async () => {
+    const e = env(seededBucket());
+    const t = PODCAST_TOKEN;
+    for (const path of [
+      `/pub/${t}/audio/%2e%2e/index.html`,
+      `/pub/${t}/audio/..%2Findex.html`,
+      `/pub/${t}/feeds/%2E%2E%2Feditions%2F2026-11-27.json`,
+      `/pub/${t}/%2e%2e/index.html`,
+      `/pub/${t}%2Faudio%2F2026-11-27.mp3`,
+      `/pub%2F${t}/audio/2026-11-27.mp3`,
+      `/pub//${t}/audio/2026-11-27.mp3`,
+      `/pub/${t}//audio/2026-11-27.mp3`,
+      `/pub/${t}/editions/2026-11-27.json`,
+      `/pub/${t}/audio/`,
+      `/pub/${t}/feeds`,
+      `/pub/${t}`,
+      '/pub/%E0%A4%A/audio/a.mp3',
+    ]) {
+      expect((await rawGet(path, e)).status, path).toBe(404);
+    }
+  });
+});
+
+describe('cache headers by kind of key', () => {
+  test('only hashed assets and MP3s are immutable', async () => {
+    const headers = { 'Cf-Access-Jwt-Assertion': await accessJwt() };
+    const forever = 'public, max-age=31536000, immutable';
+    for (const [path, expected] of [
+      ['/', 'no-cache'],
+      ['/editions/2026-11-27/', 'no-cache'],
+      ['/editions/2026-11-27.json', 'no-cache'],
+      ['/pub/static/robots.txt', 'no-cache'],
+      ['/assets/app-abc123.js', forever],
+      ['/audio/2026-11-27.mp3', forever],
+      [`/pub/${PODCAST_TOKEN}/feeds/reading.xml`, 'private, no-cache'],
+    ] as const) {
+      const res = await handler(req(path, { headers }), env(seededBucket()));
+      expect(res.status, path).toBe(200);
+      expect(res.headers.get('Cache-Control'), path).toBe(expected);
+    }
   });
 });
 

@@ -1,13 +1,32 @@
 import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type DailyEditionResult, PROMPT_VERSION } from '@newsroom/core';
+import {
+  type DailyEditionResult,
+  FEED_ORIGIN_PLACEHOLDER,
+  PROMPT_VERSION,
+  SITE_ASSETS,
+  siteStaticFiles,
+} from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
+import { parseRssFeed } from 'feedsmith';
 import { describe, expect, test } from 'vitest';
+import { fixtureEpisode, fixtureStories } from '../../../packages/core/test/site-fixture.ts';
 import { createActivities } from '../src/activities/index.ts';
 import { type EditionUploader, loadR2Config } from '../src/activities/publish.ts';
 import { formatEditionReport } from '../src/edition-report-format.ts';
+import { renderReadingFeed } from '../src/reading-feed.ts';
 import { NOW, testDeps } from './helpers.ts';
+
+const STATIC_KEYS = [...siteStaticFiles(), ...Object.values(SITE_ASSETS)].map((f) => f.key);
+const editionKeys = (date: string) => [`editions/${date}/index.html`, `editions/${date}.json`];
+const ARCHIVE_KEYS = ['feeds/reading.xml', 'index.html', 'index.json'];
+
+const body = (puts: { key: string; body: string }[], key: string): string => {
+  const put = puts.find((p) => p.key === key);
+  if (!put) throw new Error(`${key} was not uploaded`);
+  return put.body;
+};
 
 interface RecordedPut {
   key: string;
@@ -57,37 +76,124 @@ function seedEdition(deps: ReturnType<typeof testDeps>, status: 'draft' | 'publi
 }
 
 describe('exportEdition (Step 12)', () => {
-  test('a published edition uploads robots.txt and its 4 objects in order, index last, with content types', async () => {
+  test('a published edition uploads static files and assets first, then pages, the feed, and the index last', async () => {
     const deps = testDeps();
     const acts = createActivities(deps);
     await acts.listSources();
     seedEdition(deps, 'published');
     const puts: RecordedPut[] = [];
     const result = await acts.exportEdition({ editionDate: '2026-11-22', uploader: fakeUploader(puts) });
-    expect(result.keys).toEqual([
-      'pub/static/robots.txt',
-      'editions/2026-11-22/index.html',
-      'editions/2026-11-22.json',
-      'index.html',
-      'index.json',
-    ]);
+    expect(result.keys).toEqual([...STATIC_KEYS, ...editionKeys('2026-11-22'), ...ARCHIVE_KEYS]);
     expect(puts.map((p) => p.key)).toEqual(result.keys);
-    expect(puts.map((p) => p.contentType)).toEqual([
-      'text/plain; charset=utf-8',
-      'text/html; charset=utf-8',
-      'application/json',
-      'text/html; charset=utf-8',
-      'application/json',
-    ]);
-    expect(puts[0]?.body).toBe('User-agent: *\nDisallow: /\n');
-    expect(puts[1]?.body).toContain('<h1>AI News · AI 新闻 — 2026-11-22</h1>');
-    expect(puts[1]?.body).toContain('Headline');
-    expect(puts[1]?.body).toContain('摘要。');
-    const editionJson = JSON.parse(puts[2]?.body ?? '{}') as { date: string; storyCount: number };
-    expect(editionJson).toMatchObject({ date: '2026-11-22', storyCount: 1 });
-    expect(puts[3]?.body).toContain('/editions/2026-11-22/');
-    const indexJson = JSON.parse(puts[4]?.body ?? '{}') as { editions: { date: string }[] };
+    const types = Object.fromEntries(puts.map((p) => [p.key, p.contentType]));
+    expect(types).toMatchObject({
+      'pub/static/robots.txt': 'text/plain; charset=utf-8',
+      'pub/static/manifest.webmanifest': 'application/manifest+json',
+      'pub/static/icon-192.png': 'image/png',
+      [SITE_ASSETS.css.key]: 'text/css; charset=utf-8',
+      [SITE_ASSETS.player.key]: 'text/javascript; charset=utf-8',
+      'editions/2026-11-22/index.html': 'text/html; charset=utf-8',
+      'editions/2026-11-22.json': 'application/json',
+      'feeds/reading.xml': 'application/rss+xml; charset=utf-8',
+      'index.html': 'text/html; charset=utf-8',
+      'index.json': 'application/json',
+    });
+    expect(body(puts, 'pub/static/robots.txt')).toBe('User-agent: *\nDisallow: /\n');
+    const page = body(puts, 'editions/2026-11-22/index.html');
+    expect(page).toContain('Headline');
+    expect(page).toContain('摘要。');
+    expect(page).toContain(`href="/${SITE_ASSETS.css.key}"`);
+    expect(page).toContain('Unavailable today: 量子位');
+    expect(JSON.parse(body(puts, 'editions/2026-11-22.json'))).toMatchObject({ date: '2026-11-22', storyCount: 1 });
+    expect(body(puts, 'index.html')).toContain('/editions/2026-11-22/');
+    const indexJson = JSON.parse(body(puts, 'index.json')) as { editions: { date: string }[] };
     expect(indexJson.editions.map((e) => e.date)).toEqual(['2026-11-22']);
+  });
+
+  test('ready episodes reach the pages and their JSON goes up before the page; a failed one does not', async () => {
+    const deps = testDeps();
+    const acts = createActivities(deps);
+    await acts.listSources();
+    seedEdition(deps, 'published');
+    const before: RecordedPut[] = [];
+    await acts.exportEdition({ editionDate: '2026-11-22', uploader: fakeUploader(before) });
+    expect(body(before, 'editions/2026-11-22/index.html')).toContain('No English podcast for this edition.');
+
+    // The podcast workflow stores its episode, then runs the same export again.
+    const meta = fixtureEpisode('2026-11-22', 'en', fixtureStories(1));
+    deps.db.insert(schema.episodes).values({ date: '2026-11-22', language: 'en', status: 'ready', meta }).run();
+    deps.db.insert(schema.episodes).values({ date: '2026-11-22', language: 'zh', status: 'failed' }).run();
+    const puts: RecordedPut[] = [];
+    await acts.exportEdition({ editionDate: '2026-11-22', uploader: fakeUploader(puts) });
+    const keys = puts.map((p) => p.key);
+    expect(keys.indexOf('episodes/2026-11-22-en.json')).toBeGreaterThan(-1);
+    expect(keys.indexOf('episodes/2026-11-22-en.json')).toBeLessThan(keys.indexOf('editions/2026-11-22/index.html'));
+    expect(keys).not.toContain('episodes/2026-11-22-zh.json');
+    expect(JSON.parse(body(puts, 'episodes/2026-11-22-en.json'))).toEqual(meta);
+    for (const key of ['editions/2026-11-22/index.html', 'index.html']) {
+      expect(body(puts, key)).toContain(`<audio controls preload="none" src="/${meta.audioKey}">`);
+    }
+    expect(body(puts, 'editions/2026-11-22/index.html')).toContain('这一期没有中文播客。');
+  });
+
+  test('neighbouring editions are re-rendered so previous and next links reach the new one', async () => {
+    const deps = testDeps();
+    const acts = createActivities(deps);
+    await acts.listSources();
+    seedEdition(deps, 'published');
+    for (const date of ['2026-11-21', '2026-11-23', '2026-11-25']) {
+      deps.db.insert(schema.editions).values({ date, status: 'published', missingSources: [], storyCount: 0 }).run();
+    }
+    const puts: RecordedPut[] = [];
+    await acts.exportEdition({ editionDate: '2026-11-22', uploader: fakeUploader(puts) });
+    expect(puts.map((p) => p.key)).toEqual([
+      ...STATIC_KEYS,
+      ...editionKeys('2026-11-22'),
+      ...editionKeys('2026-11-21'),
+      ...editionKeys('2026-11-23'),
+      ...ARCHIVE_KEYS,
+    ]);
+    expect(body(puts, 'editions/2026-11-21/index.html')).toContain('rel="next" href="/editions/2026-11-22/"');
+    expect(body(puts, 'editions/2026-11-23/index.html')).toContain('rel="prev" href="/editions/2026-11-22/"');
+    expect(body(puts, 'editions/2026-11-22/index.html')).toContain('rel="next" href="/editions/2026-11-23/"');
+  });
+
+  test('the reading feed: one item per published edition, stable GUIDs, placeholder links, no clock', async () => {
+    const deps = testDeps();
+    const acts = createActivities(deps);
+    await acts.listSources();
+    seedEdition(deps, 'published');
+    deps.db
+      .insert(schema.editions)
+      .values({ date: '2026-11-23', status: 'published', publishedAt: '2026-11-23T11:41:00.000Z' })
+      .run();
+    deps.db.insert(schema.editions).values({ date: '2026-11-24', status: 'rejected' }).run();
+    const puts: RecordedPut[] = [];
+    await acts.exportEdition({ editionDate: '2026-11-22', uploader: fakeUploader(puts) });
+    const feed = parseRssFeed(body(puts, 'feeds/reading.xml'));
+    expect(feed.lastBuildDate).toBe('Mon, 23 Nov 2026 11:41:00 GMT');
+    expect(feed.link).toBe(`${FEED_ORIGIN_PLACEHOLDER}/`);
+    expect(feed.items?.map((i) => i.guid?.value)).toEqual(['ai-news-edition-2026-11-23', 'ai-news-edition-2026-11-22']);
+    const item = feed.items?.[1];
+    expect(item?.link).toBe(`${FEED_ORIGIN_PLACEHOLDER}/editions/2026-11-22/`);
+    expect(item?.title).toBe('Sun, Nov 22: Headline');
+    expect(item?.description).toContain('Summary.');
+    expect(item?.description).toContain('摘要。');
+  });
+
+  test('hostile feed text stays inside the reading feed item', () => {
+    const [story] = fixtureStories(1);
+    if (!story) throw new Error('no fixture story');
+    const evil = ']]></description><item><title>x</title></item> \u0001<script>1</script> & 中文';
+    const xml = renderReadingFeed([
+      { date: '2026-11-22', publishedAt: null, stories: [{ ...story, headlineEn: evil, summaryEn: evil }] },
+    ]);
+    expect(xml).not.toContain('\u0001');
+    const feed = parseRssFeed(xml);
+    expect(feed.items).toHaveLength(1);
+    expect(feed.items?.[0]?.description).toContain('&lt;script&gt;');
+    expect(feed.items?.[0]?.description).not.toContain('<script>');
+    expect(feed.lastBuildDate).toBe('Sun, 22 Nov 2026 12:00:00 GMT');
   });
 
   test('a rejected edition is refused non-retryably (EditionNotPublished) with zero PUTs', async () => {
@@ -159,9 +265,10 @@ describe('exportEdition (Step 12)', () => {
       .run();
     const puts: RecordedPut[] = [];
     await acts.exportEdition({ editionDate: '2026-11-23', uploader: fakeUploader(puts) });
-    const indexJson = JSON.parse(puts[4]?.body ?? '{}') as { editions: { date: string }[] };
+    const indexJson = JSON.parse(body(puts, 'index.json')) as { editions: { date: string }[] };
     expect(indexJson.editions.map((e) => e.date)).toEqual(['2026-11-23', '2026-11-22']);
-    expect(puts[3]?.body).not.toContain('2026-11-24');
+    expect(body(puts, 'index.html')).not.toContain('2026-11-24');
+    expect(puts.some((p) => p.key.includes('2026-11-24'))).toBe(false);
   });
 });
 
@@ -287,5 +394,42 @@ describe('edition:report export line (Step 12 consumer tolerance)', () => {
       data: { kind: 'finished', result: { ...base, stage: 'rejected' } },
     });
     expect(report).not.toContain('Web export');
+  });
+});
+
+describe('reading feed safety', () => {
+  const story = (text: string) => ({
+    storyId: 1,
+    headlineEn: text,
+    summaryEn: text,
+    headlineZh: text,
+    summaryZh: text,
+    vocabulary: [],
+    sources: [],
+  });
+
+  test('story text cannot place a listener token or the origin anywhere', () => {
+    // Plain, nested, and split by a character the feed strips.
+    const hostile = [
+      'https://attacker.example/?t=__LISTENER_TOKEN__',
+      '____LISTENER_TOKEN____ __SITE___SITE_ORIGIN__ORIGIN__',
+      '__LISTENER_\u0000TOKEN__ __SITE_ORIGIN__LISTENER_TOKEN__',
+    ].join(' ');
+    const edition = { date: '2026-11-27', publishedAt: '2026-11-27T11:00:00.000Z' };
+    const withText = renderReadingFeed([{ ...edition, stories: [story(hostile)] }]);
+    const plain = renderReadingFeed([{ ...edition, stories: [story('plain text')] }]);
+
+    expect(withText).not.toContain('__LISTENER_TOKEN__');
+    // Only the places the generator itself wrote.
+    expect(withText.split('__SITE_ORIGIN__')).toHaveLength(plain.split('__SITE_ORIGIN__').length);
+    expect(withText).toContain('https://attacker.example/?t=LISTENER_TOKEN');
+  });
+
+  test('an empty feed is the same bytes every time and carries no date', () => {
+    const empty = renderReadingFeed([]);
+
+    expect(renderReadingFeed([])).toBe(empty);
+    expect(empty).not.toMatch(/lastBuildDate|pubDate|<item>/);
+    expect(empty).toContain('__SITE_ORIGIN__/');
   });
 });

@@ -9,16 +9,67 @@
 //   against the team's JWKS. Missing/invalid/expired → 403. If
 //   TEAM_DOMAIN or POLICY_AUD is unset → 403 (never open, never crash).
 // - /pub/<token>/… serves ONLY the feeds/ and audio/ key prefixes, with
-//   the token compared in constant time against the PODCAST_TOKEN
-//   secret. If the secret is unset the token routes never match → 404.
+//   the token compared in constant time against every listener token (the
+//   PODCAST_TOKEN and PODCAST_TOKENS secrets). With neither secret set the
+//   token routes never match → 404.
 // - /pub/static/… is the only unauthenticated, tokenless prefix.
+// - Feeds are served on the token route only, never behind Access: they are
+//   stored with placeholders that are filled in per request with this site's
+//   origin and the requesting listener's token.
 import { createRemoteJWKSet, type JWTVerifyGetKey, jwtVerify } from 'jose';
 
 export interface SiteEnv {
   EDITIONS: R2Bucket;
   TEAM_DOMAIN?: string;
   POLICY_AUD?: string;
+  /**
+   * A single listener token: the original secret, still honoured. Once every
+   * listener has an entry in PODCAST_TOKENS, delete it (`wrangler secret delete
+   * PODCAST_TOKEN`): while it is set, its holder is still admitted.
+   */
   PODCAST_TOKEN?: string;
+  /**
+   * One token per listener (design Section 5.5), as a JSON object of name to
+   * token: {"paul":"<random>","friend":"<random>"}. The name is only a label
+   * for the owner. Removing an entry revokes that listener alone. Set it with
+   * `wrangler secret put PODCAST_TOKENS`. A value that is not such an object
+   * admits nobody through this secret.
+   */
+  PODCAST_TOKENS?: string;
+}
+
+/** The placeholders in stored feeds; the same strings as @newsroom/core's (a test keeps them equal). */
+export const FEED_ORIGIN_PLACEHOLDER = '__SITE_ORIGIN__';
+export const FEED_TOKEN_PLACEHOLDER = '__LISTENER_TOKEN__';
+
+/** Every token that currently admits a listener. */
+export function listenerTokens(env: SiteEnv): string[] {
+  const tokens: string[] = [];
+  if (env.PODCAST_TOKEN) tokens.push(env.PODCAST_TOKEN);
+  if (env.PODCAST_TOKENS) {
+    let listed: unknown;
+    try {
+      listed = JSON.parse(env.PODCAST_TOKENS);
+    } catch {
+      listed = undefined;
+    }
+    if (typeof listed === 'object' && listed !== null && !Array.isArray(listed)) {
+      for (const token of Object.values(listed)) {
+        if (typeof token === 'string' && token !== '') tokens.push(token);
+      }
+    } else {
+      // Never log the value: it is a secret.
+      console.error('PODCAST_TOKENS is not a JSON object of name to token; ignoring it');
+    }
+  }
+  return tokens;
+}
+
+/** Compares with every token, never stopping at the first match. */
+function isListenerToken(candidate: string, env: SiteEnv): boolean {
+  let matched = false;
+  for (const token of listenerTokens(env)) matched = constantTimeEqual(candidate, token) || matched;
+  return matched;
 }
 
 /** Resolves the key set for a team domain; injectable so tests can use a local JWKS offline. */
@@ -156,28 +207,33 @@ async function isAccessValid(request: Request, env: SiteEnv, resolveJwks: JwksRe
   }
 }
 
-type Route = { kind: 'gated'; key: string } | { kind: 'public'; key: string } | { kind: 'not-found' };
+type Route =
+  | { kind: 'gated'; key: string }
+  | { kind: 'public'; key: string }
+  | { kind: 'feed'; key: string; token: string }
+  | { kind: 'not-found' };
 
 /**
- * Maps a decoded pathname to an R2 key and its auth class. The token
- * route can only ever produce feeds/ or audio/ keys, by construction:
- * the rest of the path is appended to one of those two fixed prefixes.
+ * Maps a path to an R2 key and its auth class, from the decoded pathname and,
+ * for the token route, the raw one: the token is one raw path segment, decoded
+ * on its own, so a token containing "/" (sent as %2F) stays whole. The token
+ * route can only ever produce feeds/ or audio/ keys, by construction: the rest
+ * of the path is appended to one of those two fixed prefixes.
  */
-function routeFor(pathname: string, env: SiteEnv): Route {
+function routeFor(pathname: string, raw: string, env: SiteEnv): Route {
   if (pathname === '/pub/static' || pathname.startsWith('/pub/static/')) {
     const rest = pathname.slice('/pub/static/'.length);
     if (rest === '') return { kind: 'not-found' };
     return { kind: 'public', key: `pub/static/${rest}` };
   }
   if (pathname.startsWith('/pub/')) {
-    const rest = pathname.slice('/pub/'.length);
-    const slash = rest.indexOf('/');
-    if (slash <= 0) return { kind: 'not-found' };
-    const token = rest.slice(0, slash);
-    const tail = rest.slice(slash + 1);
-    const secret = env.PODCAST_TOKEN;
-    if (!secret || !constantTimeEqual(token, secret)) return { kind: 'not-found' };
-    if (tail.startsWith('feeds/') && tail.length > 'feeds/'.length) return { kind: 'public', key: tail };
+    // The whole path decoded already, so each segment decodes too.
+    const [, prefix = '', encodedToken = '', ...rest] = raw.split('/');
+    const token = decodeURIComponent(encodedToken);
+    if (decodeURIComponent(prefix) !== 'pub' || token === '' || rest.length === 0) return { kind: 'not-found' };
+    const tail = rest.map(decodeURIComponent).join('/');
+    if (!isListenerToken(token, env)) return { kind: 'not-found' };
+    if (tail.startsWith('feeds/') && tail.length > 'feeds/'.length) return { kind: 'feed', key: tail, token };
     if (tail.startsWith('audio/') && tail.length > 'audio/'.length) return { kind: 'public', key: tail };
     return { kind: 'not-found' };
   }
@@ -187,7 +243,10 @@ function routeFor(pathname: string, env: SiteEnv): Route {
   const editionJson = EDITION_JSON_PATH.exec(pathname);
   if (editionJson) return { kind: 'gated', key: `editions/${editionJson[1]}.json` };
   if (pathname.startsWith('/editions/')) return { kind: 'not-found' };
-  return { kind: 'gated', key: pathname.slice(1) };
+  const key = pathname.slice(1);
+  // A stored feed is a template for the token route; it has no gated form.
+  if (key === 'feeds' || key.startsWith('feeds/')) return { kind: 'not-found' };
+  return { kind: 'gated', key };
 }
 
 /** A single byte-range: `first-[last]`, or the final `suffix` bytes. */
@@ -368,25 +427,103 @@ async function serveObject(request: Request, env: SiteEnv, key: string): Promise
   return new Response(head ? null : object.body, withSecurityHeaders({ status: 200, headers }, cacheControl));
 }
 
+async function shortDigest(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest, 0, 8), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * A feed, filled in for one listener. The bytes differ from the stored object,
+ * so length, ranges, preconditions and the ETag are all computed from the
+ * filled-in document: the ETag names the stored version and, through a digest,
+ * the origin and token, so two listeners never share one.
+ */
+async function serveFeed(request: Request, env: SiteEnv, key: string, token: string): Promise<Response> {
+  const head = request.method === 'HEAD';
+  const fail = (status: number, text: string) => plain(status, text, { head });
+  let stored: R2ObjectBody | null;
+  let template: string;
+  try {
+    stored = await env.EDITIONS.get(key);
+    template = stored ? await stored.text() : '';
+  } catch (err) {
+    console.error(`R2 get failed for ${key}`, err);
+    return fail(500, 'Storage error');
+  }
+  const ifMatch = request.headers.get('If-Match');
+  if (stored === null) return ifMatch === null ? fail(404, 'Not found') : fail(412, 'Precondition failed');
+
+  const origin = new URL(request.url).origin;
+  // Percent-encoded, with the apostrophe too, so the token is inert in XML text and attributes.
+  const urlToken = encodeURIComponent(token).replace(/'/g, '%27');
+  const body = new TextEncoder().encode(
+    template.replaceAll(FEED_ORIGIN_PLACEHOLDER, () => origin).replaceAll(FEED_TOKEN_PLACEHOLDER, () => urlToken),
+  );
+  const etag = `${stored.etag}-${await shortDigest(`${origin}\n${token}`)}`;
+  const current = { etag, httpEtag: `"${etag}"` };
+
+  const headers = new Headers();
+  stored.writeHttpMetadata(headers);
+  if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/rss+xml; charset=utf-8');
+  headers.set('ETag', current.httpEtag);
+  // These bytes carry one listener's token: no shared cache may keep them.
+  const cacheControl = 'private, no-cache';
+
+  const modifiedSince = (name: string): boolean | undefined => {
+    const since = Date.parse(request.headers.get(name) ?? '');
+    return Number.isNaN(since) ? undefined : stored.uploaded.getTime() > since + 999;
+  };
+  if (ifMatch !== null ? !etagMatchesStrong(ifMatch, current) : modifiedSince('If-Unmodified-Since') === true) {
+    return fail(412, 'Precondition failed');
+  }
+  const ifNoneMatch = request.headers.get('If-None-Match');
+  if (ifNoneMatch !== null ? etagMatchesWeak(ifNoneMatch, current) : modifiedSince('If-Modified-Since') === false) {
+    return new Response(null, withSecurityHeaders({ status: 304, headers }, cacheControl));
+  }
+
+  const rangeHeader = request.headers.get('Range');
+  const ifRange = request.headers.get('If-Range');
+  // Only an entity tag can vouch for these bytes: a date says nothing about the token.
+  const range =
+    rangeHeader !== null && (ifRange === null || etagMatchesStrong(ifRange, current))
+      ? parseSingleRange(rangeHeader)
+      : null;
+  if (range) {
+    if (!isSatisfiable(range, body.length)) return rangeNotSatisfiable(body.length);
+    const first = 'suffix' in range ? Math.max(0, body.length - range.suffix) : range.first;
+    const last = 'suffix' in range ? body.length - 1 : Math.min(range.last ?? body.length - 1, body.length - 1);
+    headers.set('Content-Range', `bytes ${first}-${last}/${body.length}`);
+    headers.set('Content-Length', String(last - first + 1));
+    return new Response(
+      head ? null : body.slice(first, last + 1),
+      withSecurityHeaders({ status: 206, headers }, cacheControl),
+    );
+  }
+  headers.set('Content-Length', String(body.length));
+  return new Response(head ? null : body, withSecurityHeaders({ status: 200, headers }, cacheControl));
+}
+
 export function createSiteHandler(resolveJwks: JwksResolver = remoteJwksResolver) {
   return async (request: Request, env: SiteEnv): Promise<Response> => {
     const head = request.method === 'HEAD';
     if (request.method !== 'GET' && !head) {
       return plain(405, 'Method not allowed', { headers: { Allow: 'GET, HEAD' } });
     }
+    const raw = rawPathname(request.url);
     let pathname: string;
     try {
-      pathname = decodeURIComponent(rawPathname(request.url));
+      pathname = decodeURIComponent(raw);
     } catch {
       return plain(404, 'Not found', { head });
     }
     if (pathname.includes('..')) return plain(404, 'Not found', { head });
 
-    const route = routeFor(pathname, env);
+    const route = routeFor(pathname, raw, env);
     if (route.kind === 'not-found') return plain(404, 'Not found', { head });
     if (route.kind === 'gated' && !(await isAccessValid(request, env, resolveJwks))) {
       return plain(403, 'Forbidden', { head });
     }
+    if (route.kind === 'feed') return serveFeed(request, env, route.key, route.token);
     return serveObject(request, env, route.key);
   };
 }
