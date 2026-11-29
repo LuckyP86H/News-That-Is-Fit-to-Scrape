@@ -1,8 +1,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DeskMatch } from '@newsroom/core';
-import { jaccard, PROMPT_VERSION, titleTokens } from '@newsroom/core';
-import { schema } from '@newsroom/core/db';
+import { jaccard, titleTokens } from '@newsroom/core';
+import { editionSummaries, schema } from '@newsroom/core/db';
 import { ApplicationFailure } from '@temporalio/activity';
 import { asc, eq } from 'drizzle-orm';
 import type { ActivityDeps } from './deps.ts';
@@ -81,12 +81,7 @@ export function researchActivities(deps: ActivityDeps) {
     }> {
       const story = db.select().from(schema.stories).where(eq(schema.stories.id, storyId)).get();
       if (!story) throw ApplicationFailure.nonRetryable(`Unknown story ${storyId}`, 'StoryNotFound');
-      const summary = db
-        .select()
-        .from(schema.summaries)
-        .where(eq(schema.summaries.storyId, storyId))
-        .all()
-        .find((s) => s.promptVersion === PROMPT_VERSION);
+      const summary = editionSummaries(db, story.editionDate).get(storyId);
       const sources = db
         .select({ name: schema.sources.name, url: schema.articles.canonicalUrl })
         .from(schema.storyArticles)

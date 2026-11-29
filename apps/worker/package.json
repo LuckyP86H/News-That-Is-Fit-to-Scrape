@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@ai-sdk/google": "4.0.126",
     "@aws-sdk/client-s3": "3.1178.0",
     "@mozilla/readability": "catalog:",
     "@newsroom/core": "workspace:*",

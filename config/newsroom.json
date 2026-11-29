@@ -1,0 +1,8 @@
+{
+  "models": {
+    "writer": ["google:gemini-3.8-flash", "google:gemini-3.5-flash-lite", "ollama:newsroom-qwen"],
+    "checker": ["google:gemini-3.5-flash-lite", "google:gemini-3.8-flash", "ollama:newsroom-qwen"],
+    "vocabulary": ["ollama:newsroom-qwen"],
+    "script": ["google:gemini-3.8-flash", "google:gemini-3.5-flash-lite"]
+  }
+}

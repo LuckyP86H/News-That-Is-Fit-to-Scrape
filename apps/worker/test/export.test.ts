@@ -18,7 +18,7 @@ interface RecordedPut {
 function fakeUploader(recorded: RecordedPut[]): EditionUploader {
   return {
     async put(input) {
-      recorded.push({ ...input });
+      recorded.push({ ...input, body: String(input.body) });
     },
   };
 }

@@ -5,6 +5,7 @@ import Database from 'better-sqlite3';
 import { and, asc, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import type { EpisodeMeta } from '../episode.ts';
 import type { RenderedStory } from '../render.ts';
 import { PROMPT_VERSION } from '../summary.ts';
 import * as schema from './schema.ts';
@@ -74,43 +75,85 @@ function publishableVocabulary(
   return cards.filter((_, position) => passed.has(position));
 }
 
+/** Prompt versions newest first: the summary shown for a story is the first one it has. */
+const VERSION_PREFERENCE = [PROMPT_VERSION, 'v2'];
+
+export type SummaryRow = typeof schema.summaries.$inferSelect;
+
 /**
- * The stories of one edition that have a summary at the current prompt version,
- * with their sources — the read the edition renderer and the console both need.
- * Stories without a summary are left out (a failed summary is not fatal).
+ * The summary to show for each story of an edition, keyed by story ID: the
+ * newest prompt version stored for it. Reading only the current version would
+ * blank every edition published before a prompt change.
  */
-export function getEditionStories(db: Db, editionDate: string): RenderedStory[] {
+export function editionSummaries(db: Db, editionDate: string): Map<number, SummaryRow> {
   const rows = db
-    .select({
-      storyId: schema.stories.id,
-      headlineEn: schema.summaries.headlineEn,
-      summaryEn: schema.summaries.summaryEn,
-      headlineZh: schema.summaries.headlineZh,
-      summaryZh: schema.summaries.summaryZh,
-      vocabulary: schema.summaries.vocabulary,
-    })
+    .select({ summary: schema.summaries })
     .from(schema.stories)
-    .innerJoin(
-      schema.summaries,
-      and(eq(schema.summaries.storyId, schema.stories.id), eq(schema.summaries.promptVersion, PROMPT_VERSION)),
-    )
+    .innerJoin(schema.summaries, eq(schema.summaries.storyId, schema.stories.id))
     .where(eq(schema.stories.editionDate, editionDate))
     .orderBy(asc(schema.stories.id))
     .all();
-  return rows.map(({ storyId, vocabulary, ...summary }) => ({
-    ...summary,
-    vocabulary: publishableVocabulary(db, storyId, PROMPT_VERSION, vocabulary),
-    sources: db
-      .select({ name: schema.sources.name, url: schema.articles.canonicalUrl })
+  const rank = (version: string) => {
+    const i = VERSION_PREFERENCE.indexOf(version);
+    return i === -1 ? VERSION_PREFERENCE.length : i;
+  };
+  const chosen = new Map<number, SummaryRow>();
+  for (const { summary } of rows) {
+    const held = chosen.get(summary.storyId);
+    if (!held || rank(summary.promptVersion) < rank(held.promptVersion)) chosen.set(summary.storyId, summary);
+  }
+  return chosen;
+}
+
+/**
+ * The stories of one edition that have a summary, with their sources — the read
+ * the renderers, the export and the console need. Stories without a summary are
+ * left out (a failed summary is not fatal). Most important first; stories of
+ * equal or unknown importance keep their story-ID order.
+ */
+export function getEditionStories(db: Db, editionDate: string): RenderedStory[] {
+  const summaries = [...editionSummaries(db, editionDate).values()].sort(
+    (a, b) => (b.importance ?? 0) - (a.importance ?? 0) || a.storyId - b.storyId,
+  );
+  return summaries.map((s) => {
+    const articles = db
+      .select({
+        name: schema.sources.name,
+        url: schema.articles.canonicalUrl,
+        excerpt: schema.articles.excerpt,
+      })
       .from(schema.storyArticles)
       .innerJoin(schema.articles, eq(schema.articles.id, schema.storyArticles.articleId))
       .innerJoin(schema.sources, eq(schema.sources.id, schema.articles.sourceId))
-      .where(eq(schema.storyArticles.storyId, storyId))
+      .where(eq(schema.storyArticles.storyId, s.storyId))
       // Article-id order is the insertion order the renderer has always
       // shown; making it explicit guarantees the published export's
       // byte-identical re-renders instead of relying on SQLite's
       // de-facto row order for the join.
       .orderBy(asc(schema.storyArticles.articleId))
-      .all(),
-  }));
+      .all();
+    return {
+      storyId: s.storyId,
+      headlineEn: s.headlineEn,
+      summaryEn: s.summaryEn,
+      whyEn: s.whyEn,
+      headlineZh: s.headlineZh,
+      summaryZh: s.summaryZh,
+      whyZh: s.whyZh,
+      ...(s.category ? { category: s.category } : {}),
+      ...(s.importance ? { importance: s.importance } : {}),
+      basis: articles.some((a) => a.excerpt.trim() !== '') ? ('article' as const) : ('headline' as const),
+      vocabulary: publishableVocabulary(db, s.storyId, s.promptVersion, s.vocabulary),
+      sources: articles.map(({ name, url }) => ({ name, url })),
+    };
+  });
+}
+
+/** The ready episodes of one edition, by language. */
+export function getReadyEpisodes(db: Db, editionDate: string): Partial<Record<'en' | 'zh', EpisodeMeta>> {
+  const result: Partial<Record<'en' | 'zh', EpisodeMeta>> = {};
+  for (const row of db.select().from(schema.episodes).where(eq(schema.episodes.date, editionDate)).all()) {
+    if (row.status === 'ready' && row.meta) result[row.language] = row.meta;
+  }
+  return result;
 }

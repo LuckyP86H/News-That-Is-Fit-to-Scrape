@@ -1,6 +1,15 @@
 import type { StorySummary } from './summary.ts';
 
-export interface RenderedStory extends StorySummary {
+/**
+ * One story as readers see it. The fields added with prompt v3 are optional:
+ * summaries stored before it do not have them.
+ */
+export interface RenderedStory
+  extends Pick<StorySummary, 'headlineEn' | 'summaryEn' | 'headlineZh' | 'summaryZh' | 'vocabulary'>,
+    Partial<Pick<StorySummary, 'whyEn' | 'whyZh' | 'category' | 'importance'>> {
+  storyId?: number;
+  /** 'headline' when no source had any text beyond a title, so the summary rests on the title alone. */
+  basis?: 'article' | 'headline';
   sources: { name: string; url: string }[];
 }
 

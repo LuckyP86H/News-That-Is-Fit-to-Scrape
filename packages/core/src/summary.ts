@@ -1,7 +1,20 @@
 import { z } from 'zod';
 
 /** Bump when the summarization prompt changes: summaries are keyed on (story, prompt version). */
-export const PROMPT_VERSION = 'v2';
+export const PROMPT_VERSION = 'v3';
+
+/** The one topic each story is filed under; readers filter by it. */
+export const STORY_CATEGORIES = [
+  'models',
+  'agents',
+  'infrastructure',
+  'products',
+  'research',
+  'policy',
+  'business',
+  'other',
+] as const;
+export type StoryCategory = (typeof STORY_CATEGORIES)[number];
 
 /** One key term from a story (plan Section 7.1): the v1 learning feature. */
 export const VocabularyItem = z.object({
@@ -12,15 +25,33 @@ export const VocabularyItem = z.object({
 export type VocabularyItem = z.infer<typeof VocabularyItem>;
 
 export const StorySummary = z.object({
-  headlineEn: z.string().min(1).describe('English headline, at most 12 words'),
-  summaryEn: z.string().min(1).describe('English summary, at most 80 words, only facts from the sources'),
-  headlineZh: z.string().min(1).describe('中文标题'),
-  summaryZh: z.string().min(1).describe('中文摘要，最多 120 个汉字，只用来源中的事实'),
+  headlineEn: z.string().min(1).describe('English headline, at most 12 words, concrete and specific'),
+  summaryEn: z
+    .string()
+    .min(1)
+    .describe('English summary, 1-3 sentences, at most 60 words, only facts from the sources'),
+  whyEn: z
+    .string()
+    .default('')
+    .describe(
+      'Why this matters to a technology professional, one sentence, or empty when the sources do not support one',
+    ),
+  headlineZh: z.string().min(1).describe('中文标题，自然的中文新闻标题，不是英文直译'),
+  summaryZh: z.string().min(1).describe('中文摘要，1-3 句，最多 100 个汉字，只用来源中的事实'),
+  whyZh: z.string().default('').describe('为什么值得关注，一句话；来源不足以支持时留空'),
+  category: z.enum(STORY_CATEGORIES).default('other').describe('The one best topic for this story'),
+  importance: z
+    .number()
+    .int()
+    .min(1)
+    .max(5)
+    .default(3)
+    .describe('How much a technology professional should care: 5 major, 3 worth knowing, 1 minor'),
   vocabulary: z
     .array(VocabularyItem)
-    .min(3)
     .max(5)
-    .describe('3-5 key terms from the story, each with an English definition and a Chinese gloss'),
+    .default([])
+    .describe('0-3 terms this reader may not know, each with an English definition and a Chinese gloss'),
 });
 export type StorySummary = z.infer<typeof StorySummary>;
 

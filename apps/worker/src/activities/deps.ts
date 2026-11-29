@@ -1,5 +1,6 @@
 import type { Db } from '@newsroom/core/db';
 import type { LanguageModel } from 'ai';
+import type { ModelChoice } from '../models.ts';
 import type { EditionUploader } from './publish.ts';
 
 /** Everything activities touch in the outside world, injected so tests can replace it. */
@@ -8,6 +9,11 @@ export interface ActivityDeps {
   /** Summarization model (Ollama in production, a mock in tests). */
   model: LanguageModel;
   modelName: string;
+  /**
+   * Model chains by role (config/newsroom.json in production). A role left
+   * unset uses `model` alone, which is how tests supply one mock for all.
+   */
+  models?: Partial<Record<'writer' | 'checker' | 'vocabulary' | 'script', ModelChoice[]>>;
   fetch: typeof fetch;
   now: () => Date;
   /** Root for generated files: <dataDir>/editions and <dataDir>/published. */
@@ -33,6 +39,13 @@ export interface ActivityDeps {
    * production bucket (the project's tests-never-touch-real-data rule).
    */
   exportUploader?: EditionUploader;
+}
+
+/** The model chain for one role. */
+export function chainFor(deps: ActivityDeps, role: keyof NonNullable<ActivityDeps['models']>): ModelChoice[] {
+  return (
+    deps.models?.[role] ?? [{ name: deps.modelName, model: deps.model, providerOptions: { ollama: { think: false } } }]
+  );
 }
 
 export const USER_AGENT = 'Mozilla/5.0 (newsroom-feed-reader; personal project)';

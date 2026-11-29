@@ -1,5 +1,7 @@
 import { sql } from 'drizzle-orm';
-import { integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import type { EpisodeMeta, EpisodeScript } from '../episode.ts';
+import { STORY_CATEGORIES } from '../summary.ts';
 
 const now = sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`;
 
@@ -59,6 +61,11 @@ export const summaries = sqliteTable(
     summaryEn: text().notNull(),
     headlineZh: text().notNull(),
     summaryZh: text().notNull(),
+    /** Prompt v3 fields; empty or null on older summaries. */
+    whyEn: text().notNull().default(''),
+    whyZh: text().notNull().default(''),
+    category: text({ enum: STORY_CATEGORIES }),
+    importance: integer(),
     /** Key-vocabulary list (plan Section 7.1), stored as JSON: [{ term, definitionEn, glossZh }]. */
     vocabulary: text({ mode: 'json' })
       .$type<{ term: string; definitionEn: string; glossZh: string }[]>()
@@ -134,5 +141,59 @@ export const llmCalls = sqliteTable('llm_calls', {
   ms: integer().notNull(),
   ok: integer({ mode: 'boolean' }).notNull(),
   workflowId: text(),
+  createdAt: text().notNull().default(now),
+});
+
+/**
+ * One podcast script per (date, language, script version). A rewrite after a
+ * failed check replaces the row; `problems` keeps the last check's findings.
+ */
+export const episodeScripts = sqliteTable(
+  'episode_scripts',
+  {
+    date: text().notNull(),
+    language: text({ enum: ['en', 'zh'] }).notNull(),
+    scriptVersion: text().notNull(),
+    script: text({ mode: 'json' }).$type<EpisodeScript>().notNull(),
+    verdict: text({ enum: ['unchecked', 'passed', 'failed'] })
+      .notNull()
+      .default('unchecked'),
+    problems: text({ mode: 'json' }).$type<string[]>().notNull().default([]),
+    model: text().notNull(),
+    createdAt: text().notNull().default(now),
+  },
+  (t) => [primaryKey({ columns: [t.date, t.language, t.scriptVersion] })],
+);
+
+/** The finished (or failed) episode of one date and language. Pages show only 'ready' rows. */
+export const episodes = sqliteTable(
+  'episodes',
+  {
+    date: text().notNull(),
+    language: text({ enum: ['en', 'zh'] }).notNull(),
+    status: text({ enum: ['ready', 'failed'] }).notNull(),
+    /** Why there is no episode; empty when ready. */
+    reason: text().notNull().default(''),
+    meta: text({ mode: 'json' }).$type<EpisodeMeta>(),
+    adapter: text(),
+    model: text(),
+    costUsd: real().notNull().default(0),
+    updatedAt: text().notNull().default(now),
+  },
+  (t) => [primaryKey({ columns: [t.date, t.language] })],
+);
+
+/** One speech-provider request, for the monthly budget cap (design Section 5.4). */
+export const ttsCalls = sqliteTable('tts_calls', {
+  id: integer().primaryKey({ autoIncrement: true }),
+  date: text().notNull(),
+  language: text({ enum: ['en', 'zh'] }).notNull(),
+  provider: text().notNull(),
+  model: text().notNull(),
+  unit: text().notNull(),
+  amount: real().notNull(),
+  costUsd: real().notNull(),
+  ms: integer().notNull(),
+  ok: integer({ mode: 'boolean' }).notNull(),
   createdAt: text().notNull().default(now),
 });
