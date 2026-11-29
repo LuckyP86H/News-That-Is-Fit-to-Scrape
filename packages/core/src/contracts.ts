@@ -5,6 +5,7 @@
 // code imports it too, inside Temporal's deterministic sandbox.
 import { defineQuery, defineSignal, defineUpdate } from '@temporalio/workflow';
 import type { EditionStage } from './edition.ts';
+import type { DroppedVocabulary } from './vocabulary.ts';
 
 /** Whether an edition waits for a human decision before publishing. */
 export type ApprovalMode = 'required' | 'auto';
@@ -105,6 +106,22 @@ export function formatPageExcerpts(counts: Readonly<Record<string, number>>): st
   return `${enriched} of ${total} enriched${others.length > 0 ? ` (${others.join(', ')})` : ''}`;
 }
 
+/**
+ * One line for the dropped vocabulary cards, shared wording for the console
+ * panel and `edition:report`. Sorted by story, then term, because stories
+ * report as they settle.
+ */
+export function formatDroppedVocabulary(dropped: readonly DroppedVocabulary[]): string {
+  return [...dropped]
+    .sort((a, b) => a.storyId - b.storyId || (a.term ?? '').localeCompare(b.term ?? ''))
+    .map((d) => {
+      const card = d.term === undefined ? 'all cards' : `"${d.term}"`;
+      const why = d.status === 'unchecked' ? `unchecked: ${d.reason}` : d.reason;
+      return `story ${d.storyId} ${card} (${why})`;
+    })
+    .join('; ');
+}
+
 /** Live state of one edition run, returned by `progressQuery` and at completion. */
 export interface EditionProgress {
   editionDate: string;
@@ -114,6 +131,12 @@ export interface EditionProgress {
   storiesTotal: number;
   /** Stories clustered but not published, with reasons; explains the storiesTotal − storiesDone gap. */
   droppedStories: DroppedStory[];
+  /**
+   * Vocabulary cards kept out of published stories by the vocabulary check.
+   * Absent for runs before the 'vocabulary-check' patch, and until a story
+   * reports; empty means every card so far passed.
+   */
+  droppedVocabulary?: DroppedVocabulary[];
   /**
    * Page-excerpt fetches for thin-excerpt articles, counted by outcome
    * ('enriched', 'paywall', 'unsupported-host', ...; 'failed' when the

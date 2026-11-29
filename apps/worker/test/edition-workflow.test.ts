@@ -38,7 +38,14 @@ async function withEditionWorkers<T>(
   wrap?: (acts: ReturnType<typeof createActivities>) => ReturnType<typeof createActivities>,
 ): Promise<T> {
   const acts = wrap ? wrap(createActivities(deps)) : createActivities(deps);
-  const { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, ...newsroomActivities } = acts;
+  const {
+    summarizeStory,
+    checkSummary,
+    discardSummary,
+    checkHackerNewsArticle,
+    checkVocabulary,
+    ...newsroomActivities
+  } = acts;
   const newsroom = await Worker.create({
     connection: env.nativeConnection,
     taskQueue: 'newsroom',
@@ -49,7 +56,7 @@ async function withEditionWorkers<T>(
   const llmWorker = await Worker.create({
     connection: env.nativeConnection,
     taskQueue: 'llm',
-    activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle },
+    activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, checkVocabulary },
     maxConcurrentActivityTaskExecutions: 1,
   });
   const runs = Promise.all([newsroom.run(), llmWorker.run()]);

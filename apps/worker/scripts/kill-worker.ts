@@ -85,7 +85,8 @@ for (const [name, fn] of Object.entries(acts)) {
     return (fn as (...a: never[]) => Promise<unknown>)(...args);
   };
 }
-const { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, ...newsroomActivities } = logged;
+const { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, checkVocabulary, ...newsroomActivities } =
+  logged;
 
 const connection = await NativeConnection.connect({ address: process.env.TEMPORAL_ADDRESS ?? 'localhost:7233' });
 const newsroom = await Worker.create({
@@ -99,7 +100,7 @@ const newsroom = await Worker.create({
 const llmWorker = await Worker.create({
   connection,
   taskQueue: LLM_TASK_QUEUE,
-  activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle },
+  activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, checkVocabulary },
   maxConcurrentActivityTaskExecutions: 1,
 });
 appendFileSync(logFile, `${new Date().toISOString()} WORKER_READY\n`);

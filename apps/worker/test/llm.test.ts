@@ -1,5 +1,5 @@
 import { PROMPT_VERSION } from '@newsroom/core';
-import { schema } from '@newsroom/core/db';
+import { getEditionStories, schema } from '@newsroom/core/db';
 import { MockActivityEnvironment } from '@temporalio/testing';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, test } from 'vitest';
@@ -187,5 +187,125 @@ describe('checkSummary (Step 8 self-check)', () => {
 
     await env.run(acts.discardSummary, { storyId });
     expect(deps.db.select().from(schema.summaries).all()).toHaveLength(0);
+  });
+});
+
+describe('checkVocabulary', () => {
+  const summaryWith = (vocabulary: { term: string; definitionEn: string; glossZh: string }[]) =>
+    mockModel(JSON.stringify({ ...JSON.parse(GOOD_SUMMARY), vocabulary }));
+  const CARDS = [
+    { term: 'revenue', definitionEn: 'Money a company earns', glossZh: '营收' },
+    { term: 'AI chip', definitionEn: 'A chip that writes news headlines', glossZh: 'AI 芯片' },
+    { term: 'Nvidia', definitionEn: '[Brand/Product Name]', glossZh: '[品牌/产品名称]' },
+  ];
+  /** Summaries come from `summaryWith`; the vocabulary check answers with `check` (or throws). */
+  const dispatching = (check: string | Error) => {
+    const summary = summaryWith(CARDS);
+    const checker = typeof check === 'string' ? mockModel(check) : undefined;
+    return new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) => {
+        if (!JSON.stringify(options.prompt).includes('vocabulary card checker')) return summary.doStream(options);
+        if (!checker) throw check;
+        return checker.doStream(options);
+      },
+    });
+  };
+  const setup = async (check: string | Error) => {
+    const deps = testDeps({ model: dispatching(check) });
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const storyId = seedStory(deps);
+    const env = new MockActivityEnvironment();
+    await env.run(acts.summarizeStory, { storyId });
+    return { deps, acts, env, storyId };
+  };
+  const verdicts = (deps: ReturnType<typeof testDeps>) =>
+    deps.db.select().from(schema.vocabularyVerdicts).orderBy(schema.vocabularyVerdicts.position).all();
+  const shownTerms = (deps: ReturnType<typeof testDeps>) =>
+    getEditionStories(deps.db, '2026-11-22')[0]?.vocabulary.map((v) => v.term);
+
+  const MODEL_ANSWER = JSON.stringify({
+    cards: [
+      { n: 1, isName: false, reason: 'correct', ok: true },
+      { n: 2, isName: false, reason: 'chips do not write headlines', ok: false },
+    ],
+  });
+
+  test('drops bad cards one by one, stores every verdict, and publishes only passed cards', async () => {
+    const { deps, acts, env, storyId } = await setup(MODEL_ANSWER);
+
+    const { dropped } = await env.run(acts.checkVocabulary, { storyId });
+
+    expect(dropped).toEqual([
+      { storyId, term: 'AI chip', status: 'failed', reason: 'chips do not write headlines' },
+      { storyId, term: 'Nvidia', status: 'failed', reason: 'placeholder instead of a definition' },
+    ]);
+    expect(verdicts(deps)).toMatchObject([
+      { term: 'revenue', status: 'passed', checker: 'model', model: 'mock-model' },
+      { term: 'AI chip', status: 'failed', checker: 'model' },
+      { term: 'Nvidia', status: 'failed', checker: 'rule', model: null },
+    ]);
+    expect(shownTerms(deps)).toEqual(['revenue']);
+    // The summary itself is untouched.
+    expect(deps.db.select().from(schema.summaries).all()[0]?.vocabulary).toHaveLength(3);
+    const calls = deps.db.select().from(schema.llmCalls).all();
+    expect(calls.filter((c) => c.purpose === 'vocabulary-check')).toMatchObject([{ ok: true }]);
+
+    // A retry judges nothing twice and reports the same drops.
+    expect((await env.run(acts.checkVocabulary, { storyId })).dropped).toEqual(dropped);
+    expect(deps.db.select().from(schema.llmCalls).all()).toHaveLength(calls.length);
+  });
+
+  test('a card the model leaves out stays unchecked and unpublished', async () => {
+    const { deps, acts, env, storyId } = await setup(
+      JSON.stringify({ cards: [{ n: 2, isName: false, reason: 'correct', ok: true }] }),
+    );
+
+    const { dropped } = await env.run(acts.checkVocabulary, { storyId });
+
+    expect(dropped.map((d) => [d.term, d.status])).toEqual([
+      ['revenue', 'unchecked'],
+      ['Nvidia', 'failed'],
+    ]);
+    expect(shownTerms(deps)).toEqual(['AI chip']);
+  });
+
+  test('conflicting answers for one card resolve to the failing one', async () => {
+    const { acts, env, storyId } = await setup(
+      JSON.stringify({
+        cards: [
+          { n: 1, isName: false, reason: 'fine', ok: true },
+          { n: 1, isName: false, reason: 'wrong sense', ok: false },
+          { n: 2, isName: false, reason: 'correct', ok: true },
+        ],
+      }),
+    );
+
+    const { dropped } = await env.run(acts.checkVocabulary, { storyId });
+    expect(dropped[0]).toMatchObject({ term: 'revenue', status: 'failed', reason: 'wrong sense' });
+  });
+
+  test('a failing model call throws, leaving rule verdicts and unchecked rows behind', async () => {
+    const { deps, acts, env, storyId } = await setup(new Error('model is down'));
+
+    await expect(env.run(acts.checkVocabulary, { storyId })).rejects.toThrow();
+
+    expect(verdicts(deps).map((v) => v.status)).toEqual(['unchecked', 'unchecked', 'failed']);
+    expect(shownTerms(deps)).toEqual([]);
+  });
+
+  test('verdicts go with their summary when it is regenerated or discarded', async () => {
+    const { deps, acts, env, storyId } = await setup(MODEL_ANSWER);
+    await env.run(acts.checkVocabulary, { storyId });
+
+    await env.run(acts.summarizeStory, { storyId, feedback: '- fix it' });
+    expect(verdicts(deps)).toEqual([]);
+    // No verdict rows reads as "never checked", the same as an old edition.
+    expect(shownTerms(deps)).toHaveLength(3);
+
+    await env.run(acts.checkVocabulary, { storyId });
+    await env.run(acts.discardSummary, { storyId });
+    expect(verdicts(deps)).toEqual([]);
   });
 });

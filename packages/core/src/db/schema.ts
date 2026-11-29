@@ -71,6 +71,34 @@ export const summaries = sqliteTable(
   (t) => [primaryKey({ columns: [t.storyId, t.promptVersion] })],
 );
 
+/**
+ * The per-card verdict of the vocabulary self-check (design Section 9, P1). The
+ * card text is copied here so a verdict stays readable and queryable on its own.
+ * Rows are replaced whenever their summary is regenerated or discarded. A
+ * summary with no rows at all predates the check.
+ */
+export const vocabularyVerdicts = sqliteTable(
+  'vocabulary_verdicts',
+  {
+    storyId: integer()
+      .notNull()
+      .references(() => stories.id),
+    promptVersion: text().notNull(),
+    /** The card's index in the summary's vocabulary list, from 0. */
+    position: integer().notNull(),
+    term: text().notNull(),
+    definitionEn: text().notNull(),
+    glossZh: text().notNull(),
+    status: text({ enum: ['passed', 'failed', 'unchecked'] }).notNull(),
+    reason: text().notNull().default(''),
+    /** Who decided: the deterministic rules or the model. Null while unchecked. */
+    checker: text({ enum: ['rule', 'model'] }),
+    model: text(),
+    checkedAt: text().notNull().default(now),
+  },
+  (t) => [primaryKey({ columns: [t.storyId, t.promptVersion, t.position] })],
+);
+
 export const editions = sqliteTable('editions', {
   date: text().primaryKey(),
   status: text({ enum: ['draft', 'published', 'rejected'] }).notNull(),

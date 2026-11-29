@@ -52,6 +52,29 @@ export function openDb(path: string = DEFAULT_DB_PATH) {
 }
 
 /**
+ * The cards of one summary that may be shown: those the vocabulary check passed.
+ * A summary with no verdict rows predates the check, and its cards are returned
+ * as stored, so past editions render unchanged.
+ */
+function publishableVocabulary(
+  db: Db,
+  storyId: number,
+  promptVersion: string,
+  cards: RenderedStory['vocabulary'],
+): RenderedStory['vocabulary'] {
+  const verdicts = db
+    .select({ position: schema.vocabularyVerdicts.position, status: schema.vocabularyVerdicts.status })
+    .from(schema.vocabularyVerdicts)
+    .where(
+      and(eq(schema.vocabularyVerdicts.storyId, storyId), eq(schema.vocabularyVerdicts.promptVersion, promptVersion)),
+    )
+    .all();
+  if (verdicts.length === 0) return cards;
+  const passed = new Set(verdicts.filter((v) => v.status === 'passed').map((v) => v.position));
+  return cards.filter((_, position) => passed.has(position));
+}
+
+/**
  * The stories of one edition that have a summary at the current prompt version,
  * with their sources — the read the edition renderer and the console both need.
  * Stories without a summary are left out (a failed summary is not fatal).
@@ -74,8 +97,9 @@ export function getEditionStories(db: Db, editionDate: string): RenderedStory[] 
     .where(eq(schema.stories.editionDate, editionDate))
     .orderBy(asc(schema.stories.id))
     .all();
-  return rows.map(({ storyId, ...summary }) => ({
+  return rows.map(({ storyId, vocabulary, ...summary }) => ({
     ...summary,
+    vocabulary: publishableVocabulary(db, storyId, PROMPT_VERSION, vocabulary),
     sources: db
       .select({ name: schema.sources.name, url: schema.articles.canonicalUrl })
       .from(schema.storyArticles)

@@ -57,6 +57,21 @@ describe('formatEditionReport', () => {
     expect(out).toContain('Page excerpts: not recorded');
   });
 
+  test('dropped vocabulary: not recorded, none, or each card with its reason', () => {
+    const report = (droppedVocabulary?: DailyEditionResult['droppedVocabulary']) =>
+      formatEditionReport({
+        editionDate: '2026-11-27',
+        source: 'manual',
+        workflowId: 'edition-2026-11-27',
+        data: { kind: 'finished', result: { ...baseResult, droppedVocabulary } },
+      });
+    expect(report()).toContain('Dropped vocabulary: not recorded');
+    expect(report([])).toContain('Dropped vocabulary: none');
+    expect(report([{ storyId: 9, term: 'Widget', status: 'failed', reason: 'unsupported' }])).toContain(
+      'Dropped vocabulary: story 9 "Widget" (unsupported)',
+    );
+  });
+
   test('page-excerpt counts: a line when present, "none needed" when empty', () => {
     const report = (pageExcerpts: Record<string, number>) =>
       formatEditionReport({

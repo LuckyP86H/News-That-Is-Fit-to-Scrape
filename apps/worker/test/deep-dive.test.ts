@@ -195,7 +195,14 @@ describe('deepDiveWorkflow (Step 10)', () => {
     const storyId = seedStories(deps);
 
     const toolCallsSeen: string[] = [];
-    const { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, ...newsroomActivities } = acts;
+    const {
+      summarizeStory,
+      checkSummary,
+      discardSummary,
+      checkHackerNewsArticle,
+      checkVocabulary,
+      ...newsroomActivities
+    } = acts;
     const spied = {
       ...newsroomActivities,
       fetchArticlePage: async (input: { url: string }) => {
@@ -224,7 +231,7 @@ describe('deepDiveWorkflow (Step 10)', () => {
     const llmWorker = await Worker.create({
       connection: env.nativeConnection,
       taskQueue: 'llm',
-      activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle },
+      activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, checkVocabulary },
       plugins: [plugin],
       maxConcurrentActivityTaskExecutions: 1,
     });
@@ -308,7 +315,14 @@ describe('deepDiveWorkflow (Step 10)', () => {
     const storyId = seedStories(deps);
 
     const toolCallsSeen: string[] = [];
-    const { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, ...newsroomActivities } = acts;
+    const {
+      summarizeStory,
+      checkSummary,
+      discardSummary,
+      checkHackerNewsArticle,
+      checkVocabulary,
+      ...newsroomActivities
+    } = acts;
     const spied = {
       ...newsroomActivities,
       fetchArticlePage: async (input: { url: string }) => {
@@ -332,7 +346,7 @@ describe('deepDiveWorkflow (Step 10)', () => {
     const llmWorker = await Worker.create({
       connection: env.nativeConnection,
       taskQueue: 'llm',
-      activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle },
+      activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, checkVocabulary },
       plugins: [plugin],
       maxConcurrentActivityTaskExecutions: 1,
     });

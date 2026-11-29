@@ -1,15 +1,19 @@
 import {
   type AiRelevanceVerdict,
+  type DroppedVocabulary,
   PROMPT_VERSION,
   parseAiRelevance,
   StorySummary,
   SummaryCheck,
   sourceMaterialProblems,
+  VocabularyCheck,
+  type VocabularyItem,
+  vocabularyRuleProblem,
 } from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
 import { Context } from '@temporalio/activity';
 import { Output, streamText } from 'ai';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import type { ActivityDeps } from './deps.ts';
 
 export interface SummarizeResult {
@@ -70,6 +74,46 @@ function buildCheckPrompt(
   ].join('\n');
 }
 
+/**
+ * The vocabulary check prompt (design Section 9, P1). It judges definitions, not
+ * just term presence: the 2026-11-27 failure was a meaning guessed from the
+ * parts of a name ("ClickBench" → click-worthy headlines). Ordinary words may
+ * rest on general knowledge; claims about a named thing must rest on the
+ * excerpts. The phrase "vocabulary card checker" is the marker test mocks
+ * dispatch on.
+ */
+function buildVocabularyPrompt(articles: ArticleExcerpt[], cards: { n: number; card: VocabularyItem }[]): string {
+  return [
+    'You are a vocabulary card checker for a bilingual news digest. Each card has a term, an English definition and a Chinese gloss.',
+    'Most cards are good. Fail a card only when you can say what is wrong with it.',
+    '',
+    'For each card, first decide isName: true only for the proper name of one particular product, company, model, benchmark, dataset, project or person. Common nouns, verbs, phrases and technical concepts are not names, even when the story is about them.',
+    '',
+    'If isName is false (an ordinary word or technical concept):',
+    '- Use your general knowledge. Pass the card if the definition is correct English for the sense used in this story. The excerpts do not need to define it.',
+    '- For an idiom, slang or figurative expression, judge its real meaning: a definition that only restates the literal words inside it fails.',
+    '',
+    'If isName is true:',
+    '- What the definition says the thing is or does must be stated in the excerpts. Your own background knowledge does not count, and neither does a plausible guess.',
+    '- Never accept a meaning worked out from the words inside the name. Example: the excerpts only say a system "ranked first on PaperTrail", and the card defines PaperTrail as "a tool for tracking printed documents". Fail: nothing supports it.',
+    '',
+    'For every card:',
+    '- The term must be about this story. It need not appear word for word: the excerpts may be in Chinese, or may say it in other words.',
+    '- The Chinese gloss must mean the same as the term. Keeping a brand name in English is correct.',
+    '- Do not fail a card for being basic, brief, or for its style.',
+    '',
+    'Return one entry for every card number.',
+    '',
+    'Excerpts:',
+    formatSources(articles),
+    '',
+    'Cards:',
+    ...cards.map(
+      ({ n, card }) => `Card ${n}\n  term: ${card.term}\n  definition: ${card.definitionEn}\n  gloss: ${card.glossZh}`,
+    ),
+  ].join('\n');
+}
+
 /** The Step 10 relevance prompt. The marker phrase "relevance filter" is what test mocks dispatch on. */
 function buildRelevancePrompt(title: string, excerpt: string): string {
   return [
@@ -91,6 +135,15 @@ export interface HackerNewsRelevanceResult {
 
 export function llmActivities(deps: ActivityDeps) {
   const { db } = deps;
+
+  /** Verdicts belong to one summary's cards, so they go when the summary does. */
+  const deleteVerdicts = (storyId: number, promptVersion: string): void => {
+    db.delete(schema.vocabularyVerdicts)
+      .where(
+        and(eq(schema.vocabularyVerdicts.storyId, storyId), eq(schema.vocabularyVerdicts.promptVersion, promptVersion)),
+      )
+      .run();
+  };
 
   const articlesForStory = (storyId: number): ArticleExcerpt[] =>
     db
@@ -121,6 +174,7 @@ export function llmActivities(deps: ActivityDeps) {
       feedback?: string;
     }): Promise<SummarizeResult> {
       if (feedback) {
+        deleteVerdicts(storyId, promptVersion);
         db.delete(schema.summaries)
           .where(and(eq(schema.summaries.storyId, storyId), eq(schema.summaries.promptVersion, promptVersion)))
           .run();
@@ -265,6 +319,7 @@ export function llmActivities(deps: ActivityDeps) {
       storyId: number;
       promptVersion?: string;
     }): Promise<void> {
+      deleteVerdicts(storyId, promptVersion);
       db.delete(schema.summaries)
         .where(and(eq(schema.summaries.storyId, storyId), eq(schema.summaries.promptVersion, promptVersion)))
         .run();
@@ -345,6 +400,143 @@ export function llmActivities(deps: ActivityDeps) {
           })
           .run();
       }
+    },
+
+    /**
+     * The vocabulary half of the self-check (design Section 9, P1). Every card of
+     * the story's stored summary ends with a row in `vocabulary_verdicts`:
+     * 'passed', 'failed' (rules or model) or 'unchecked'. Only passed cards are
+     * published. A bad card is dropped on its own and never fails the story.
+     *
+     * Order matters for durability: the rule verdicts and an 'unchecked' row for
+     * every remaining card are written first, so if the model call keeps failing
+     * the cards stay recorded, and unpublished. A retry judges only cards still
+     * unchecked. A card the model leaves out stays unchecked.
+     *
+     * Returns the cards kept out of the edition. Records an `llm_calls` row with
+     * purpose 'vocabulary-check' when the model is called.
+     */
+    async checkVocabulary({
+      storyId,
+      promptVersion = PROMPT_VERSION,
+    }: {
+      storyId: number;
+      promptVersion?: string;
+    }): Promise<{ dropped: DroppedVocabulary[] }> {
+      const row = db
+        .select({ vocabulary: schema.summaries.vocabulary })
+        .from(schema.summaries)
+        .where(and(eq(schema.summaries.storyId, storyId), eq(schema.summaries.promptVersion, promptVersion)))
+        .get();
+      if (!row) return { dropped: [] };
+
+      const articles = articlesForStory(storyId);
+      const sourceText = articles.map((a) => `${a.title}\n${a.excerpt}`).join('\n');
+      const verdictsWhere = and(
+        eq(schema.vocabularyVerdicts.storyId, storyId),
+        eq(schema.vocabularyVerdicts.promptVersion, promptVersion),
+      );
+      const stored = () =>
+        db
+          .select()
+          .from(schema.vocabularyVerdicts)
+          .where(verdictsWhere)
+          .orderBy(asc(schema.vocabularyVerdicts.position))
+          .all();
+
+      db.transaction((tx) => {
+        row.vocabulary.forEach((card, position) => {
+          const problem = vocabularyRuleProblem(card, {
+            earlier: row.vocabulary.slice(0, position).map((c) => c.term),
+            sourceText,
+          });
+          tx.insert(schema.vocabularyVerdicts)
+            .values({
+              storyId,
+              promptVersion,
+              position,
+              ...card,
+              status: problem ? 'failed' : 'unchecked',
+              reason: problem ?? 'the check did not run',
+              checker: problem ? 'rule' : null,
+            })
+            .onConflictDoNothing()
+            .run();
+        });
+      });
+
+      const pending = stored()
+        .filter((v) => v.status === 'unchecked')
+        .map((v) => ({
+          n: v.position + 1,
+          card: { term: v.term, definitionEn: v.definitionEn, glossZh: v.glossZh },
+        }));
+
+      if (pending.length > 0) {
+        const ctx = Context.current();
+        const started = Date.now();
+        let ok = false;
+        let usage: { inputTokens?: number; outputTokens?: number } = {};
+        try {
+          const result = streamText({
+            model: deps.model,
+            output: Output.object({ schema: VocabularyCheck }),
+            prompt: buildVocabularyPrompt(articles, pending),
+            temperature: 0, // a verdict should not change between two runs
+            providerOptions: { ollama: { think: false } },
+            abortSignal: ctx.cancellationSignal,
+          });
+          let partials = 0;
+          for await (const _partial of result.partialOutputStream) {
+            partials++;
+            ctx.heartbeat({ partials });
+          }
+          const check = VocabularyCheck.parse(await result.output);
+          ok = true;
+          try {
+            const u = await result.usage;
+            usage = { inputTokens: u.inputTokens, outputTokens: u.outputTokens };
+          } catch {
+            usage = {};
+          }
+          db.transaction((tx) => {
+            for (const { n } of pending) {
+              // Two answers for one card that disagree resolve to the failing one.
+              const answers = check.cards.filter((c) => c.n === n);
+              const answer = answers.find((c) => !c.ok) ?? answers[0];
+              if (!answer) continue;
+              tx.update(schema.vocabularyVerdicts)
+                .set({
+                  status: answer.ok ? 'passed' : 'failed',
+                  reason: answer.ok ? '' : answer.reason || 'rejected by the checker',
+                  checker: 'model',
+                  model: deps.modelName,
+                })
+                .where(and(verdictsWhere, eq(schema.vocabularyVerdicts.position, n - 1)))
+                .run();
+            }
+          });
+        } finally {
+          db.insert(schema.llmCalls)
+            .values({
+              storyId,
+              purpose: 'vocabulary-check',
+              model: deps.modelName,
+              inputTokens: usage.inputTokens ?? null,
+              outputTokens: usage.outputTokens ?? null,
+              ms: Date.now() - started,
+              ok,
+              workflowId: ctx.info.workflowExecution?.workflowId ?? null,
+            })
+            .run();
+        }
+      }
+
+      return {
+        dropped: stored().flatMap((v) =>
+          v.status === 'passed' ? [] : [{ storyId, term: v.term, status: v.status, reason: v.reason }],
+        ),
+      };
     },
   };
 }
