@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">The daily edition with the overhaul</title>
+  <desc id="d">The daily workflow fetches, writes and checks each story, publishes and exports the pages, then starts one podcast child workflow per language, each of which writes, checks, synthesizes and publishes an episode and re-exports the page.</desc>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#4a5a52"/></marker></defs>
+  <rect width="960" height="520" fill="#f3f6f1"/>
+  <style>.b{fill:#fff;stroke:#c9d3cb;rx:10}.k{fill:#10231c;stroke:#10231c;rx:10}.h{font-size:15px;font-weight:700;fill:#13201a}.s{font-size:12px;fill:#4a5a52}.w{fill:#e9fff4}.m{fill:#a9d8c2;font-size:12px}.g{font-size:12px;font-weight:700;letter-spacing:.08em;fill:#0b6b50}.l{stroke:#4a5a52;stroke-width:1.6;fill:none;marker-end:url(#a)}</style>
+  <text x="24" y="34" class="g">1 · TEXT  —  dailyEditionWorkflow, 06:30</text>
+  <g><rect x="24" y="50" width="150" height="78" class="b"/><text x="36" y="76" class="h">Fetch + group</text><text x="36" y="98" class="s">RSS, Hacker News</text><text x="36" y="115" class="s">page text ≤ 2,000 chars</text></g>
+  <path class="l" d="M174 89H196"/>
+  <g><rect x="198" y="50" width="230" height="78" class="b"/><text x="210" y="76" class="h">storyWorkflow × 20</text><text x="210" y="98" class="s">write → fact check → rewrite once</text><text x="210" y="115" class="s">vocabulary check, card by card</text></g>
+  <path class="l" d="M428 89H450"/>
+  <g><rect x="452" y="50" width="150" height="78" class="b"/><text x="464" y="76" class="h">Publish</text><text x="464" y="98" class="s">approval optional</text><text x="464" y="115" class="s">once per date</text></g>
+  <path class="l" d="M602 89H624"/>
+  <g><rect x="626" y="50" width="310" height="78" class="b"/><text x="638" y="76" class="h">exportEdition</text><text x="638" y="98" class="s">pages, JSON, reading feed, assets</text><text x="638" y="115" class="s">to R2, or a folder: NEWSROOM_EXPORT_DIR</text></g>
+  <text x="24" y="172" class="g">2 · AUDIO  —  one episodeWorkflow per language, abandoned child</text>
+  <path class="l" d="M780 128V150H110V188"/>
+  <g><rect x="24" y="190" width="180" height="96" class="k"/><text x="36" y="216" class="h w">Plan + write</text><text x="36" y="240" class="m">pick 3 deep stories,</text><text x="36" y="257" class="m">the thread, the ending;</text><text x="36" y="274" class="m">show bible per language</text></g>
+  <path class="l" d="M204 238H226"/>
+  <g><rect x="228" y="190" width="180" height="96" class="k"/><text x="240" y="216" class="h w">Check</text><text x="240" y="240" class="m">numbers, banned phrases,</text><text x="240" y="257" class="m">turn shape + model check;</text><text x="240" y="274" class="m">1 rewrite, else no episode</text></g>
+  <path class="l" d="M408 238H430"/>
+  <g><rect x="432" y="190" width="210" height="96" class="k"/><text x="444" y="216" class="h w">Synthesize</text><text x="444" y="240" class="m">two voices per request,</text><text x="444" y="257" class="m">cache + heartbeat resume,</text><text x="444" y="274" class="m">budget cap · queue "audio"</text></g>
+  <path class="l" d="M642 238H664"/>
+  <g><rect x="666" y="190" width="270" height="96" class="k"/><text x="678" y="216" class="h w">Export episode</text><text x="678" y="240" class="m">−16 LUFS MP3 with chapters,</text><text x="678" y="257" class="m">transcript, podcast feed;</text><text x="678" y="274" class="m">then exportEdition again</text></g>
+  <text x="24" y="334" class="g">3 · READ AND LISTEN  —  Cloudflare Worker</text>
+  <path class="l" d="M860 286V350"/>
+  <g><rect x="626" y="352" width="310" height="100" class="b"/><text x="638" y="378" class="h">Private feeds</text><text x="638" y="402" class="s">/pub/&lt;listener token&gt;/feeds/…</text><text x="638" y="421" class="s">one token per listener, filled in per request</text><text x="638" y="440" class="s">for any podcast or feed app</text></g>
+  <g><rect x="198" y="352" width="404" height="100" class="b"/><text x="210" y="378" class="h">Reading page, behind Access</text><text x="210" y="402" class="s">English | 中文 · Listen card · lead, featured, list</text><text x="210" y="421" class="s">player with transcript and chapters</text><text x="210" y="440" class="s">works without JavaScript · light and dark</text></g>
+  <path class="l" d="M720 286V312H520V350"/>
+  <text x="24" y="494" class="s">Models: news written and checked by Gemini Flash-Lite (local fallback) · vocabulary check: local · scripts: Gemini Flash · voices: Gemini TTS</text>
+</svg>

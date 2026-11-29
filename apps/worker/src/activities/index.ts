@@ -7,6 +7,7 @@ import { editionActivities } from './editions.ts';
 import { feedActivities } from './feeds.ts';
 import { llmActivities } from './llm.ts';
 import { pageActivities, pinnedPageFetch } from './pages.ts';
+import { podcastActivities } from './podcast.ts';
 import { publishActivities } from './publish.ts';
 import { researchActivities } from './research.ts';
 import { storyActivities } from './stories.ts';
@@ -25,6 +26,7 @@ export function createActivities(deps: ActivityDeps) {
     ...llmActivities(deps),
     ...editionActivities(deps),
     ...publishActivities(deps),
+    ...podcastActivities(deps),
     ...researchActivities(deps),
   };
 }

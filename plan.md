@@ -283,7 +283,7 @@ The owner asked for an overhaul of content, reading and listening after Step 12.
 | 1a Vocabulary self-check (P1) | `feature/p1-vocab-check` | Done and committed |
 | 1b News quality, plus shared contracts | `feature/p1-content-quality` (on top of 1a) | Done and committed |
 | 2 Reading and listening app | `feature/p2-reading-app` (on top of 1b) | Done and committed; device checks open |
-| 3 Two-host podcast | `feature/p3-podcast` | Paused, WIP commit; see `HANDOFF.md` in its worktree |
+| 3 Two-host podcast | `feature/p3-podcast` (on top of 2) | Built and committed; your listening audition is open |
 
 **Phase 1a results** (P1, the vocabulary half of the self-check).
 
@@ -315,6 +315,22 @@ The owner asked for an overhaul of content, reading and listening after Step 12.
 - **Not met:** the 60 KB page budget. A real bilingual edition of 19 stories with an episode is about 80 KB uncompressed, about 25 KB gzipped. Meeting 60 KB means putting each language on its own page.
 - **Not verified:** real phones and tablets, the installed app and its Access login, lock-screen controls, Lighthouse, a real feed reader, real R2 and Access.
 - After the merge, run `pnpm export:edition <date>` for each past date to restyle old pages.
+
+**Phase 3 results** (Steps 14–15 as revised by design Sections 4–5).
+
+![Text, then audio, then reading and listening](docs/overhaul-pipeline.svg)
+
+- `dailyEditionWorkflow` starts one `episodeWorkflow` child per language in `podcastLanguages`, behind `patched('episode')`: plan, write, check (one rewrite, else no episode), synthesize on the `audio` queue, export, re-export the page. The schedule includes no language until `NEWSROOM_PODCAST_LANGUAGES` is set.
+- Voices: Gemini 3.8 Flash TTS, two speakers per request, behind the `DialogueVoice` port. A line-by-line adapter wraps other AI SDK speech models; only Google is wired. ElevenLabs and MiniMax were not called.
+- Live run on the test server, from feeds to pages: 20 of 20 stories, both episodes ready (English 8:10, Mandarin 8:36), 7 speech requests each, no rate-limit refusals *(verified, 2026-11-29)*. The edition itself took 30 minutes, 17 of them the filter fault below.
+- Audio: about −16.8 LUFS with true peaks at or under −1.4 dBTP on those two files, 64 kbps mono, chapters present. Peak headroom was then raised by 0.5 dB.
+- Resume: the worker was killed after 3 of 7 segments; the restarted run finished with 7 speech requests in total *(verified, silent stand-in voice)*.
+- Page: both live episodes play in a headless browser, tapping a transcript line seeks, three stories carry a ▶, no console errors. Transcript times are estimated within each chapter.
+- Machine review by `gemini-3.8-flash` of an earlier pair of episodes (9:23 and 9:33): warmth 4 of 5 for both, naturalness 3 (English) and 4 (Mandarin), "would play on a commute": yes. The prototype sample scored 1, 1 and no. **A model's opinion, not human listening.** It heard one garbled English word, a long gap in the brief segment, and a shift in one Mandarin voice's tone between chapters.
+- Found in the live run and fixed: the Hacker News filter sent no heartbeat while the local model loaded, so calls were cancelled mid-load for 17 minutes (an older fault); and the intended script checker was missing from the checker chain.
+- Not verified: human listening (the P0 gate), a real podcast app, chapters in a podcast app, the scheduled run under launchd (ffmpeg path, secrets), real R2, and a paid tier.
+
+**To merge and turn on, in order.** Review and merge the branches (1a, 1b, 2, 3), run `pnpm install`, re-run `sh ops/launchd/install.sh` after the morning edition, set the `PODCAST_TOKENS` Worker secret, listen to two samples, then `NEWSROOM_PODCAST_LANGUAGES=en,zh pnpm schedule:upsert`, and backfill old pages with `pnpm export:edition <date>`.
 
 **Open for the owner.** Whether the Google key is on the free or a paid tier is unconfirmed (check AI Studio). The listening audition (P0) still gates enabling any podcast language.
 
@@ -1857,6 +1873,34 @@ The owner may widen the app's goals after Phase One. They aren't defined yet, so
 - A NestJS service, if a real API boundary ever appears (for example, a public API for the editions). Deliberately left out today (Section 2.1).
 - Bringing back the 2019 app's "save" and "notes" features.
 - Hacker News as a source. **Built in Step 10** (the eighth source, behind the "is this about AI?" relevance check).
+
+### 8.1 Researched roadmap after the overhaul (proposals, not approved)
+
+Written 2026-11-29. Nothing here is committed work; each item follows the route below before it starts. Evidence labels as elsewhere.
+
+| Order | Phase | Reader problem | Build | Done when | Size and main risk | Can run beside |
+|---|---|---|---|---|---|---|
+| 4 | **Dependable mornings** | A short or missing edition breaks the habit. `master` published 6, then 5, stories on 2026-11-28 and 29 *(verified)* | Merge and deploy; a morning alert when stories or an episode are missing; quota and cost line in `edition:report`; nightly `pnpm eval:news` | Seven mornings in a row with at least 15 stories and both approved episodes | Small. Free-tier limits are unpublished and can change *(viable)* | 5 (data collection only) |
+| 5 | **Learning from listening** (design Section 8) | Nobody tells the writer what bored the listener | Thumbs and "wrong" buttons (Worker plus D1); a lessons file per language edited by bullet; a weekly review workflow you approve; five frozen scripts as an eval set | One approved lessons change that raises the rubric score on the frozen set | Medium. Few listeners means little signal *(estimate)* | 4 |
+| 6 | **Better choosing** | Duplicates slip through and the lead is not always the story that matters | Group by meaning with a local embedding model; add Chinese sources; rank with your feedback | Fewer duplicate stories on a hand-labelled week; you agree with the lead most days | Medium. A wrong merge mixes two events | 7 |
+| 7 | **Following threads** | Each day starts from zero | Link a story to what the show said before; a weekly recap episode; revisit vocabulary on a schedule | Callbacks are always backed by a stored episode | Medium. Invented history is the failure to guard against | 6 |
+| Later | Reach and polish | Commute offline; heavier pages | One page per language (meets 60 KB); offline reading; an iOS reader of the same JSON | Installed app works with no network | Access login inside installed apps is *uncertain* | any |
+
+**How others approach it, and what applies.**
+
+- Script quality should be scored separately from instruction following: [PodBench](https://arxiv.org/abs/2601.14903) reports models that follow instructions well and still lack substance *(viable)*. Applies to Phase 5's eval set.
+- Curated, itemized lessons rather than rewritten notes: [ACE](https://arxiv.org/abs/2510.04618), already in the design. Applies to Phase 5.
+- Script-first pipelines with a two-speaker voice are the common shape for generated podcasts, for example [PodAgent](https://arxiv.org/abs/2503.00455) *(viable)*. Already followed.
+
+**Tools you asked about.** One recommendation each.
+
+| Tool | Recommendation | Why |
+|---|---|---|
+| Ollama | **Keep** | Free fallback writer and the vocabulary checker; `NEWSROOM_LOCAL_ONLY=1` keeps everything local |
+| LiteLLM | **Don't add** | `apps/worker/src/models.ts` already switches providers; LiteLLM had a compromised release in March 2026 ([its own notice](https://docs.litellm.ai/blog/security-update-march-2026)) *(viable)* |
+| OpenRouter, Groq | **Only if quota bites** | One more adapter in `models.ts`. Free limits vary by source, and OpenRouter's daily free cap is small *(uncertain)* |
+| LangSmith | **Not now** | `llm_calls`, `tts_calls` and the eval scripts answer today's questions; it would send content to a third party. [Free tier](https://www.langchain.com/pricing) about 5,000 traces a month *(viable)* |
+| Jev (TypeSafe) | **Trial later, on the eval sets** | Typed yes/no judgements suit the relevance and vocabulary checks; access and pricing come from secondary sources, with no free tier reported *(uncertain)* |
 
 **Decisions to revisit when goals are defined:**
 

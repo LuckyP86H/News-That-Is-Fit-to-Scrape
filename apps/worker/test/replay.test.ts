@@ -192,3 +192,23 @@ test('replays the page-excerpts edition history (edition-2026-11-27-page-excerpt
     'edition-workflow-test-i',
   );
 });
+
+// The 'vocabulary-check' and 'episode' patches and the episode workflow,
+// recorded from synthetic runs in the time-skipping test environment (stand-in
+// podcast activities; no real model, speech or storage).
+test.each([
+  ['edition-2026-11-22-podcast', 'podcast-daily'],
+  ['story-workflow-vocabulary-check', 'story-1'],
+  ['episode-workflow-ready', 'episode-2026-11-22-en'],
+  ['episode-workflow-check-failed', 'episode-2026-11-22-zh'],
+])('replays %s', async (file, workflowId) => {
+  const history: unknown = JSON.parse(readFileSync(new URL(`./histories/${file}.json`, import.meta.url), 'utf8'));
+  await Worker.runReplayHistory(
+    {
+      workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)),
+      plugins: [aiSdkTestPlugin()],
+    },
+    history,
+    workflowId,
+  );
+});
