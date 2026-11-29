@@ -3,7 +3,7 @@
 // the fake voice. Stories here are synthetic.
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { type EpisodeScript, estimatedSeconds, unsupportedNumbers } from '@newsroom/core';
+import { type EpisodeScript, estimatedSeconds, scriptProblems, unsupportedNumbers } from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
 import { ApplicationFailure } from '@temporalio/activity';
 import { MockActivityEnvironment, TestWorkflowEnvironment } from '@temporalio/testing';
@@ -246,6 +246,8 @@ describe('pure rules', () => {
     expect(unsupportedNumbers('Query time fell about thirty percent.', [31])).not.toEqual([]);
     expect(unsupportedNumbers('一共 15136 份评审。', [15136])).toEqual([]);
     expect(unsupportedNumbers('一共一万五千份评审。', [15136])).not.toEqual([]);
+    // Doubled numerals are idioms, not quantities.
+    expect(unsupportedNumbers('这几个模数两两互素。', [])).toEqual([]);
   });
 
   test('the lexicon respells whole terms and leaves voice tags alone', () => {
@@ -266,4 +268,46 @@ describe('pure rules', () => {
 test('the configured script checker is a model the checker chain actually contains', () => {
   const preferred = loadPodcastConfig().checkerModel;
   expect(loadNewsroomConfig().models.checker).toContain(`google:${preferred}`);
+});
+
+describe('Mandarin guards', () => {
+  const problemsFor = (text: string, kind: 'observe' | 'reflect' = 'observe') => {
+    const script: EpisodeScript = {
+      language: 'zh',
+      date: DATE,
+      title: '测试',
+      description: '测试',
+      segments: [{ kind: 'open', title: '开场', turns: [{ speaker: '小雨', kind, text }] }],
+    };
+    const found = scriptProblems(script, {
+      language: 'zh',
+      date: DATE,
+      hosts: ['小雨', '阿哲'],
+      material: { date: DATE, stories: [], words: [], recentEpisodes: [], firstEpisode: false },
+      shape: { deepStories: 0, briefStories: 0, targetMinutes: 1 },
+    });
+    // Structure findings are expected for a one-line script; keep the wording ones.
+    return found.filter((p) => /资料本身|流行语|百分比|结尾回顾/.test(p));
+  };
+
+  test('the closing recap carries no multiples or percentages, though model names may have digits', () => {
+    expect(problemsFor('今天聊了提速 83 倍的新算法。', 'reflect')).not.toEqual([]);
+    expect(problemsFor('今天聊了 Fable 5.2 认出作者的事。', 'reflect')).toEqual([]);
+  });
+
+  test.each([
+    '材料里可只有微基准测试。',
+    '官方两天就滑跪撤回了。',
+    '审稿人当场掉马甲。',
+    '一个是 37%，一个是 22%，还有一个是 5%。',
+  ])('rejects %s', (text) => {
+    expect(problemsFor(text)).not.toEqual([]);
+  });
+
+  test.each(['他们研究的是电池材料，充电更快了。', '从 8% 提高到了 38%。', '模型认出了作者。'])(
+    'accepts %s',
+    (text) => {
+      expect(problemsFor(text)).toEqual([]);
+    },
+  );
 });
