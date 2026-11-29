@@ -309,10 +309,11 @@ The owner asked for an overhaul of content, reading and listening after Step 12.
 
 - English and 中文 tabs; one lead, two featured stories, then a scannable list with a topic filter; "why it matters" under each summary; the other language and vocabulary on request.
 - A Listen card above the headlines, a mini player, a transcript and chapter panel, per-story ▶, and Media Session controls. Auto, Light and Dark themes; web app manifest and icons; `feeds/reading.xml`.
-- Site Worker: one token per listener (`PODCAST_TOKENS`, a JSON object of name to token; `PODCAST_TOKEN` still works). Stored feeds are templates filled in per request; there is no gated feed.
+- Site Worker: one token per listener (`PODCAST_TOKENS`, a JSON object of name to token; `PODCAST_TOKEN` still works). Stored feeds are templates filled in per request and served as `private, no-cache`; there is no gated feed.
+- Once every listener has their own entry, delete the old shared secret with `wrangler secret delete PODCAST_TOKEN`: while it is set, anyone holding it is still admitted.
 - Preview without Cloudflare: `NEWSROOM_EXPORT_DIR=<dir> pnpm export:edition <date>`, then `pnpm preview:site <dir>`. The export CLI opens the secrets file only for a real upload.
 - Checked in headless browsers with the Worker's own headers and synthetic episodes: 396 combinations of size, theme, language and JavaScript on or off with no layout problems and AA contrast; 51 of 51 player checks in Chromium, 50 in WebKit (its one flag is WebKit's own same-origin `blob:` media request). On a 375×812 phone, the Listen card is 72 px and four headlines are fully visible *(verified, 2026-11-29)*.
-- **Not met:** the 60 KB page budget. A real bilingual edition of 19 stories with an episode is about 80 KB uncompressed, about 25 KB gzipped. Meeting 60 KB means putting each language on its own page.
+- **Not met:** the 60 KB page budget. A real bilingual edition of 19 stories with an episode is about 80 KB uncompressed, about 25 KB gzipped. Meeting 60 KB means putting each language on its own page. **Owner decision, still open:** accept about 80 KB, or split the pages.
 - **Not verified:** real phones and tablets, the installed app and its Access login, lock-screen controls, Lighthouse, a real feed reader, real R2 and Access.
 - After the merge, run `pnpm export:edition <date>` for each past date to restyle old pages.
 

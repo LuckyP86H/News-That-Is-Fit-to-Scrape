@@ -296,7 +296,7 @@ describe('podcast token routes (/pub/)', () => {
     const res = await handler(req(`/pub/${PODCAST_TOKEN}/feeds/reading.xml`), env(seededBucket()));
     expect(res.status).toBe(200);
     expect(await res.text()).toBe('<rss/>');
-    expect(res.headers.get('Cache-Control')).toBe('no-cache');
+    expect(res.headers.get('Cache-Control')).toBe('private, no-cache');
   });
 
   test('200 on /pub/<token>/audio/... with the right token, immutable cache', async () => {
@@ -518,7 +518,7 @@ describe('listener tokens and feeds (design Section 5.5)', () => {
       expect(text).toBe(filled(inFeed));
       expect(res.headers.get('Content-Length')).toBe(String(Buffer.byteLength(text)));
       expect(res.headers.get('Content-Type')).toBe('application/rss+xml');
-      expect(res.headers.get('Cache-Control')).toBe('no-cache');
+      expect(res.headers.get('Cache-Control')).toBe('private, no-cache');
       expect(res.headers.get('Content-Security-Policy')).toContain("default-src 'self'");
     }
   });
@@ -546,6 +546,7 @@ describe('listener tokens and feeds (design Section 5.5)', () => {
     for (const value of [paul, `W/${paul}`, `"old", ${paul}`]) {
       const res = await get('paul-fake-token', { headers: { 'If-None-Match': value } });
       expect(res.status).toBe(304);
+      expect(res.headers.get('Cache-Control')).toBe('private, no-cache');
       expect(res.headers.get('ETag')).toBe(paul);
       expect(await res.text()).toBe('');
     }
@@ -622,6 +623,63 @@ describe('listener tokens and feeds (design Section 5.5)', () => {
     const headers = { 'Cf-Access-Jwt-Assertion': await accessJwt() };
     for (const path of ['/feeds/reading.xml', '/feeds/podcast-en.xml', '/feeds', '/%66eeds/reading.xml']) {
       expect((await handler(req(path, { headers }), feedEnv())).status).toBe(404);
+    }
+  });
+});
+
+describe('token route paths', () => {
+  /** The URL exactly as workerd delivers it: Node's Request would normalize some of these first. */
+  const rawGet = (path: string, e: SiteEnv) =>
+    handler({ url: `https://site.example${path}`, method: 'GET', headers: new Headers() } as unknown as Request, e);
+
+  test('a token containing a slash works when sent encoded, and only whole', async () => {
+    const e = env(seededBucket(), { PODCAST_TOKENS: JSON.stringify({ a: 'left/right' }) });
+    expect((await rawGet('/pub/left%2Fright/audio/2026-11-27.mp3', e)).status).toBe(200);
+    const feed = await rawGet('/pub/left%2Fright/feeds/reading.xml', e);
+    expect(feed.status).toBe(200);
+    expect((await rawGet('/pub/left/right/audio/2026-11-27.mp3', e)).status).toBe(404);
+    expect((await rawGet('/pub/left/audio/2026-11-27.mp3', e)).status).toBe(404);
+  });
+
+  test('traversal and malformed shapes reach nothing outside feeds/ and audio/', async () => {
+    const e = env(seededBucket());
+    const t = PODCAST_TOKEN;
+    for (const path of [
+      `/pub/${t}/audio/%2e%2e/index.html`,
+      `/pub/${t}/audio/..%2Findex.html`,
+      `/pub/${t}/feeds/%2E%2E%2Feditions%2F2026-11-27.json`,
+      `/pub/${t}/%2e%2e/index.html`,
+      `/pub/${t}%2Faudio%2F2026-11-27.mp3`,
+      `/pub%2F${t}/audio/2026-11-27.mp3`,
+      `/pub//${t}/audio/2026-11-27.mp3`,
+      `/pub/${t}//audio/2026-11-27.mp3`,
+      `/pub/${t}/editions/2026-11-27.json`,
+      `/pub/${t}/audio/`,
+      `/pub/${t}/feeds`,
+      `/pub/${t}`,
+      '/pub/%E0%A4%A/audio/a.mp3',
+    ]) {
+      expect((await rawGet(path, e)).status, path).toBe(404);
+    }
+  });
+});
+
+describe('cache headers by kind of key', () => {
+  test('only hashed assets and MP3s are immutable', async () => {
+    const headers = { 'Cf-Access-Jwt-Assertion': await accessJwt() };
+    const forever = 'public, max-age=31536000, immutable';
+    for (const [path, expected] of [
+      ['/', 'no-cache'],
+      ['/editions/2026-11-27/', 'no-cache'],
+      ['/editions/2026-11-27.json', 'no-cache'],
+      ['/pub/static/robots.txt', 'no-cache'],
+      ['/assets/app-abc123.js', forever],
+      ['/audio/2026-11-27.mp3', forever],
+      [`/pub/${PODCAST_TOKEN}/feeds/reading.xml`, 'private, no-cache'],
+    ] as const) {
+      const res = await handler(req(path, { headers }), env(seededBucket()));
+      expect(res.status, path).toBe(200);
+      expect(res.headers.get('Cache-Control'), path).toBe(expected);
     }
   });
 });

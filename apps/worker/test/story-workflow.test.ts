@@ -2,7 +2,8 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SOURCES } from '@newsroom/core';
-import { schema } from '@newsroom/core/db';
+import { getEditionStories, schema } from '@newsroom/core/db';
+import { ApplicationFailure } from '@temporalio/activity';
 import { TestWorkflowEnvironment } from '@temporalio/testing';
 import { Worker } from '@temporalio/worker';
 import { MockLanguageModelV4 } from 'ai/test';
@@ -37,7 +38,11 @@ afterAll(async () => {
 
 const WORKFLOWS_PATH = fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url));
 
-async function runEdition(deps: ActivityDeps, workflowId: string): Promise<DailyEditionResult> {
+async function runEdition(
+  deps: ActivityDeps,
+  workflowId: string,
+  overrides: Partial<ReturnType<typeof createActivities>> = {},
+): Promise<DailyEditionResult> {
   const {
     summarizeStory,
     checkSummary,
@@ -45,7 +50,7 @@ async function runEdition(deps: ActivityDeps, workflowId: string): Promise<Daily
     checkHackerNewsArticle,
     checkVocabulary,
     ...newsroomActivities
-  } = createActivities(deps);
+  } = { ...createActivities(deps), ...overrides };
   const newsroom = await Worker.create({
     connection: env.nativeConnection,
     taskQueue: 'newsroom',
@@ -258,5 +263,20 @@ describe('storyWorkflow self-check (Step 8)', () => {
     const rows = deps.db.select().from(schema.vocabularyVerdicts).all();
     expect(rows).toHaveLength(9);
     expect(rows.every((r) => r.status === 'unchecked')).toBe(true);
+  });
+
+  test('a vocabulary check that fails before recording anything publishes no card', async () => {
+    const deps = testDeps({ fetch: vergeOnlyFetch() });
+
+    const result = await runEdition(deps, 'story-workflow-test-vocabulary-unseeded', {
+      checkVocabulary: async () => {
+        throw ApplicationFailure.nonRetryable('failed before any verdict row', 'SeedingFailed');
+      },
+    });
+
+    expect(result.storyCount).toBe(3);
+    expect(result.droppedVocabulary).toHaveLength(3);
+    expect(deps.db.select().from(schema.vocabularyVerdicts).all()).toEqual([]);
+    expect(getEditionStories(deps.db, '2026-11-22').flatMap((s) => s.vocabulary)).toEqual([]);
   });
 });

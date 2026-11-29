@@ -7,6 +7,17 @@ import { defineQuery, defineSignal, defineUpdate } from '@temporalio/workflow';
 import type { EditionStage } from './edition.ts';
 import type { DroppedVocabulary } from './vocabulary.ts';
 
+/** How long one hosted model attempt may take before the chain moves to the next model. */
+export const HOSTED_MODEL_TIMEOUT_MS = 90_000;
+/** Time kept for the local model at the end of a chain, including loading it. */
+export const LOCAL_MODEL_BUDGET_MS = 5 * 60_000;
+/**
+ * Start-to-close timeout of the model activities. It has to cover the worst
+ * case of one attempt: every hosted model of a chain timing out, then the local
+ * model. Room for two hosted models; a test holds config/newsroom.json to it.
+ */
+export const LLM_ACTIVITY_TIMEOUT_MS = 2 * HOSTED_MODEL_TIMEOUT_MS + LOCAL_MODEL_BUDGET_MS;
+
 /** Whether an edition waits for a human decision before publishing. */
 export type ApprovalMode = 'required' | 'auto';
 

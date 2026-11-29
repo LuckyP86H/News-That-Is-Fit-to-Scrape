@@ -7,6 +7,7 @@ import {
   DEFAULT_APPROVAL_TIMEOUT,
   type DroppedVocabulary,
   type EditionProgress,
+  LLM_ACTIVITY_TIMEOUT_MS,
   type NewsDeskInput,
   type NewsDeskState,
   newsDeskQuery,
@@ -105,8 +106,8 @@ const llm = proxyActivities<
   Pick<Activities, 'summarizeStory' | 'checkSummary' | 'discardSummary' | 'checkHackerNewsArticle' | 'checkVocabulary'>
 >({
   taskQueue: 'llm',
-  // About 3x the per-story time measured in Step 0 (plan Section 4.4); heartbeats prove liveness meanwhile.
-  startToCloseTimeout: '5 minutes',
+  // Covers the slowest model chain (see the constant); heartbeats prove liveness meanwhile.
+  startToCloseTimeout: LLM_ACTIVITY_TIMEOUT_MS,
   heartbeatTimeout: '30 seconds',
   scheduleToCloseTimeout: '60 minutes',
   retry: { maximumAttempts: 3 },
