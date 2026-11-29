@@ -101,6 +101,14 @@ const SOURCE_MATERIAL_PATTERNS: readonly RegExp[] = [
   /摘录/,
   /正文/,
   /没有任何(?:文本|文字|内容)/,
+  // Attribution filler, seen on 2026-11-27: it narrates the sources instead of
+  // naming the publication or just stating the news.
+  /\baccording to the (?:source|article title|title|headline)\b/i,
+  /\bas stated in the (?:article )?(?:title|headline)\b/i,
+  /\bthe (?:source|headline) (?:states|mentions|provides|indicates|does not)\b/i,
+  /\bno (?:further|specific|factual) (?:details|facts|information)\b/i,
+  /据(?:来源|该摘要|标题所示|文章标题)/,
+  /来源(?:仅|称|文本|未|提供)/,
 ];
 
 /**
@@ -114,8 +122,17 @@ export function sourceMaterialProblems(summary: {
   summaryEn: string;
   headlineZh: string;
   summaryZh: string;
+  whyEn?: string;
+  whyZh?: string;
 }): string[] {
-  const text = [summary.headlineEn, summary.summaryEn, summary.headlineZh, summary.summaryZh].join('\n');
+  const text = [
+    summary.headlineEn,
+    summary.summaryEn,
+    summary.headlineZh,
+    summary.summaryZh,
+    summary.whyEn ?? '',
+    summary.whyZh ?? '',
+  ].join('\n');
   const hits = new Set<string>();
   for (const pattern of SOURCE_MATERIAL_PATTERNS) {
     const match = pattern.exec(text);

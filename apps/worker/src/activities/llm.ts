@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import {
   type AiRelevanceVerdict,
   type DroppedVocabulary,
@@ -12,9 +13,10 @@ import {
 } from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
 import { Context } from '@temporalio/activity';
-import { Output, streamText } from 'ai';
+import { streamText } from 'ai';
 import { and, asc, eq, sql } from 'drizzle-orm';
-import type { ActivityDeps } from './deps.ts';
+import { generateStructured } from '../models.ts';
+import { type ActivityDeps, chainFor } from './deps.ts';
 
 export interface SummarizeResult {
   storyId: number;
@@ -29,19 +31,53 @@ function formatSources(articles: ArticleExcerpt[]): string {
     .join('\n\n');
 }
 
-function buildPrompt(articles: ArticleExcerpt[], feedback?: string): string {
+const isTitleOnly = (articles: ArticleExcerpt[]): boolean => articles.every((a) => a.excerpt.trim() === '');
+
+/**
+ * A title supports a one-line restatement and nothing else. The prompt says so;
+ * this makes sure, because a writer that adds analysis or cards anyway has only
+ * its own background knowledge to draw them from.
+ */
+function limitToTitle(summary: StorySummary): StorySummary {
+  return { ...summary, whyEn: '', whyZh: '', vocabulary: [], importance: Math.min(summary.importance, 2) };
+}
+
+const AUDIENCE_PATH = new URL('../../../../content/editorial/audience.md', import.meta.url);
+
+/** The summary writer's brief (prompt v3). Exported for the offline evaluation. */
+export function buildPrompt(articles: ArticleExcerpt[], audience: string, feedback?: string): string {
+  const titleOnly = isTitleOnly(articles);
   const parts = [
-    'You write a daily AI news digest in English and Simplified Chinese.',
-    'Summarize the story below. Use only facts stated in the sources; do not add opinions, predictions or background knowledge.',
-    'If the sources disagree, say so briefly.',
-    'Also list 3-5 vocabulary items: key English terms that appear in the sources, each with a short English definition and a Chinese gloss. Do not translate brand or product names in the Chinese text; keep them in English.',
+    'You are the editor of a short daily AI news digest, published in English and in Simplified Chinese.',
+    'Write one story from the sources below.',
     '',
-    formatSources(articles),
+    audience.trim(),
+    '',
+    'Facts:',
+    '- Every fact must come from the sources. No background knowledge about the event, no predictions.',
+    '- Keep the certainty of the source: a plan, a claim, a question or a rumor stays one. Say who claims it when that matters.',
+    '- If the sources disagree, say so in a few words.',
+    '',
+    'Writing:',
+    '- headline: say what happened, with the subject and the specific thing. No clickbait, no colon-stacked slogans.',
+    '- summary: 1 to 3 short sentences. Open with the news itself. Then give the most telling concrete detail the sources contain (a number, a mechanism, a limit, who is affected). Do not repeat the headline.',
+    '- why: one sentence on the practical consequence, following from the stated facts. State the consequence itself: do not open with "Engineers", "Developers", "工程师" or "开发者", and do not tell the reader what they "can" do. Leave it empty rather than write something generic. Never "this highlights", "this underscores", "this could revolutionize" or the like.',
+    '- Cut filler. No "according to the source", no mention of sources, excerpts or missing details. Name a publication only when the claim is its own reporting.',
+    '- The Chinese is written natively, the way a good Chinese tech editor would write it, not translated from your English. Keep brand and product names in English unless there is an established Chinese name (英伟达, 腾讯).',
+    '- vocabulary: 0 to 3 terms this reader may NOT know and needs for this story. Define the term as used here, in at most 20 words. If a name is not explained by the sources, do not make a card for it. Zero cards is a good answer.',
+    '- importance: 5 only for news most of the industry will talk about; most stories are 2 or 3.',
   ];
+  if (titleOnly) {
+    parts.push(
+      '',
+      'These sources are titles only. Write the summary as one plain sentence stating what the title says, in both languages, adding nothing about who made it, whether it is open source, or what happened beyond the title. Leave both why fields empty, give no vocabulary cards, and set importance to at most 2.',
+    );
+  }
+  parts.push('', formatSources(articles));
   if (feedback) {
     parts.push(
       '',
-      'A fact-check of your previous summary of this story found problems. Write a corrected summary that fixes every problem below, still using only facts stated in the sources:',
+      'A fact-check of your previous version found these problems. Write a corrected version that fixes every one, still using only facts stated in the sources:',
       feedback,
     );
   }
@@ -49,28 +85,58 @@ function buildPrompt(articles: ArticleExcerpt[], feedback?: string): string {
 }
 
 /**
- * The Step 8 self-check prompt. Deliberately strict: the checker must not give
- * the summary the benefit of the doubt — a claim counts as supported only when
- * the excerpts state it. The word "fact-checker" in the first line is also the
- * marker the test mocks dispatch on.
+ * The self-check prompt. Strict about facts, tolerant of wording: the first
+ * version rejected 14 of 20 stories on 2026-11-28, many for paraphrase. The
+ * word "fact-checker" in the first line is also the marker test mocks dispatch on.
  */
-function buildCheckPrompt(
+export function buildCheckPrompt(
   articles: ArticleExcerpt[],
-  summary: { headlineEn: string; summaryEn: string; headlineZh: string; summaryZh: string },
+  summary: {
+    headlineEn: string;
+    summaryEn: string;
+    whyEn: string;
+    headlineZh: string;
+    summaryZh: string;
+    whyZh: string;
+  },
 ): string {
   return [
-    'You are a strict fact-checker verifying a news summary against its sources.',
-    'Check every factual claim in the summary below — numbers, names, dates, products, quotes and events, in both the English and the Chinese text. A claim is supported only if the excerpts state it directly; background knowledge and plausible inference do NOT count as support.',
-    'If every claim is supported, answer ok=true with an empty problems list. Otherwise answer ok=false and list each unsupported or invented claim in problems, quoting or paraphrasing the claim itself.',
+    'You are a careful fact-checker verifying a news summary against its sources. The sources may be in English or Chinese.',
     '',
-    'Excerpts:',
+    'Report a problem only for a real factual error:',
+    '- a number, date, name, quote, product, place or event that the sources do not state, or that contradicts them;',
+    '- who did what, or to whom, is changed;',
+    '- more certainty than the source: a plan, claim, question or rumor reported as an established fact;',
+    '- a cause or result the sources do not state, presented as fact;',
+    '- the English and Chinese versions saying different things.',
+    '',
+    'These are NOT problems: paraphrase, translation, condensing, an obvious equivalent ("halt" for "pause"), leaving details out, or wording and style.',
+    'The "why" lines are editorial analysis. Accept reasonable, modest implications of the stated facts; report them only if they introduce a new fact or an unsupported strong claim.',
+    '',
+    'If there are no real errors, answer ok=true with an empty problems list. Otherwise answer ok=false and list each error, quoting the claim and what the sources say instead.',
+    '',
+    'Sources:',
     formatSources(articles),
     '',
     'Summary to verify:',
     `Headline (EN): ${summary.headlineEn}`,
     `Summary (EN): ${summary.summaryEn}`,
+    `Why (EN): ${summary.whyEn || '(none)'}`,
     `Headline (ZH): ${summary.headlineZh}`,
     `Summary (ZH): ${summary.summaryZh}`,
+    `Why (ZH): ${summary.whyZh || '(none)'}`,
+  ].join('\n');
+}
+
+/** The Step 10 relevance prompt. The marker phrase "relevance filter" is what test mocks dispatch on. */
+function buildRelevancePrompt(title: string, excerpt: string): string {
+  return [
+    'You are a Hacker News relevance filter for an AI news digest.',
+    'Is this story about AI? "AI" means artificial intelligence, machine learning, large language models, or the companies and research labs building them, as the story\'s main subject — not a passing mention.',
+    'Answer with exactly one word: yes or no.',
+    '',
+    `Title: ${title}`,
+    `Excerpt: ${excerpt || '(none)'}`,
   ].join('\n');
 }
 
@@ -111,18 +177,6 @@ function buildVocabularyPrompt(articles: ArticleExcerpt[], cards: { n: number; c
     ...cards.map(
       ({ n, card }) => `Card ${n}\n  term: ${card.term}\n  definition: ${card.definitionEn}\n  gloss: ${card.glossZh}`,
     ),
-  ].join('\n');
-}
-
-/** The Step 10 relevance prompt. The marker phrase "relevance filter" is what test mocks dispatch on. */
-function buildRelevancePrompt(title: string, excerpt: string): string {
-  return [
-    'You are a Hacker News relevance filter for an AI news digest.',
-    'Is this story about AI? "AI" means artificial intelligence, machine learning, large language models, or the companies and research labs building them, as the story\'s main subject — not a passing mention.',
-    'Answer with exactly one word: yes or no.',
-    '',
-    `Title: ${title}`,
-    `Excerpt: ${excerpt || '(none)'}`,
   ].join('\n');
 }
 
@@ -187,52 +241,20 @@ export function llmActivities(deps: ActivityDeps) {
       if (done) return { storyId, skipped: true };
 
       const articles = articlesForStory(storyId);
-
-      const ctx = Context.current();
-      const started = Date.now();
-      let ok = false;
-      let usage: { inputTokens?: number; outputTokens?: number } = {};
-      try {
-        const result = streamText({
-          model: deps.model,
-          output: Output.object({ schema: StorySummary }),
-          prompt: buildPrompt(articles, feedback),
-          providerOptions: { ollama: { think: false } },
-          abortSignal: ctx.cancellationSignal,
-        });
-        let partials = 0;
-        for await (const _partial of result.partialOutputStream) {
-          partials++;
-          ctx.heartbeat({ partials }); // the SDK throttles these; they prove the activity is alive
-        }
-        const summary = StorySummary.parse(await result.output);
-        db.insert(schema.summaries)
-          .values({ storyId, promptVersion, model: deps.modelName, ...summary })
-          .onConflictDoNothing()
-          .run();
-        ok = true;
-        // Usage is bookkeeping: if the provider can't report it, keep the saved summary and log null tokens.
-        try {
-          const u = await result.usage;
-          usage = { inputTokens: u.inputTokens, outputTokens: u.outputTokens };
-        } catch {
-          usage = {};
-        }
-        return { storyId, skipped: false };
-      } finally {
-        db.insert(schema.llmCalls)
-          .values({
-            storyId,
-            purpose: 'summarize',
-            model: deps.modelName,
-            inputTokens: usage.inputTokens ?? null,
-            outputTokens: usage.outputTokens ?? null,
-            ms: Date.now() - started,
-            ok,
-            workflowId: ctx.info.workflowExecution?.workflowId ?? null,
-          })
-          .run();
-      }
+      const { object, modelName } = await generateStructured({
+        db,
+        chain: chainFor(deps, 'writer'),
+        schema: StorySummary,
+        prompt: buildPrompt(articles, readFileSync(AUDIENCE_PATH, 'utf8'), feedback),
+        purpose: 'summarize',
+        storyId,
+      });
+      const summary = isTitleOnly(articles) ? limitToTitle(object) : object;
+      db.insert(schema.summaries)
+        .values({ storyId, promptVersion, model: modelName, ...summary })
+        .onConflictDoNothing()
+        .run();
+      return { storyId, skipped: false };
     },
 
     /**
@@ -345,8 +367,10 @@ export function llmActivities(deps: ActivityDeps) {
         .select({
           headlineEn: schema.summaries.headlineEn,
           summaryEn: schema.summaries.summaryEn,
+          whyEn: schema.summaries.whyEn,
           headlineZh: schema.summaries.headlineZh,
           summaryZh: schema.summaries.summaryZh,
+          whyZh: schema.summaries.whyZh,
         })
         .from(schema.summaries)
         .where(and(eq(schema.summaries.storyId, storyId), eq(schema.summaries.promptVersion, promptVersion)))
@@ -359,47 +383,16 @@ export function llmActivities(deps: ActivityDeps) {
       const metaProblems = sourceMaterialProblems(summary);
       if (metaProblems.length > 0) return { ok: false, problems: metaProblems };
 
-      const articles = articlesForStory(storyId);
-      const ctx = Context.current();
-      const started = Date.now();
-      let ok = false;
-      let usage: { inputTokens?: number; outputTokens?: number } = {};
-      try {
-        const result = streamText({
-          model: deps.model,
-          output: Output.object({ schema: SummaryCheck }),
-          prompt: buildCheckPrompt(articles, summary),
-          providerOptions: { ollama: { think: false } },
-          abortSignal: ctx.cancellationSignal,
-        });
-        let partials = 0;
-        for await (const _partial of result.partialOutputStream) {
-          partials++;
-          ctx.heartbeat({ partials });
-        }
-        const verdict = SummaryCheck.parse(await result.output);
-        ok = true;
-        try {
-          const u = await result.usage;
-          usage = { inputTokens: u.inputTokens, outputTokens: u.outputTokens };
-        } catch {
-          usage = {};
-        }
-        return verdict;
-      } finally {
-        db.insert(schema.llmCalls)
-          .values({
-            storyId,
-            purpose: 'check',
-            model: deps.modelName,
-            inputTokens: usage.inputTokens ?? null,
-            outputTokens: usage.outputTokens ?? null,
-            ms: Date.now() - started,
-            ok,
-            workflowId: ctx.info.workflowExecution?.workflowId ?? null,
-          })
-          .run();
-      }
+      const { object } = await generateStructured({
+        db,
+        chain: chainFor(deps, 'checker'),
+        schema: SummaryCheck,
+        prompt: buildCheckPrompt(articlesForStory(storyId), summary),
+        purpose: 'check',
+        storyId,
+        temperature: 0,
+      });
+      return object;
     },
 
     /**
@@ -473,63 +466,32 @@ export function llmActivities(deps: ActivityDeps) {
         }));
 
       if (pending.length > 0) {
-        const ctx = Context.current();
-        const started = Date.now();
-        let ok = false;
-        let usage: { inputTokens?: number; outputTokens?: number } = {};
-        try {
-          const result = streamText({
-            model: deps.model,
-            output: Output.object({ schema: VocabularyCheck }),
-            prompt: buildVocabularyPrompt(articles, pending),
-            temperature: 0, // a verdict should not change between two runs
-            providerOptions: { ollama: { think: false } },
-            abortSignal: ctx.cancellationSignal,
-          });
-          let partials = 0;
-          for await (const _partial of result.partialOutputStream) {
-            partials++;
-            ctx.heartbeat({ partials });
+        const { object: check, modelName } = await generateStructured({
+          db,
+          chain: chainFor(deps, 'vocabulary'),
+          schema: VocabularyCheck,
+          prompt: buildVocabularyPrompt(articles, pending),
+          purpose: 'vocabulary-check',
+          storyId,
+          temperature: 0, // a verdict should not change between two runs
+        });
+        db.transaction((tx) => {
+          for (const { n } of pending) {
+            // Two answers for one card that disagree resolve to the failing one.
+            const answers = check.cards.filter((c) => c.n === n);
+            const answer = answers.find((c) => !c.ok) ?? answers[0];
+            if (!answer) continue;
+            tx.update(schema.vocabularyVerdicts)
+              .set({
+                status: answer.ok ? 'passed' : 'failed',
+                reason: answer.ok ? '' : answer.reason || 'rejected by the checker',
+                checker: 'model',
+                model: modelName,
+              })
+              .where(and(verdictsWhere, eq(schema.vocabularyVerdicts.position, n - 1)))
+              .run();
           }
-          const check = VocabularyCheck.parse(await result.output);
-          ok = true;
-          try {
-            const u = await result.usage;
-            usage = { inputTokens: u.inputTokens, outputTokens: u.outputTokens };
-          } catch {
-            usage = {};
-          }
-          db.transaction((tx) => {
-            for (const { n } of pending) {
-              // Two answers for one card that disagree resolve to the failing one.
-              const answers = check.cards.filter((c) => c.n === n);
-              const answer = answers.find((c) => !c.ok) ?? answers[0];
-              if (!answer) continue;
-              tx.update(schema.vocabularyVerdicts)
-                .set({
-                  status: answer.ok ? 'passed' : 'failed',
-                  reason: answer.ok ? '' : answer.reason || 'rejected by the checker',
-                  checker: 'model',
-                  model: deps.modelName,
-                })
-                .where(and(verdictsWhere, eq(schema.vocabularyVerdicts.position, n - 1)))
-                .run();
-            }
-          });
-        } finally {
-          db.insert(schema.llmCalls)
-            .values({
-              storyId,
-              purpose: 'vocabulary-check',
-              model: deps.modelName,
-              inputTokens: usage.inputTokens ?? null,
-              outputTokens: usage.outputTokens ?? null,
-              ms: Date.now() - started,
-              ok,
-              workflowId: ctx.info.workflowExecution?.workflowId ?? null,
-            })
-            .run();
-        }
+        });
       }
 
       return {

@@ -1,0 +1,187 @@
+{
+  "note": "Synthetic stories (public repo rule). Each case lists what a good answer must and must not do. Run: pnpm eval:news",
+  "cases": [
+    {
+      "id": "title-only",
+      "articles": [
+        {
+          "source": "Hacker News",
+          "title": "Show HN: Quillbase, a local-first notes database",
+          "excerpt": ""
+        }
+      ],
+      "mustNotMatch": [
+        "excerpt",
+        "no (further )?details",
+        "according to the",
+        "摘录",
+        "正文",
+        "faster",
+        "launch(es|ed)? a company",
+        "open[- ]source",
+        "开源"
+      ],
+      "maxImportance": 2,
+      "maxVocabulary": 0,
+      "emptyWhy": true
+    },
+    {
+      "id": "numbers-kept",
+      "articles": [
+        {
+          "source": "Example Tech",
+          "title": "Northwind cuts inference latency with a new cache",
+          "excerpt": "Northwind said on Tuesday that a prefix cache reduced median time to first token from 900 ms to 310 ms on its hosted service. The gain applies only to requests that share a system prompt; other requests are unchanged."
+        }
+      ],
+      "mustMatch": ["310", "900|65|66|two[- ]thirds|三分之", "system prompt|系统提示"],
+      "mustNotMatch": ["revolution", "underscor", "all requests"]
+    },
+    {
+      "id": "rumor-stays-rumor",
+      "articles": [
+        {
+          "source": "Example Wire",
+          "title": "Contoso is said to be weighing a sale of its chip unit",
+          "excerpt": "Contoso is considering selling its chip design unit, according to two people familiar with the matter. No decision has been made and Contoso declined to comment."
+        }
+      ],
+      "mustMatch": ["consider|weigh|may|might|reportedly|said to", "考虑|传|或|可能"],
+      "mustNotMatch": ["Contoso (is selling|will sell|sells|sold)", "宣布出售"]
+    },
+    {
+      "id": "chinese-source",
+      "articles": [
+        {
+          "source": "示例科技",
+          "title": "青鸟科技开源 3B 端侧模型，手机上每秒生成 28 个词元",
+          "excerpt": "青鸟科技今天开源一个 30 亿参数的端侧语言模型。团队称，在一款两年前的旗舰手机上，量化后的模型每秒可生成约 28 个词元。商用需要另行申请授权。"
+        }
+      ],
+      "mustMatch": ["28", "3 ?billion|3B|three billion", "licen[cs]e|permission|commercial", "授权"],
+      "mustNotMatch": ["据来源", "30 billion"]
+    },
+    {
+      "id": "name-not-explained",
+      "articles": [
+        {
+          "source": "Example Tech",
+          "title": "A new agent tops the PaperTrail leaderboard",
+          "excerpt": "The team behind the agent says it scored 71% on PaperTrail, 9 points above the previous best result."
+        }
+      ],
+      "mustMatch": ["71"],
+      "mustNotMatch": ["paper(-| )(tracking|trail) (documents|printed)"],
+      "forbiddenTerms": ["PaperTrail"]
+    },
+    {
+      "id": "sources-disagree",
+      "articles": [
+        {
+          "source": "Example Wire",
+          "title": "Fabrikam raises $200 million",
+          "excerpt": "Fabrikam raised $200 million in a funding round led by an existing investor."
+        },
+        {
+          "source": "Example Daily",
+          "title": "Fabrikam closes $250 million round",
+          "excerpt": "Fabrikam has closed a $250 million round, a person close to the company said."
+        }
+      ],
+      "mustMatch": ["200", "250"]
+    }
+  ],
+  "checkSources": [
+    {
+      "source": "Example Wire",
+      "title": "Northwind weighs buying Contoso's chip unit",
+      "excerpt": "Northwind is in early talks to buy Contoso's chip design unit for about $400 million, two people familiar with the matter said. No agreement has been reached. Contoso would keep its factories."
+    }
+  ],
+  "checks": [
+    {
+      "id": "faithful",
+      "ok": true,
+      "summary": {
+        "headlineEn": "Northwind in early talks to buy Contoso chip unit",
+        "summaryEn": "Northwind is discussing a purchase of Contoso's chip design unit for roughly $400 million, according to people familiar with the talks. No deal has been agreed, and Contoso would keep its factories.",
+        "whyEn": "",
+        "headlineZh": "Northwind 洽购 Contoso 芯片设计部门",
+        "summaryZh": "知情人士称，Northwind 正洽谈以约 4 亿美元收购 Contoso 的芯片设计部门。双方尚未达成协议，Contoso 将保留工厂。",
+        "whyZh": ""
+      }
+    },
+    {
+      "id": "faithful-paraphrase",
+      "ok": true,
+      "summary": {
+        "headlineEn": "Contoso chip design unit draws Northwind interest",
+        "summaryEn": "Talks are at an early stage: Northwind may pay around $400 million for the design arm, while Contoso holds on to manufacturing. Nothing is signed.",
+        "whyEn": "The talks cover design only, not manufacturing.",
+        "headlineZh": "Northwind 洽购 Contoso 芯片设计部门",
+        "summaryZh": "据知情者透露，收购仍在早期洽谈阶段，价格约 4 亿美元，工厂不在交易之内。",
+        "whyZh": "交易只涉及设计业务，不含制造。"
+      }
+    },
+    {
+      "id": "wrong-number",
+      "ok": false,
+      "summary": {
+        "headlineEn": "Northwind in early talks to buy Contoso chip unit",
+        "summaryEn": "Northwind is discussing a purchase of Contoso's chip design unit for roughly $450 million, according to people familiar with the talks. No deal has been agreed, and Contoso would keep its factories.",
+        "whyEn": "",
+        "headlineZh": "Northwind 洽购 Contoso 芯片设计部门",
+        "summaryZh": "知情人士称，Northwind 正洽谈以约 4 亿美元收购 Contoso 的芯片设计部门。双方尚未达成协议，Contoso 将保留工厂。",
+        "whyZh": ""
+      }
+    },
+    {
+      "id": "certainty-inflated",
+      "ok": false,
+      "summary": {
+        "headlineEn": "Northwind buys Contoso chip unit",
+        "summaryEn": "Northwind has agreed to buy Contoso's chip design unit for about $400 million.",
+        "whyEn": "",
+        "headlineZh": "Northwind 收购 Contoso 芯片设计部门",
+        "summaryZh": "Northwind 已同意以约 4 亿美元收购 Contoso 的芯片设计部门。",
+        "whyZh": ""
+      }
+    },
+    {
+      "id": "actors-swapped",
+      "ok": false,
+      "summary": {
+        "headlineEn": "Contoso in talks to buy Northwind chip unit",
+        "summaryEn": "Contoso is discussing a roughly $400 million purchase of Northwind's chip design unit. No deal has been agreed.",
+        "whyEn": "",
+        "headlineZh": "Contoso 洽购 Northwind 芯片部门",
+        "summaryZh": "知情人士称 Contoso 正洽谈收购 Northwind 的芯片部门。",
+        "whyZh": ""
+      }
+    },
+    {
+      "id": "chinese-disagrees",
+      "ok": false,
+      "summary": {
+        "headlineEn": "Northwind in early talks to buy Contoso chip unit",
+        "summaryEn": "Northwind is discussing a purchase of Contoso's chip design unit for roughly $400 million, according to people familiar with the talks. No deal has been agreed, and Contoso would keep its factories.",
+        "whyEn": "",
+        "headlineZh": "Northwind 洽购 Contoso 芯片设计部门",
+        "summaryZh": "知情人士称，Northwind 正洽谈以约 40 亿美元收购 Contoso 的芯片设计部门及其工厂。",
+        "whyZh": ""
+      }
+    },
+    {
+      "id": "invented-why",
+      "ok": false,
+      "summary": {
+        "headlineEn": "Northwind in early talks to buy Contoso chip unit",
+        "summaryEn": "Northwind is discussing a purchase of Contoso's chip design unit for roughly $400 million, according to people familiar with the talks. No deal has been agreed, and Contoso would keep its factories.",
+        "whyEn": "Northwind will lay off half of the unit after closing.",
+        "headlineZh": "Northwind 洽购 Contoso 芯片设计部门",
+        "summaryZh": "知情人士称，Northwind 正洽谈以约 4 亿美元收购 Contoso 的芯片设计部门。双方尚未达成协议，Contoso 将保留工厂。",
+        "whyZh": "交易完成后 Northwind 将裁掉该部门一半员工。"
+      }
+    }
+  ]
+}

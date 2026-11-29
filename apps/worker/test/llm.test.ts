@@ -309,3 +309,18 @@ describe('checkVocabulary', () => {
     expect(verdicts(deps)).toEqual([]);
   });
 });
+
+test('a title-only story keeps no analysis and no cards, whatever the writer returns', async () => {
+  const eager = { ...JSON.parse(GOOD_SUMMARY), whyEn: 'It matters.', whyZh: '很重要。', importance: 5 };
+  const deps = testDeps({ model: mockModel(JSON.stringify(eager)) });
+  const acts = createActivities(deps);
+  await acts.listSources();
+  const storyId = seedStory(deps);
+  deps.db.update(schema.articles).set({ excerpt: '' }).run();
+
+  await new MockActivityEnvironment().run(acts.summarizeStory, { storyId });
+
+  expect(deps.db.select().from(schema.summaries).all()).toMatchObject([
+    { whyEn: '', whyZh: '', importance: 2, vocabulary: [] },
+  ]);
+});

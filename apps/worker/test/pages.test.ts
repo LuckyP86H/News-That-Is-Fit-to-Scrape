@@ -33,7 +33,7 @@ function routedFetch(routes: Record<string, (init?: RequestInit) => Response | P
 }
 
 describe('extractExcerpt', () => {
-  test('extracts the article body, without navigation, scripts or footer, capped at 600 chars', () => {
+  test('extracts the article body, without navigation, scripts or footer, capped', () => {
     const r = extractExcerpt(page('article'), 'https://news.example.com/a');
     expect(r.outcome).toBe('enriched');
     if (r.outcome !== 'enriched') return;

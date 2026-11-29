@@ -274,6 +274,39 @@ Step 7 (Temporal Cloud) stays unexecuted unless the owner gives an explicit go-a
 
 ---
 
+### 0.7 Overhaul in progress (started 2026-11-29)
+
+The owner asked for an overhaul of content, reading and listening after Step 12. It follows the design's Section 9 phases: **Phase 1** = P1 and news quality at the source, **Phase 2** = P3 (Step 13, revised), **Phase 3** = P4 (Steps 14–15, revised). Everything below is on local branches, **not pushed and not merged**.
+
+| Phase | Branch | State on 2026-11-29 |
+|---|---|---|
+| 1a Vocabulary self-check (P1) | `feature/p1-vocab-check` | Done and committed |
+| 1b News quality, plus shared contracts | `feature/p1-content-quality` (on top of 1a) | Done and committed |
+| 2 Reading and listening app | `feature/p2-reading-app` | Paused, WIP commit; see `HANDOFF.md` in its worktree |
+| 3 Two-host podcast | `feature/p3-podcast` | Paused, WIP commit; see `HANDOFF.md` in its worktree |
+
+**Phase 1a results** (P1, the vocabulary half of the self-check).
+
+- New activity `checkVocabulary` on the `llm` queue, behind `patched('vocabulary-check')` in `storyWorkflow`. Deterministic rules first, then the local model. Verdicts are stored in `vocabulary_verdicts` (`passed`, `failed`, `unchecked`); only passed cards are published; no card or checker failure can fail a story. Drops appear in the result, `edition:report` and the console.
+- **ClickBench:** the stored source (a 量子位 title and one line) says only that results beat the best public ClickBench scores. The right meaning was not derivable, so dropping the card is the honest outcome. It is caught.
+- Dry run on 2026-11-27, local `newsroom-qwen`, read-only database copy, 60 cards, judged by the implementing agent: 13 caught errors, 3 false positives, 43 clean, 1 missed. In-sample: the prompt was adjusted twice against this edition *(verified; labels are judgment)*.
+- Effects on `edition:report`: runs from before the patch say "Dropped vocabulary: not recorded"; a story can publish with no cards; editions take about 20 s longer per story on the local model *(estimate from the dry run)*.
+
+**Phase 1b results** (beyond the P1 brief, from the owner's overhaul request).
+
+- Prompt `v3`: a reader profile (`content/editorial/audience.md`), a "why it matters" line, category, importance, 0–3 vocabulary cards, native Chinese. Title-only stories get one plain sentence and nothing else.
+- The fact check rejects factual errors, not paraphrase. Page excerpts keep up to 2,000 characters, for feed excerpts under 500.
+- Model roles with fallback chains (`config/newsroom.json`): Gemini Flash-Lite writes and checks, the local model is the fallback, and the vocabulary check stays local. **This supersedes the design's Decision 9 clause "the local model keeps the summaries" and Phase Four's "hosted-LLM quality: not used".** `NEWSROOM_LOCAL_ONLY=1` restores local-only.
+- Older `v2` editions still render: the newest summary version per story is used.
+- Dry run on the stored 2026-11-28 stories with re-fetched excerpts: 20 of 20 published with the final models, against 6 of 20 in the real run *(verified)*. Not an identical comparison: the real run predates page excerpts.
+- `pnpm eval:news` runs six synthetic writing cases and seven checker cases; with the final models both sets pass (6 of 6, 7 of 7) *(verified, one run)*.
+- A live edition on a separate Temporal server (port 7244, export to a local folder) published 19 of 20 stories in about 6 minutes, with 18 vocabulary cards passed, 4 failed and 1 unchecked, and its history replays against this code *(verified)*.
+- Known limit: the local vocabulary checker still rejects some correct definitions of named things, as the strict source rule requires, and a few of its stated reasons are incoherent.
+
+**Open for the owner.** Whether the Google key is on the free or a paid tier is unconfirmed (check AI Studio). The listening audition (P0) still gates enabling any podcast language.
+
+---
+
 ## 1. The project in one page
 
 **What you build.** A "newsroom" that runs every morning:

@@ -436,6 +436,10 @@ Meanwhile the existing gates run on their own track: tomorrow's second unattende
 
 ---
 
+**P1 update (2026-11-29):** the vocabulary check and the article-text fetch are built. The overhaul also moved summary writing and checking to Gemini Flash-Lite with the local model as fallback, superseding "the local model keeps writing the daily summaries" (Section 0 and Decision 9). Results: `plan.md` Section 0.7.
+
+---
+
 ## 10. Decisions for the owner, and what this replaces
 
 | # | Decision | Recommendation |
