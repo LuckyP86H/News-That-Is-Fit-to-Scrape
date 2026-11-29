@@ -16,15 +16,10 @@ function summaryWithVocabulary(count: number) {
 }
 
 describe('StorySummary vocabulary bounds', () => {
-  test('rejects fewer than 3 vocabulary items', () => {
-    expect(StorySummary.safeParse(summaryWithVocabulary(2)).success).toBe(false);
-    expect(() => StorySummary.parse(summaryWithVocabulary(2))).toThrow();
-    expect(StorySummary.safeParse(summaryWithVocabulary(0)).success).toBe(false);
-  });
-
-  test('accepts 3, 4 and 5 vocabulary items', () => {
-    for (const count of [3, 4, 5]) {
-      expect(StorySummary.safeParse(summaryWithVocabulary(count)).success).toBe(true);
+  // Prompt v3: a story with nothing worth explaining carries no card, so the
+  // writer is never pushed to pad the list.
+  test('accepts 0 to 5 vocabulary items', () => {
+    for (const count of [0, 1, 3, 5]) {
       expect(StorySummary.parse(summaryWithVocabulary(count)).vocabulary).toHaveLength(count);
     }
   });

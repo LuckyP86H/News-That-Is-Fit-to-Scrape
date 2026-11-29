@@ -2,9 +2,9 @@
 // console reads; the database is in WAL mode for exactly this (see @newsroom/core/db).
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PROMPT_VERSION, type RenderedStory } from '@newsroom/core';
+import type { RenderedStory } from '@newsroom/core';
 import { DATA_DIR, type Db, getEditionStories, openDb, schema } from '@newsroom/core/db';
-import { and, asc, desc, eq } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 
 // One connection per server process (also survives dev-server module reloads).
 const globalForDb = globalThis as typeof globalThis & { newsroomDb?: Db };
@@ -53,16 +53,9 @@ export interface EditionStoryRef {
  * button needs the ID to start `deepDiveWorkflow` for that story).
  */
 export function listEditionStoryRefs(date: string): EditionStoryRef[] {
-  return db()
-    .select({ storyId: schema.stories.id, headlineEn: schema.summaries.headlineEn })
-    .from(schema.stories)
-    .innerJoin(
-      schema.summaries,
-      and(eq(schema.summaries.storyId, schema.stories.id), eq(schema.summaries.promptVersion, PROMPT_VERSION)),
-    )
-    .where(eq(schema.stories.editionDate, date))
-    .orderBy(asc(schema.stories.id))
-    .all();
+  return getEditionStories(db(), date).flatMap((s) =>
+    s.storyId === undefined ? [] : [{ storyId: s.storyId, headlineEn: s.headlineEn }],
+  );
 }
 
 /** A finished deep dive's stored briefing (Step 10), or null when none exists for the story. */

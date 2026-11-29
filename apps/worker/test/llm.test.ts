@@ -29,6 +29,24 @@ function seedStory(deps: ReturnType<typeof testDeps>): number {
 }
 
 describe('summarizeStory', () => {
+  test('stores at most three vocabulary cards, however many the writer sends', async () => {
+    const vocabulary = ['a', 'b', 'c', 'd', 'e'].map((term) => ({ term, definitionEn: 'A thing', glossZh: '事物' }));
+    const deps = testDeps({ model: mockModel(JSON.stringify({ ...JSON.parse(GOOD_SUMMARY), vocabulary })) });
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const storyId = seedStory(deps);
+
+    await new MockActivityEnvironment().run(acts.summarizeStory, { storyId });
+
+    expect(
+      deps.db
+        .select()
+        .from(schema.summaries)
+        .all()[0]
+        ?.vocabulary.map((v) => v.term),
+    ).toEqual(['a', 'b', 'c']);
+  });
+
   test('streams a schema-valid summary, heartbeats, records the call, and skips on a second run', async () => {
     const deps = testDeps();
     const acts = createActivities(deps);
@@ -414,4 +432,19 @@ describe('checkVocabulary', () => {
     await env.run(acts.discardSummary, { storyId });
     expect(verdicts(deps)).toEqual([]);
   });
+});
+
+test('a title-only story keeps no analysis and no cards, whatever the writer returns', async () => {
+  const eager = { ...JSON.parse(GOOD_SUMMARY), whyEn: 'It matters.', whyZh: '很重要。', importance: 5 };
+  const deps = testDeps({ model: mockModel(JSON.stringify(eager)) });
+  const acts = createActivities(deps);
+  await acts.listSources();
+  const storyId = seedStory(deps);
+  deps.db.update(schema.articles).set({ excerpt: '' }).run();
+
+  await new MockActivityEnvironment().run(acts.summarizeStory, { storyId });
+
+  expect(deps.db.select().from(schema.summaries).all()).toMatchObject([
+    { whyEn: '', whyZh: '', importance: 2, vocabulary: [] },
+  ]);
 });

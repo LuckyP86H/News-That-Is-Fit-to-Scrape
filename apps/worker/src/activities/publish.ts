@@ -4,9 +4,8 @@
 // (publish.ts); this module is the I/O: load the edition, refuse unless
 // published, render, PUT robots.txt and the edition's objects first and
 // the archive index last (so the index never links to a missing page).
-import { existsSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, resolve, sep } from 'node:path';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import {
   PUBLISHED_ROBOTS_TXT,
@@ -20,17 +19,17 @@ import {
 import { getEditionStories, schema } from '@newsroom/core/db';
 import { ApplicationFailure } from '@temporalio/activity';
 import { asc, eq } from 'drizzle-orm';
+import { SECRETS_FILE } from '../config.ts';
 import type { ActivityDeps } from './deps.ts';
+
+export { SECRETS_FILE } from '../config.ts';
 
 /** The R2 bucket the site Worker serves (wrangler.jsonc's EDITIONS binding points at the same bucket). */
 export const R2_BUCKET = process.env.NEWSROOM_R2_BUCKET ?? 'newsroom-editions';
 
-/** Decision #8's secrets file: outside the repo, mode 600, only on the owner's Mac. */
-export const SECRETS_FILE = join(homedir(), 'Library', 'Application Support', 'newsroom', 'secrets.env');
-
 /** The minimal S3 surface exportEdition uses — the injectable seam tests fake. */
 export interface EditionUploader {
-  put(input: { key: string; body: string; contentType: string }): Promise<void>;
+  put(input: { key: string; body: string | Uint8Array; contentType: string }): Promise<void>;
 }
 
 export interface R2Config {
@@ -102,6 +101,27 @@ export function createS3Uploader(config: R2Config): EditionUploader {
   };
 }
 
+/**
+ * Writes objects under a local directory instead of R2, for previews and dry
+ * runs: set NEWSROOM_EXPORT_DIR, and nothing leaves the machine.
+ */
+export function createDirectoryUploader(root: string): EditionUploader {
+  return {
+    async put({ key, body }) {
+      const path = resolve(root, key);
+      if (!path.startsWith(`${resolve(root)}${sep}`)) throw new Error(`Refusing to write outside ${root}: ${key}`);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, body);
+    },
+  };
+}
+
+/** The uploader outside tests: a local directory when NEWSROOM_EXPORT_DIR is set, else R2. */
+export function defaultUploader(): EditionUploader {
+  const dir = process.env.NEWSROOM_EXPORT_DIR;
+  return dir ? createDirectoryUploader(dir) : createS3Uploader(loadR2Config());
+}
+
 export function publishActivities(deps: ActivityDeps) {
   const { db } = deps;
   return {
@@ -141,7 +161,7 @@ export function publishActivities(deps: ActivityDeps) {
         );
       }
 
-      const upload = uploader ?? deps.exportUploader ?? createS3Uploader(loadR2Config());
+      const upload = uploader ?? deps.exportUploader ?? defaultUploader();
       const stories = getEditionStories(db, editionDate);
       const input = { date: editionDate, stories, missingSources: edition.missingSources };
 

@@ -407,7 +407,7 @@ describe('dailyEditionWorkflow', () => {
       .all()
       .find((a) => a.canonicalUrl === 'https://example.com/smaller-model');
     expect(article?.excerpt).toContain('compact language model');
-    expect(article?.excerpt.length).toBeLessThanOrEqual(600);
+    expect(article?.excerpt.length).toBeLessThanOrEqual(2000);
     const prompt = prompts.find((p) => p.includes('Lab ships a smaller AI model'));
     expect(prompt).toContain('compact language model');
     expect(prompt).not.toContain('Excerpt: (none)');

@@ -29,8 +29,12 @@ export {
 } from './page-extract.ts';
 export { inlineExtractor };
 
-/** A feed excerpt shorter than this many characters counts as "thin" and is worth a page fetch. */
-export const THIN_EXCERPT_CHARS = 80;
+/**
+ * A feed excerpt shorter than this many characters counts as "thin" and is worth
+ * a page fetch. Most feeds give one or two sentences, which is enough to restate
+ * a headline and not enough to say anything specific.
+ */
+export const THIN_EXCERPT_CHARS = 500;
 /**
  * One deadline for a whole page: every hop's DNS check, the fetch, the body
  * and the extraction (PR #31 review, S3). 15 s because qbitai.com pages took

@@ -16,6 +16,7 @@
     "schedule:upsert": "pnpm --filter @newsroom/worker schedule:upsert",
     "edition:report": "pnpm --filter @newsroom/worker edition:report",
     "export:edition": "pnpm --filter @newsroom/worker export:edition",
+    "eval:news": "pnpm --filter @newsroom/worker eval:news",
     "site:smoke": "pnpm --filter @newsroom/site smoke",
     "gifs": "sh scripts/gifs/record.sh",
     "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm --filter @newsroom/console build"

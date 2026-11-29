@@ -170,7 +170,9 @@ export function recordingExportUploader(): RecordingExportUploader {
   return {
     puts,
     async put(input) {
-      puts.push({ ...input });
+      // Text bodies are kept as written; audio bytes as base64.
+      const body = typeof input.body === 'string' ? input.body : Buffer.from(input.body).toString('base64');
+      puts.push({ ...input, body });
     },
   };
 }

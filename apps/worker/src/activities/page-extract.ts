@@ -9,8 +9,14 @@
 import { Readability } from '@mozilla/readability';
 import { parseHTML } from 'linkedom';
 
-/** The stored excerpt's cap — the same 600 characters `normalizeFeed` keeps from a feed. */
-export const PAGE_EXCERPT_CHARS = 600;
+/**
+ * The stored excerpt's cap. 600 characters (the feed cap) left the writer too
+ * little to find a specific detail; 2000 is the opening of an article, still
+ * never the whole of a long one. It is stored in the local database and is
+ * part of the model prompts, so it goes to a hosted provider when one is in a
+ * chain (config/newsroom.json); NEWSROOM_LOCAL_ONLY=1 keeps it on this machine.
+ */
+export const PAGE_EXCERPT_CHARS = 2000;
 /** Extracted text shorter than this is not usable source material (a cookie wall, a JS shell). */
 export const MIN_USABLE_CHARS = 120;
 
