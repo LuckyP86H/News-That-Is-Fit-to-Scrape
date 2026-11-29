@@ -129,3 +129,78 @@ export const llmCalls = sqliteTable('llm_calls', {
   workflowId: text(),
   createdAt: text().notNull().default(now),
 });
+
+/**
+ * Phase 3: every podcast script version written for an edition date and
+ * language, with the checker's verdict. Versions only grow (a rewrite or a
+ * console "Regenerate" adds a row), so the audit trail of what was said and
+ * why a script was refused is never overwritten.
+ */
+export const episodeScripts = sqliteTable(
+  'episode_scripts',
+  {
+    editionDate: text().notNull(),
+    language: text({ enum: ['en', 'zh'] }).notNull(),
+    version: integer().notNull(),
+    /** Show bible / prompt version (PODCAST_SCRIPT_VERSION) the script was written with. */
+    scriptVersion: text().notNull(),
+    /** The full EpisodeScript JSON. */
+    script: text({ mode: 'json' }).$type<unknown>().notNull(),
+    verdict: text({ enum: ['pending', 'passed', 'failed'] })
+      .notNull()
+      .default('pending'),
+    /** ScriptProblem[] from the deterministic guards and the model check. */
+    problems: text({ mode: 'json' }).$type<{ code: string; message: string }[]>().notNull().default([]),
+    model: text().notNull(),
+    createdAt: text().notNull().default(now),
+  },
+  (t) => [primaryKey({ columns: [t.editionDate, t.language, t.version] })],
+);
+
+/** Phase 3: one published (or failed) episode per edition date and language — the console's Podcast panel reads this. */
+export const episodes = sqliteTable(
+  'episodes',
+  {
+    editionDate: text().notNull(),
+    language: text({ enum: ['en', 'zh'] }).notNull(),
+    status: text({ enum: ['generating', 'ready', 'failed'] }).notNull(),
+    /** Script version the audio was synthesized from. */
+    scriptVersion: integer(),
+    failure: text(),
+    problems: text({ mode: 'json' }).$type<{ code: string; message: string }[]>().notNull().default([]),
+    durationSec: integer(),
+    bytes: integer(),
+    audioKey: text(),
+    adapter: text(),
+    model: text(),
+    voices: text({ mode: 'json' }).$type<Record<string, string>>().notNull().default({}),
+    /** Total synthesis cost of this episode in millionths of a US dollar. */
+    costMicroUsd: integer().notNull().default(0),
+    workflowId: text(),
+    updatedAt: text().notNull().default(now),
+  },
+  (t) => [primaryKey({ columns: [t.editionDate, t.language] })],
+);
+
+/**
+ * Phase 3: one row per text-to-speech provider call. The budget guard sums
+ * `costMicroUsd` for the current month before every paid call; free-tier
+ * calls are recorded at 0 so usage stays visible.
+ */
+export const ttsCalls = sqliteTable('tts_calls', {
+  id: integer().primaryKey({ autoIncrement: true }),
+  editionDate: text().notNull(),
+  language: text({ enum: ['en', 'zh'] }).notNull(),
+  segmentId: text().notNull(),
+  provider: text().notNull(),
+  model: text().notNull(),
+  unit: text({ enum: ['characters', 'utf8-bytes', 'audio-tokens', 'seconds'] }).notNull(),
+  amount: integer().notNull(),
+  /** Cost in millionths of a US dollar (integer, so monthly sums are exact). */
+  costMicroUsd: integer().notNull().default(0),
+  cached: integer({ mode: 'boolean' }).notNull().default(false),
+  ok: integer({ mode: 'boolean' }).notNull(),
+  ms: integer().notNull(),
+  workflowId: text(),
+  createdAt: text().notNull().default(now),
+});

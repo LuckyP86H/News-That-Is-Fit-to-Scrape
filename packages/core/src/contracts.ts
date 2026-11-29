@@ -5,6 +5,8 @@
 // code imports it too, inside Temporal's deterministic sandbox.
 import { defineQuery, defineSignal, defineUpdate } from '@temporalio/workflow';
 import type { EditionStage } from './edition.ts';
+import { type PodcastEpisodeStart, validatePodcastLanguages } from './podcast-contracts.ts';
+import type { PodcastLanguage } from './publish-types.ts';
 
 /** Whether an edition waits for a human decision before publishing. */
 export type ApprovalMode = 'required' | 'auto';
@@ -24,6 +26,14 @@ export interface DailyEditionInput {
   approval?: ApprovalMode;
   /** How long `awaiting-approval` lasts before the timeout rule applies. Default '2 hours'. */
   approvalTimeout?: string;
+  /**
+   * Phase 3: languages that get a two-host podcast episode after export
+   * (one `episodeWorkflow` child each, behind patched('podcast-episodes')).
+   * Absent or empty = no podcast, exactly the pre-Phase-3 command sequence,
+   * so recorded histories replay unchanged. A language is added here (via
+   * schedule:upsert) only after it passes the audition.
+   */
+  podcastLanguages?: PodcastLanguage[];
 }
 
 /**
@@ -170,6 +180,8 @@ export interface DailyEditionResult extends EditionProgress {
   stage: 'published' | 'rejected';
   storyCount: number;
   exportStatus?: ExportStatus;
+  /** Phase 3: podcast children started after export (absent when podcastLanguages was absent/empty). */
+  podcastEpisodes?: PodcastEpisodeStart[];
 }
 
 /** The default approval wait: plan Section 2.3 decision 10 (auto-publish on timeout). */
@@ -245,6 +257,7 @@ export function validateDailyEditionInput(input: DailyEditionInput): void {
     }
     parseApprovalTimeoutMs(input.approvalTimeout);
   }
+  validatePodcastLanguages(input.podcastLanguages);
 }
 
 /** Task queue the edition workflow runs on (mirrors apps/worker's queues.ts, which the console must not import). */
