@@ -150,6 +150,7 @@ export function newsroomModel(): MockLanguageModelV4 {
 export interface RecordedExportPut {
   key: string;
   body: string;
+  rawBody?: Uint8Array;
   contentType: string;
 }
 
@@ -163,7 +164,17 @@ export function recordingExportUploader(): RecordingExportUploader {
   return {
     puts,
     async put(input) {
-      puts.push({ ...input });
+      if (typeof input.body === 'string') {
+        puts.push({ key: input.key, body: input.body, contentType: input.contentType });
+      } else {
+        const copy = new Uint8Array(input.body);
+        puts.push({
+          key: input.key,
+          body: Buffer.from(copy).toString('latin1'),
+          rawBody: copy,
+          contentType: input.contentType,
+        });
+      }
     },
   };
 }

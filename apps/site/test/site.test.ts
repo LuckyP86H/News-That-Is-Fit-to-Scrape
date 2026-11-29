@@ -1,6 +1,6 @@
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { describe, expect, test, vi } from 'vitest';
-import { createSiteHandler, type SiteEnv } from '../src/index.ts';
+import { createSiteHandler, PODCAST_TOKEN_PLACEHOLDER, type SiteEnv } from '../src/index.ts';
 
 // Offline tests: a locally generated RS256 key pair stands in for the
 // Cloudflare Access team JWKS, and an in-memory bucket emulates R2's
@@ -172,8 +172,15 @@ function seededBucket(): FakeBucket {
   bucket.put('index.html', '<h1>Editions</h1>');
   bucket.put('editions/2026-11-27/index.html', '<h1>Edition 2026-11-27</h1>');
   bucket.put('editions/2026-11-27.json', '{"date":"2026-11-27"}', 'application/json');
+  bucket.put('episodes/2026-11-27-en.json', '{"editionDate":"2026-11-27","language":"en"}', 'application/json');
+  bucket.put('episodes/2026-11-27-zh.json', '{"editionDate":"2026-11-27","language":"zh"}', 'application/json');
   bucket.put('audio/2026-11-27.mp3', '0123456789abcdef', 'audio/mpeg');
   bucket.put('feeds/reading.xml', '<rss/>', 'application/rss+xml');
+  bucket.put(
+    'feeds/podcast-en.xml',
+    `<rss><channel><title>AI 新闻</title><link>https://site.example/pub/${PODCAST_TOKEN_PLACEHOLDER}/feeds/podcast-en.xml</link><item><enclosure url="https://site.example/pub/${PODCAST_TOKEN_PLACEHOLDER}/audio/2026-11-27.mp3"/></item></channel></rss>`,
+    'application/rss+xml; charset=utf-8',
+  );
   bucket.put('pub/static/robots.txt', 'User-agent: *\nDisallow: /\n', 'text/plain');
   bucket.put('assets/app-abc123.js', 'console.log(1)', 'text/javascript');
   return bucket;
@@ -258,6 +265,25 @@ describe('Access gating (fail closed)', () => {
     expect((await handler(req('/editions/2026-11-27', { headers }), env(seededBucket()))).status).toBe(404);
   });
 
+  test('episode metadata routes (/episodes/<date>-<lang>.json): 403 without JWT, 200 with JWT, 404 when malformed', async () => {
+    const bucket = seededBucket();
+    expect((await handler(req('/episodes/2026-11-27-en.json'), env(bucket))).status).toBe(403);
+    expect((await handler(req('/episodes/2026-11-27-zh.json'), env(bucket))).status).toBe(403);
+
+    const headers = { 'Cf-Access-Jwt-Assertion': await accessJwt() };
+    const enRes = await handler(req('/episodes/2026-11-27-en.json', { headers }), env(bucket));
+    expect(enRes.status).toBe(200);
+    expect(await enRes.json()).toEqual({ editionDate: '2026-11-27', language: 'en' });
+
+    const zhRes = await handler(req('/episodes/2026-11-27-zh.json', { headers }), env(bucket));
+    expect(zhRes.status).toBe(200);
+    expect(await zhRes.json()).toEqual({ editionDate: '2026-11-27', language: 'zh' });
+
+    expect((await handler(req('/episodes/2026-11-27-fr.json', { headers }), env(bucket))).status).toBe(404);
+    expect((await handler(req('/episodes/bad', { headers }), env(bucket))).status).toBe(404);
+    expect((await handler(req('/episodes/', { headers }), env(bucket))).status).toBe(404);
+  });
+
   test('a path containing .. after decoding is 404, even with a valid JWT', async () => {
     const token = await accessJwt();
     // workerd hands the Worker the request URL as the client sent it,
@@ -320,6 +346,99 @@ describe('podcast token routes (/pub/)', () => {
     const res = await handler(req('/pub/static/robots.txt'), env(seededBucket()));
     expect(res.status).toBe(200);
     expect(await res.text()).toContain('Disallow: /');
+  });
+
+  test('PODCAST_TOKENS multi-token feed rewriting, accurate GET/HEAD Content-Length, and zero-reupload revocation', async () => {
+    const bucket = seededBucket();
+    const multiEnv = env(bucket, { PODCAST_TOKEN: undefined, PODCAST_TOKENS: 'friend-alice, friend-bob' });
+
+    const aliceGet = await handler(req('/pub/friend-alice/feeds/podcast-en.xml'), multiEnv);
+    expect(aliceGet.status).toBe(200);
+    expect(aliceGet.headers.get('Cache-Control')).toBe('no-cache');
+    const aliceXml = await aliceGet.text();
+    expect(aliceXml).not.toContain(PODCAST_TOKEN_PLACEHOLDER);
+    expect(aliceXml).toContain('https://site.example/pub/friend-alice/feeds/podcast-en.xml');
+    expect(aliceXml).toContain('https://site.example/pub/friend-alice/audio/2026-11-27.mp3');
+    const expectedAliceBytes = new TextEncoder().encode(aliceXml).byteLength;
+    expect(aliceGet.headers.get('Content-Length')).toBe(String(expectedAliceBytes));
+
+    const aliceHead = await handler(req('/pub/friend-alice/feeds/podcast-en.xml', { method: 'HEAD' }), multiEnv);
+    expect(aliceHead.status).toBe(200);
+    expect(aliceHead.headers.get('Content-Length')).toBe(String(expectedAliceBytes));
+    expect(await aliceHead.text()).toBe('');
+
+    const bobFeed = await handler(req('/pub/friend-bob/feeds/podcast-en.xml'), multiEnv);
+    expect(bobFeed.status).toBe(200);
+    const bobXml = await bobFeed.text();
+    expect(bobXml).not.toContain(PODCAST_TOKEN_PLACEHOLDER);
+    expect(bobXml).toContain('https://site.example/pub/friend-bob/feeds/podcast-en.xml');
+    expect(bobXml).toContain('https://site.example/pub/friend-bob/audio/2026-11-27.mp3');
+    const expectedBobBytes = new TextEncoder().encode(bobXml).byteLength;
+    expect(bobFeed.headers.get('Content-Length')).toBe(String(expectedBobBytes));
+
+    const bobHead = await handler(req('/pub/friend-bob/feeds/podcast-en.xml', { method: 'HEAD' }), multiEnv);
+    expect(bobHead.status).toBe(200);
+    expect(bobHead.headers.get('Content-Length')).toBe(String(expectedBobBytes));
+    expect(await bobHead.text()).toBe('');
+
+    const bobAudio = await handler(req('/pub/friend-bob/audio/2026-11-27.mp3'), multiEnv);
+    expect(bobAudio.status).toBe(200);
+    expect(await bobAudio.text()).toBe('0123456789abcdef');
+
+    // Conditional 304 on feeds/*.xml and 206 Range on audio/* stay intact.
+    const notModified = await handler(
+      req('/pub/friend-alice/feeds/podcast-en.xml', {
+        headers: { 'If-None-Match': '"etag-feeds/podcast-en.xml"' },
+      }),
+      multiEnv,
+    );
+    expect(notModified.status).toBe(304);
+    const audioRange = await handler(
+      req('/pub/friend-bob/audio/2026-11-27.mp3', { headers: { Range: 'bytes=0-3' } }),
+      multiEnv,
+    );
+    expect(audioRange.status).toBe(206);
+    expect(await audioRange.text()).toBe('0123');
+
+    // Revoke friend-bob without touching R2: Bob immediately gets 404 (no-cache), Alice stays 200.
+    const revokedEnv = env(bucket, { PODCAST_TOKEN: undefined, PODCAST_TOKENS: 'friend-alice' });
+    const bobRevokedFeed = await handler(req('/pub/friend-bob/feeds/podcast-en.xml'), revokedEnv);
+    expect(bobRevokedFeed.status).toBe(404);
+    expect(bobRevokedFeed.headers.get('Cache-Control')).toBe('no-cache');
+    const bobRevokedAudio = await handler(req('/pub/friend-bob/audio/2026-11-27.mp3'), revokedEnv);
+    expect(bobRevokedAudio.status).toBe(404);
+    expect(bobRevokedAudio.headers.get('Cache-Control')).toBe('no-cache');
+
+    const aliceStillOk = await handler(req('/pub/friend-alice/feeds/podcast-en.xml'), revokedEnv);
+    expect(aliceStillOk.status).toBe(200);
+    expect(await aliceStillOk.text()).toBe(aliceXml);
+  });
+
+  test('unsafe token config entries (empty, spaces, XML characters) are ignored and never match', async () => {
+    const bucket = seededBucket();
+    const badConfigEnv = env(bucket, {
+      PODCAST_TOKEN: '<script>alert(1)</script>',
+      PODCAST_TOKENS: ' ,   , has space, <bad>&"tok", safe-token_1.ok~2 ',
+    });
+
+    expect((await handler(req('/pub//feeds/podcast-en.xml'), badConfigEnv)).status).toBe(404);
+    expect((await handler(req('/pub/%20%20%20/feeds/podcast-en.xml'), badConfigEnv)).status).toBe(404);
+    expect((await handler(req('/pub/has%20space/feeds/podcast-en.xml'), badConfigEnv)).status).toBe(404);
+    expect(
+      (await handler(req(`/pub/${encodeURIComponent('<script>alert(1)</script>')}/feeds/podcast-en.xml`), badConfigEnv))
+        .status,
+    ).toBe(404);
+    expect(
+      (await handler(req(`/pub/${encodeURIComponent('<bad>&"tok"')}/feeds/podcast-en.xml`), badConfigEnv)).status,
+    ).toBe(404);
+
+    const safeRes = await handler(req('/pub/safe-token_1.ok~2/feeds/podcast-en.xml'), badConfigEnv);
+    expect(safeRes.status).toBe(200);
+    expect(await safeRes.text()).toContain('/pub/safe-token_1.ok~2/audio/2026-11-27.mp3');
+
+    // If all configured entries are malformed, fail closed with 404.
+    const allUnsafeEnv = env(bucket, { PODCAST_TOKEN: 'bad token', PODCAST_TOKENS: ', <xml>, ' });
+    expect((await handler(req('/pub/bad%20token/feeds/podcast-en.xml'), allUnsafeEnv)).status).toBe(404);
   });
 });
 

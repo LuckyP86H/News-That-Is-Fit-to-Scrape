@@ -193,7 +193,7 @@ const STEPS: StepDiagram[] = [
   {
     n: 12,
     title: 'Give the Worker a job — editions on Cloudflare',
-    status: 'review30',
+    status: 'done',
     phase: 'Phase Four',
     flow: [
       'Owner setup (dashboard)\nR2 bucket + Access',
@@ -205,16 +205,16 @@ const STEPS: StepDiagram[] = [
   },
   {
     n: 13,
-    title: 'A reading page worth opening',
-    status: 'planned',
+    title: 'A reading & listening app worth opening',
+    status: 'done',
     phase: 'Phase Four',
     flow: [
-      'One fluid layout\ncontainer queries',
-      'Light · Dark · Paper\n+ Auto themes',
-      'EN · 中文 · both\nlanguage modes',
-      'Installable app\nmanifest in /pub/static',
+      'English · 中文 tabs\n+ 72px Listen card',
+      'Lead + In-Brief\ntopic chips · glossary',
+      'Sticky mini-player\nsynced transcript',
+      'reading.xml + PWA\nper-listener tokens',
     ],
-    check: 'Check: read on phone, tablet and desktop in every theme and mode; the reading feed validates',
+    check: 'Check: >=6 headlines on first 375x812 screen; 0 CSP violations; <60 KB; reading.xml validates',
   },
   {
     n: 14,

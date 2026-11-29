@@ -98,9 +98,10 @@ describe('dailyEditionWorkflow', () => {
     // records 'exported', and the recording test uploader (never the
     // real bucket) received robots.txt and the four edition objects, index last.
     expect(result.exportStatus).toBe('exported');
-    const exportPuts = (deps.exportUploader as RecordingExportUploader).puts;
-    expect(exportPuts.map((p) => p.key)).toEqual([
-      'pub/static/robots.txt',
+    const exportKeys = (deps.exportUploader as RecordingExportUploader).puts.map((p) => p.key);
+    expect(exportKeys[0]).toBe('pub/static/robots.txt');
+    expect(exportKeys).toContain('feeds/reading.xml');
+    expect(exportKeys.slice(-4)).toEqual([
       'editions/2026-11-22/index.html',
       'editions/2026-11-22.json',
       'index.html',

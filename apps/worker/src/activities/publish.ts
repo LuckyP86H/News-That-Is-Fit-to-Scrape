@@ -4,14 +4,21 @@
 // (publish.ts); this module is the I/O: load the edition, refuse unless
 // published, render, PUT robots.txt and the edition's objects first and
 // the archive index last (so the index never links to a missing page).
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import {
+  escapeHtml,
+  getPublishedStaticAssets,
+  isSafeLinkUrl,
+  type PodcastLanguage,
   PUBLISHED_ROBOTS_TXT,
+  type PublishedEditionInput,
+  type PublishedEpisodeMeta,
   type PublishedIndexEntry,
   parseEditionDate,
+  type RenderedStory,
   renderPublishedEditionHtml,
   renderPublishedEditionJson,
   renderPublishedIndexHtml,
@@ -20,6 +27,7 @@ import {
 import { getEditionStories, schema } from '@newsroom/core/db';
 import { ApplicationFailure } from '@temporalio/activity';
 import { asc, eq } from 'drizzle-orm';
+import { generateRssFeed } from 'feedsmith';
 import type { ActivityDeps } from './deps.ts';
 
 /** The R2 bucket the site Worker serves (wrangler.jsonc's EDITIONS binding points at the same bucket). */
@@ -30,7 +38,7 @@ export const SECRETS_FILE = join(homedir(), 'Library', 'Application Support', 'n
 
 /** The minimal S3 surface exportEdition uses — the injectable seam tests fake. */
 export interface EditionUploader {
-  put(input: { key: string; body: string; contentType: string }): Promise<void>;
+  put(input: { key: string; body: string | Uint8Array; contentType: string }): Promise<void>;
 }
 
 export interface R2Config {
@@ -102,6 +110,81 @@ export function createS3Uploader(config: R2Config): EditionUploader {
   };
 }
 
+function rssSourceLink(source: { name: string; url: string }): string {
+  const name = escapeHtml(source.name);
+  if (!isSafeLinkUrl(source.url)) return name;
+  return `<a href="${escapeHtml(source.url)}">${name}</a>`;
+}
+
+function renderReadingRssDescription(ed: { date: string; stories: RenderedStory[]; missingSources: string[] }): string {
+  const lines: string[] = [];
+  if (ed.stories.length === 0) {
+    lines.push('<p><em>No stories today. 今天没有新闻。</em></p>');
+  } else {
+    ed.stories.forEach((s, i) => {
+      lines.push(
+        `<h3>${i + 1}. ${escapeHtml(s.headlineEn)}</h3>`,
+        `<p lang="en">${escapeHtml(s.summaryEn)}</p>`,
+        `<h4 lang="zh-Hans">${escapeHtml(s.headlineZh)}</h4>`,
+        `<p lang="zh-Hans">${escapeHtml(s.summaryZh)}</p>`,
+      );
+      if (s.sources.length > 0) {
+        lines.push(`<p>Sources: ${s.sources.map(rssSourceLink).join(' · ')}</p>`);
+      }
+    });
+  }
+  if (ed.missingSources.length > 0) {
+    lines.push(`<p><em>Unavailable today: ${ed.missingSources.map(escapeHtml).join(', ')}</em></p>`);
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Builds the cumulative deterministic RSS 2.0 feed served behind Access at
+ * `/feeds/reading.xml`. Uses `ed.date` (never wall-clock `new Date()`) so
+ * re-exports are byte-identical, and escapes all untrusted model/feed strings.
+ */
+export function buildReadingRssFeed(
+  editions: { date: string; stories: RenderedStory[]; missingSources: string[] }[],
+  siteBaseUrl?: string,
+): string {
+  const baseUrl = (siteBaseUrl ?? process.env.NEWSROOM_SITE_URL ?? 'https://news.internal').replace(/\/+$/, '');
+  const byDate = new Map<string, { date: string; stories: RenderedStory[]; missingSources: string[] }>();
+  for (const ed of editions) {
+    if (!byDate.has(ed.date)) byDate.set(ed.date, ed);
+  }
+  const sorted = [...byDate.values()].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)).slice(0, 30);
+
+  const xml = generateRssFeed({
+    title: 'AI News · AI 新闻',
+    link: `${baseUrl}/`,
+    description: 'Daily bilingual AI news briefing — curated summaries & verified glossary.',
+    language: 'en',
+    items: sorted.map((ed) => ({
+      title: `AI News · AI 新闻 — ${ed.date} (${ed.stories.length} ${ed.stories.length === 1 ? 'story' : 'stories'})`,
+      link: `${baseUrl}/editions/${ed.date}/`,
+      guid: { value: `newsroom-edition-${ed.date}`, isPermaLink: false },
+      pubDate: new Date(`${ed.date}T12:00:00Z`),
+      description: renderReadingRssDescription(ed),
+    })),
+  });
+  return xml.endsWith('\n') ? xml : `${xml}\n`;
+}
+
+function loadEpisodesFromDir(
+  episodesDir: string,
+  editionDate: string,
+): Partial<Record<PodcastLanguage, PublishedEpisodeMeta>> | undefined {
+  const loaded: Partial<Record<PodcastLanguage, PublishedEpisodeMeta>> = {};
+  for (const lang of ['en', 'zh'] as const) {
+    const filePath = join(episodesDir, `${editionDate}-${lang}.json`);
+    if (existsSync(filePath)) {
+      loaded[lang] = JSON.parse(readFileSync(filePath, 'utf8')) as PublishedEpisodeMeta;
+    }
+  }
+  return loaded.en || loaded.zh ? loaded : undefined;
+}
+
 export function publishActivities(deps: ActivityDeps) {
   const { db } = deps;
   return {
@@ -118,9 +201,13 @@ export function publishActivities(deps: ActivityDeps) {
     async exportEdition({
       editionDate,
       uploader,
+      episodes: episodesInput,
+      episodesDir,
     }: {
       editionDate: string;
       uploader?: EditionUploader;
+      episodes?: Partial<Record<PodcastLanguage, PublishedEpisodeMeta>>;
+      episodesDir?: string;
     }): Promise<{ editionDate: string; keys: string[] }> {
       // The date becomes R2 key material; validate its shape here too,
       // not only in the CLI and the workflow's input validation, so the
@@ -142,36 +229,85 @@ export function publishActivities(deps: ActivityDeps) {
       }
 
       const upload = uploader ?? deps.exportUploader ?? createS3Uploader(loadR2Config());
-      const stories = getEditionStories(db, editionDate);
-      const input = { date: editionDate, stories, missingSources: edition.missingSources };
 
-      // The archive index is regenerated from ALL published editions,
-      // including this one (its row is already 'published').
-      const indexEntries: PublishedIndexEntry[] = db
+      const publishedRows = db
         .select()
         .from(schema.editions)
         .where(eq(schema.editions.status, 'published'))
         .orderBy(asc(schema.editions.date))
-        .all()
-        .map((row) => ({ date: row.date, storyCount: row.storyCount, missingSources: row.missingSources }));
+        .all();
+
+      const currentIdx = publishedRows.findIndex((row) => row.date === editionDate);
+      const prevDate = currentIdx > 0 ? publishedRows[currentIdx - 1]?.date : undefined;
+      const nextDate =
+        currentIdx >= 0 && currentIdx < publishedRows.length - 1 ? publishedRows[currentIdx + 1]?.date : undefined;
+
+      const episodes = episodesInput ?? (episodesDir ? loadEpisodesFromDir(episodesDir, editionDate) : undefined);
+
+      const storiesByDate = new Map<string, RenderedStory[]>();
+      for (const row of publishedRows) {
+        storiesByDate.set(row.date, getEditionStories(db, row.date));
+      }
+      const stories = storiesByDate.get(editionDate) ?? getEditionStories(db, editionDate);
+
+      const editionInput: PublishedEditionInput = {
+        date: editionDate,
+        stories,
+        missingSources: edition.missingSources,
+        ...(prevDate !== undefined ? { prevDate } : {}),
+        ...(nextDate !== undefined ? { nextDate } : {}),
+        ...(episodes !== undefined ? { episodes } : {}),
+      };
+
+      // The archive index is regenerated from ALL published editions,
+      // including this one (its row is already 'published').
+      const indexEntries: PublishedIndexEntry[] = publishedRows.map((row) => {
+        const rowStories = storiesByDate.get(row.date) ?? [];
+        const lead = rowStories[0];
+        const rowEpisodes =
+          row.date === editionDate ? episodes : episodesDir ? loadEpisodesFromDir(episodesDir, row.date) : undefined;
+        return {
+          date: row.date,
+          storyCount: row.storyCount,
+          missingSources: row.missingSources,
+          ...(lead ? { leadHeadlines: { en: lead.headlineEn, zh: lead.headlineZh } } : {}),
+          ...(rowEpisodes?.en?.status === 'ready' ? { hasPodcastEn: true } : {}),
+          ...(rowEpisodes?.zh?.status === 'ready' ? { hasPodcastZh: true } : {}),
+        };
+      });
+
+      const feedEditions = publishedRows.slice(-30).map((row) => ({
+        date: row.date,
+        stories: storiesByDate.get(row.date) ?? [],
+        missingSources: row.missingSources,
+      }));
 
       const objects: { key: string; body: string; contentType: string }[] = [
-        // The one open static object (plan Step 12's robots.txt verify item).
+        // The one open static object (plan Step 12's robots.txt verify item),
+        // followed by static app assets, cumulative reading RSS, the edition's
+        // objects, and finally index.html + index.json last so the index never
+        // references a missing asset or page.
         { key: 'pub/static/robots.txt', body: PUBLISHED_ROBOTS_TXT, contentType: 'text/plain; charset=utf-8' },
+        ...getPublishedStaticAssets(),
+        {
+          key: 'feeds/reading.xml',
+          body: buildReadingRssFeed(feedEditions),
+          contentType: 'application/rss+xml; charset=utf-8',
+        },
         {
           key: `editions/${editionDate}/index.html`,
-          body: renderPublishedEditionHtml(input),
+          body: renderPublishedEditionHtml(editionInput),
           contentType: 'text/html; charset=utf-8',
         },
         {
           key: `editions/${editionDate}.json`,
-          body: renderPublishedEditionJson(input),
+          body: renderPublishedEditionJson(editionInput),
           contentType: 'application/json',
         },
         { key: 'index.html', body: renderPublishedIndexHtml(indexEntries), contentType: 'text/html; charset=utf-8' },
         { key: 'index.json', body: renderPublishedIndexJson(indexEntries), contentType: 'application/json' },
       ];
-      // robots.txt and the edition's objects first, index last — sequential, in array order.
+      // robots.txt, static assets, feed, and edition objects first; index last — sequential, in array order.
       for (const object of objects) {
         await upload.put(object);
       }

@@ -9,8 +9,9 @@
 //   against the team's JWKS. Missing/invalid/expired → 403. If
 //   TEAM_DOMAIN or POLICY_AUD is unset → 403 (never open, never crash).
 // - /pub/<token>/… serves ONLY the feeds/ and audio/ key prefixes, with
-//   the token compared in constant time against the PODCAST_TOKEN
-//   secret. If the secret is unset the token routes never match → 404.
+//   the token compared in constant time against all valid PODCAST_TOKENS /
+//   PODCAST_TOKEN secrets (rewriting __PODCAST_TOKEN__ in feeds/*.xml per
+//   listener). If no valid secret is configured, token routes never match → 404.
 // - /pub/static/… is the only unauthenticated, tokenless prefix.
 import { createRemoteJWKSet, type JWTVerifyGetKey, jwtVerify } from 'jose';
 
@@ -19,7 +20,10 @@ export interface SiteEnv {
   TEAM_DOMAIN?: string;
   POLICY_AUD?: string;
   PODCAST_TOKEN?: string;
+  PODCAST_TOKENS?: string;
 }
+
+export const PODCAST_TOKEN_PLACEHOLDER = '__PODCAST_TOKEN__';
 
 /** Resolves the key set for a team domain; injectable so tests can use a local JWKS offline. */
 export type JwksResolver = (teamDomain: string) => JWTVerifyGetKey;
@@ -36,6 +40,8 @@ export const remoteJwksResolver: JwksResolver = (teamDomain) => {
 
 const EDITION_DATE_PATH = /^\/editions\/(\d{4}-\d{2}-\d{2})\/$/;
 const EDITION_JSON_PATH = /^\/editions\/(\d{4}-\d{2}-\d{2})\.json$/;
+const EPISODE_JSON_PATH = /^\/episodes\/(\d{4}-\d{2}-\d{2})-(en|zh)\.json$/;
+const SAFE_PODCAST_TOKEN = /^[A-Za-z0-9._~-]+$/;
 
 /**
  * The path from the raw request URL, without the URL parser's
@@ -156,7 +162,24 @@ async function isAccessValid(request: Request, env: SiteEnv, resolveJwks: JwksRe
   }
 }
 
-type Route = { kind: 'gated'; key: string } | { kind: 'public'; key: string } | { kind: 'not-found' };
+type Route =
+  | { kind: 'gated'; key: string }
+  | { kind: 'public'; key: string; listenerToken?: string }
+  | { kind: 'not-found' };
+
+function parseConfiguredPodcastTokens(env: SiteEnv): string[] {
+  const candidates = [...(env.PODCAST_TOKENS?.split(',') ?? []), ...(env.PODCAST_TOKEN ? [env.PODCAST_TOKEN] : [])];
+  const seen = new Set<string>();
+  const valid: string[] = [];
+  for (const raw of candidates) {
+    const trimmed = raw.trim();
+    if (trimmed !== '' && SAFE_PODCAST_TOKEN.test(trimmed) && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      valid.push(trimmed);
+    }
+  }
+  return valid;
+}
 
 /**
  * Maps a decoded pathname to an R2 key and its auth class. The token
@@ -175,9 +198,16 @@ function routeFor(pathname: string, env: SiteEnv): Route {
     if (slash <= 0) return { kind: 'not-found' };
     const token = rest.slice(0, slash);
     const tail = rest.slice(slash + 1);
-    const secret = env.PODCAST_TOKEN;
-    if (!secret || !constantTimeEqual(token, secret)) return { kind: 'not-found' };
-    if (tail.startsWith('feeds/') && tail.length > 'feeds/'.length) return { kind: 'public', key: tail };
+    const configuredTokens = parseConfiguredPodcastTokens(env);
+    if (configuredTokens.length === 0) return { kind: 'not-found' };
+    let matched: string | null = null;
+    for (const secret of configuredTokens) {
+      if (constantTimeEqual(token, secret)) matched = token;
+    }
+    if (matched === null) return { kind: 'not-found' };
+    if (tail.startsWith('feeds/') && tail.length > 'feeds/'.length) {
+      return { kind: 'public', key: tail, listenerToken: matched };
+    }
     if (tail.startsWith('audio/') && tail.length > 'audio/'.length) return { kind: 'public', key: tail };
     return { kind: 'not-found' };
   }
@@ -187,6 +217,9 @@ function routeFor(pathname: string, env: SiteEnv): Route {
   const editionJson = EDITION_JSON_PATH.exec(pathname);
   if (editionJson) return { kind: 'gated', key: `editions/${editionJson[1]}.json` };
   if (pathname.startsWith('/editions/')) return { kind: 'not-found' };
+  const episodeJson = EPISODE_JSON_PATH.exec(pathname);
+  if (episodeJson) return { kind: 'gated', key: `episodes/${episodeJson[1]}-${episodeJson[2]}.json` };
+  if (pathname.startsWith('/episodes/')) return { kind: 'not-found' };
   return { kind: 'gated', key: pathname.slice(1) };
 }
 
@@ -250,7 +283,7 @@ function withoutRangeHeaders(headers: Headers): Headers {
   return copy;
 }
 
-async function serveObject(request: Request, env: SiteEnv, key: string): Promise<Response> {
+async function serveObject(request: Request, env: SiteEnv, key: string, listenerToken?: string): Promise<Response> {
   const cacheControl = cacheControlFor(key);
   const head = request.method === 'HEAD';
   // Every error answer below is no-cache (cacheControlFor's comment).
@@ -364,6 +397,13 @@ async function serveObject(request: Request, env: SiteEnv, key: string): Promise
   // stripped before the get.
   if (range) return rangeNotSatisfiable(object.size);
 
+  if (listenerToken !== undefined && key.startsWith('feeds/') && key.endsWith('.xml')) {
+    const rewritten = (await object.text()).replaceAll(PODCAST_TOKEN_PLACEHOLDER, listenerToken);
+    const rewrittenBytes = new TextEncoder().encode(rewritten);
+    headers.set('Content-Length', String(rewrittenBytes.byteLength));
+    return new Response(head ? null : rewrittenBytes, withSecurityHeaders({ status: 200, headers }, cacheControl));
+  }
+
   headers.set('Content-Length', String(object.size));
   return new Response(head ? null : object.body, withSecurityHeaders({ status: 200, headers }, cacheControl));
 }
@@ -387,7 +427,7 @@ export function createSiteHandler(resolveJwks: JwksResolver = remoteJwksResolver
     if (route.kind === 'gated' && !(await isAccessValid(request, env, resolveJwks))) {
       return plain(403, 'Forbidden', { head });
     }
-    return serveObject(request, env, route.key);
+    return serveObject(request, env, route.key, route.kind === 'public' ? route.listenerToken : undefined);
   };
 }
 
