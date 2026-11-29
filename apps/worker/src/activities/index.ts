@@ -11,7 +11,7 @@ import { publishActivities } from './publish.ts';
 import { researchActivities } from './research.ts';
 import { storyActivities } from './stories.ts';
 
-export type { ActivityDeps } from './deps.ts';
+export { type ActivityDeps, describeModelChains } from './deps.ts';
 
 /** All newsroom activities, bound to their dependencies. */
 export function createActivities(deps: ActivityDeps) {

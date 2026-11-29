@@ -24,6 +24,9 @@ export const VocabularyItem = z.object({
 });
 export type VocabularyItem = z.infer<typeof VocabularyItem>;
 
+/** Most vocabulary cards stored for one story; the writer is asked for 0-3. */
+export const MAX_VOCABULARY_CARDS = 3;
+
 export const StorySummary = z.object({
   headlineEn: z.string().min(1).describe('English headline, at most 12 words, concrete and specific'),
   summaryEn: z
@@ -47,6 +50,8 @@ export const StorySummary = z.object({
     .max(5)
     .default(3)
     .describe('How much a technology professional should care: 5 major, 3 worth knowing, 1 minor'),
+  // Looser than MAX_VOCABULARY_CARDS on purpose: an answer with a card too
+  // many is trimmed by the writer activity, not rejected with its whole story.
   vocabulary: z
     .array(VocabularyItem)
     .max(5)
