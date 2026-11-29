@@ -73,6 +73,15 @@ export const summaries = sqliteTable(
       .default([]),
     model: text().notNull(),
     createdAt: text().notNull().default(now),
+    /**
+     * Where this summary's cards stand with the vocabulary check, so that "no
+     * verdict rows" is never ambiguous. 'legacy': stored before the check
+     * existed (set by migration 0004), shown as stored. 'pending': not checked
+     * yet, no card shown. 'checked': verdict rows exist, only passed cards shown.
+     */
+    vocabularyState: text({ enum: ['legacy', 'pending', 'checked'] })
+      .notNull()
+      .default('pending'),
   },
   // One summary per (story, prompt version): the idempotency key for summarizeStory.
   (t) => [primaryKey({ columns: [t.storyId, t.promptVersion] })],
@@ -81,8 +90,7 @@ export const summaries = sqliteTable(
 /**
  * The per-card verdict of the vocabulary self-check (design Section 9, P1). The
  * card text is copied here so a verdict stays readable and queryable on its own.
- * Rows are replaced whenever their summary is regenerated or discarded. A
- * summary with no rows at all predates the check.
+ * Rows are replaced whenever their summary is regenerated or discarded.
  */
 export const vocabularyVerdicts = sqliteTable(
   'vocabulary_verdicts',

@@ -3,6 +3,7 @@
 // config/newsroom.json, tried in turn. Adding or swapping a provider changes
 // this file and the config, never the activities.
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
+import { HOSTED_MODEL_TIMEOUT_MS } from '@newsroom/core';
 import { type Db, schema } from '@newsroom/core/db';
 import { Context } from '@temporalio/activity';
 import { type LanguageModel, Output, streamText } from 'ai';
@@ -20,8 +21,6 @@ export interface ModelChoice {
   timeoutMs?: number;
 }
 
-/** How long a hosted attempt may take before falling through to the next model. */
-const HOSTED_TIMEOUT_MS = 90_000;
 const HEARTBEAT_EVERY_MS = 5_000;
 
 /**
@@ -43,7 +42,7 @@ export function modelChain(specs: readonly string[], env: NodeJS.ProcessEnv = pr
         name: id,
         model: createGoogleGenerativeAI({ apiKey })(id),
         providerOptions: { google: { thinkingConfig: { thinkingLevel: 'low' } } },
-        timeoutMs: HOSTED_TIMEOUT_MS,
+        timeoutMs: HOSTED_MODEL_TIMEOUT_MS,
       });
     } else {
       throw new Error(`Unknown model provider in "${spec}" (expected ollama: or google:)`);

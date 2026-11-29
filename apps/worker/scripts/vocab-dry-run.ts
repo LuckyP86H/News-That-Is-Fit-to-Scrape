@@ -9,14 +9,15 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PROMPT_VERSION } from '@newsroom/core';
 import { openDb, schema } from '@newsroom/core/db';
 import { MockActivityEnvironment } from '@temporalio/testing';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { createActivities, defaultDeps } from '../src/activities/index.ts';
 
 const [date, source] = process.argv.slice(2);
 if (!date || !source) throw new Error('usage: vocab-dry-run.ts <YYYY-MM-DD> <newsroom.db>');
-const promptVersion = process.env.DRY_RUN_PROMPT_VERSION ?? 'v2';
+const promptVersion = process.env.DRY_RUN_PROMPT_VERSION ?? PROMPT_VERSION;
 
 const copy = join(mkdtempSync(join(tmpdir(), 'vocab-dry-run-')), 'newsroom.db');
 execFileSync('sqlite3', ['-readonly', source, `.backup '${copy}'`]);
@@ -42,12 +43,16 @@ for (const { id } of stories) {
     console.error(`story ${id}: check failed: ${String(err).slice(0, 200)}`);
   }
   console.error(`story ${id}: ${((Date.now() - started) / 1000).toFixed(1)}s`);
-  for (const v of db
+  const verdicts = db
     .select()
     .from(schema.vocabularyVerdicts)
-    .where(eq(schema.vocabularyVerdicts.storyId, id))
+    .where(and(eq(schema.vocabularyVerdicts.storyId, id), eq(schema.vocabularyVerdicts.promptVersion, promptVersion)))
     .orderBy(asc(schema.vocabularyVerdicts.position))
-    .all()) {
+    .all();
+  if (verdicts.length === 0) {
+    console.error(`story ${id}: no verdict rows (no ${promptVersion} summary, no cards, or the check failed early)`);
+  }
+  for (const v of verdicts) {
     console.log(
       `| ${id} | ${cell(v.term)} | ${cell(v.definitionEn)} | ${v.status} | ${v.checker ?? ''} | ${cell(v.reason)} |`,
     );

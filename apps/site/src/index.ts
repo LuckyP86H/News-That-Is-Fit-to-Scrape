@@ -22,7 +22,11 @@ export interface SiteEnv {
   EDITIONS: R2Bucket;
   TEAM_DOMAIN?: string;
   POLICY_AUD?: string;
-  /** A single listener token: the original secret, still honoured. */
+  /**
+   * A single listener token: the original secret, still honoured. Once every
+   * listener has an entry in PODCAST_TOKENS, delete it (`wrangler secret delete
+   * PODCAST_TOKEN`): while it is set, its holder is still admitted.
+   */
   PODCAST_TOKEN?: string;
   /**
    * One token per listener (design Section 5.5), as a JSON object of name to
@@ -210,22 +214,24 @@ type Route =
   | { kind: 'not-found' };
 
 /**
- * Maps a decoded pathname to an R2 key and its auth class. The token
- * route can only ever produce feeds/ or audio/ keys, by construction:
- * the rest of the path is appended to one of those two fixed prefixes.
+ * Maps a path to an R2 key and its auth class, from the decoded pathname and,
+ * for the token route, the raw one: the token is one raw path segment, decoded
+ * on its own, so a token containing "/" (sent as %2F) stays whole. The token
+ * route can only ever produce feeds/ or audio/ keys, by construction: the rest
+ * of the path is appended to one of those two fixed prefixes.
  */
-function routeFor(pathname: string, env: SiteEnv): Route {
+function routeFor(pathname: string, raw: string, env: SiteEnv): Route {
   if (pathname === '/pub/static' || pathname.startsWith('/pub/static/')) {
     const rest = pathname.slice('/pub/static/'.length);
     if (rest === '') return { kind: 'not-found' };
     return { kind: 'public', key: `pub/static/${rest}` };
   }
   if (pathname.startsWith('/pub/')) {
-    const rest = pathname.slice('/pub/'.length);
-    const slash = rest.indexOf('/');
-    if (slash <= 0) return { kind: 'not-found' };
-    const token = rest.slice(0, slash);
-    const tail = rest.slice(slash + 1);
+    // The whole path decoded already, so each segment decodes too.
+    const [, prefix = '', encodedToken = '', ...rest] = raw.split('/');
+    const token = decodeURIComponent(encodedToken);
+    if (decodeURIComponent(prefix) !== 'pub' || token === '' || rest.length === 0) return { kind: 'not-found' };
+    const tail = rest.map(decodeURIComponent).join('/');
     if (!isListenerToken(token, env)) return { kind: 'not-found' };
     if (tail.startsWith('feeds/') && tail.length > 'feeds/'.length) return { kind: 'feed', key: tail, token };
     if (tail.startsWith('audio/') && tail.length > 'audio/'.length) return { kind: 'public', key: tail };
@@ -460,7 +466,8 @@ async function serveFeed(request: Request, env: SiteEnv, key: string, token: str
   stored.writeHttpMetadata(headers);
   if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/rss+xml; charset=utf-8');
   headers.set('ETag', current.httpEtag);
-  const cacheControl = 'no-cache';
+  // These bytes carry one listener's token: no shared cache may keep them.
+  const cacheControl = 'private, no-cache';
 
   const modifiedSince = (name: string): boolean | undefined => {
     const since = Date.parse(request.headers.get(name) ?? '');
@@ -502,15 +509,16 @@ export function createSiteHandler(resolveJwks: JwksResolver = remoteJwksResolver
     if (request.method !== 'GET' && !head) {
       return plain(405, 'Method not allowed', { headers: { Allow: 'GET, HEAD' } });
     }
+    const raw = rawPathname(request.url);
     let pathname: string;
     try {
-      pathname = decodeURIComponent(rawPathname(request.url));
+      pathname = decodeURIComponent(raw);
     } catch {
       return plain(404, 'Not found', { head });
     }
     if (pathname.includes('..')) return plain(404, 'Not found', { head });
 
-    const route = routeFor(pathname, env);
+    const route = routeFor(pathname, raw, env);
     if (route.kind === 'not-found') return plain(404, 'Not found', { head });
     if (route.kind === 'gated' && !(await isAccessValid(request, env, resolveJwks))) {
       return plain(403, 'Forbidden', { head });

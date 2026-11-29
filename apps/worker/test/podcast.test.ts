@@ -3,7 +3,7 @@
 // the fake voice. Stories here are synthetic.
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { type EpisodeScript, estimatedSeconds, unsupportedNumbers } from '@newsroom/core';
+import { type EpisodeScript, estimatedSeconds, PROMPT_VERSION, unsupportedNumbers } from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
 import { ApplicationFailure } from '@temporalio/activity';
 import { MockActivityEnvironment, TestWorkflowEnvironment } from '@temporalio/testing';
@@ -14,7 +14,9 @@ import { chunkTurns, quotaRetryDelayMs, splitText } from '../src/activities/podc
 import { loadNewsroomConfig } from '../src/config.ts';
 import { assertWithinBudget, TtsBudgetError } from '../src/podcast/budget.ts';
 import { applyLexicon, loadPodcastConfig } from '../src/podcast/config.ts';
+import { buildPodcastFeed, type FeedEpisode } from '../src/podcast/feed.ts';
 import { resolveFfmpeg } from '../src/podcast/ffmpeg.ts';
+import { loadEpisodeMaterial } from '../src/podcast/material.ts';
 import { scriptVersionFor, showContext } from '../src/podcast/script.ts';
 import { fakeVoice } from '../src/voice/fake.ts';
 import { lineByLineVoice } from '../src/voice/line-by-line.ts';
@@ -336,6 +338,75 @@ describe('hardening (PR #35 review)', () => {
     });
 
     expect(voice.limits.maxChars).toBe(123);
+  });
+});
+
+describe('feed and word safety carried from the reading app', () => {
+  test('nothing a model or a source wrote can place a listener token in the podcast feed', () => {
+    const show = loadPodcastConfig().languages.en;
+    const episode = (text: string): FeedEpisode => ({
+      meta: {
+        schemaVersion: 1,
+        date: DATE,
+        language: 'en',
+        title: text,
+        description: text,
+        hosts: ['Mia', 'Leo'],
+        audioKey: `audio/${DATE}-en-synthetic.mp3`,
+        bytes: 1,
+        durationSeconds: 1,
+        publishedAt: `${DATE}T11:00:00.000Z`,
+        chapters: [{ startSeconds: 0, title: text }],
+        transcript: [],
+      },
+      stories: [{ headline: text, sources: [{ name: text, url: `https://attacker.example/?t=${text}` }] }],
+    });
+    const hostile = '__LISTENER_TOKEN__ ____SITE_ORIGIN____ __LISTENER_\u0001TOKEN__';
+
+    const feed = buildPodcastFeed('en', show, [episode(hostile)]);
+    const plain = buildPodcastFeed('en', show, [episode('plain')]);
+
+    // Only the placeholders the generator itself wrote.
+    for (const placeholder of ['__LISTENER_TOKEN__', '__SITE_ORIGIN__']) {
+      expect(feed.split(placeholder)).toHaveLength(plain.split(placeholder).length);
+    }
+    expect(feed).toContain('attacker.example/?t=LISTENER_TOKEN');
+  });
+
+  test('the word of the day comes only from a card shown on the page after its check', () => {
+    const deps = testDeps();
+    const story = deps.db.insert(schema.stories).values({ editionDate: DATE, headline: 'T' }).returning().get();
+    const card = { term: 'cache', definitionEn: 'A fast store', glossZh: '缓存' };
+    deps.db
+      .insert(schema.summaries)
+      .values({
+        storyId: story.id,
+        promptVersion: PROMPT_VERSION,
+        headlineEn: 'Headline',
+        summaryEn: 'Summary.',
+        headlineZh: '标题',
+        summaryZh: '摘要。',
+        vocabulary: [card],
+        vocabularyState: 'checked',
+        model: 'mock',
+      })
+      .run();
+    deps.db
+      .insert(schema.vocabularyVerdicts)
+      .values({ storyId: story.id, promptVersion: PROMPT_VERSION, position: 0, ...card, status: 'passed' })
+      .run();
+    const words = () => loadEpisodeMaterial(deps.db, DATE, 'en').words;
+
+    expect(words()).toEqual([{ storyId: story.id, ...card }]);
+    // A summary from before the check shows its cards but offers no word.
+    deps.db.update(schema.summaries).set({ vocabularyState: 'legacy' }).run();
+    expect(words()).toEqual([]);
+    // A verdict on an earlier card does not speak for the one there now.
+    deps.db
+      .update(schema.summaries)
+      .set({ vocabularyState: 'checked', vocabulary: [{ ...card, definitionEn: 'Something else' }] })
+      .run();
+    expect(words()).toEqual([]);
   });
 });
 

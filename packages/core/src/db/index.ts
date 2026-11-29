@@ -8,10 +8,12 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import type { EpisodeMeta } from '../episode.ts';
 import type { RenderedStory } from '../render.ts';
 import { PROMPT_VERSION } from '../summary.ts';
+import { isSameCard } from '../vocabulary.ts';
 import * as schema from './schema.ts';
 
 export * as schema from './schema.ts';
 export type Db = ReturnType<typeof openDb>;
+type VocabularyState = typeof schema.summaries.$inferSelect.vocabularyState;
 
 /**
  * The workspace root, found by walking up from the process working directory to
@@ -53,26 +55,29 @@ export function openDb(path: string = DEFAULT_DB_PATH) {
 }
 
 /**
- * The cards of one summary that may be shown: those the vocabulary check passed.
- * A summary with no verdict rows predates the check, and its cards are returned
- * as stored, so past editions render unchanged.
+ * The cards of one summary that may be shown. A 'legacy' summary predates the
+ * vocabulary check and shows its cards as stored, so past editions render
+ * unchanged. A 'pending' one shows none: the check has not recorded anything,
+ * whatever the reason. A 'checked' one shows a card only when the verdict at
+ * its position passed that same term, definition and gloss.
  */
 function publishableVocabulary(
   db: Db,
-  storyId: number,
-  promptVersion: string,
+  { storyId, promptVersion, state }: { storyId: number; promptVersion: string; state: VocabularyState },
   cards: RenderedStory['vocabulary'],
 ): RenderedStory['vocabulary'] {
+  if (state === 'legacy') return cards;
+  if (state === 'pending') return [];
   const verdicts = db
-    .select({ position: schema.vocabularyVerdicts.position, status: schema.vocabularyVerdicts.status })
+    .select()
     .from(schema.vocabularyVerdicts)
     .where(
       and(eq(schema.vocabularyVerdicts.storyId, storyId), eq(schema.vocabularyVerdicts.promptVersion, promptVersion)),
     )
     .all();
-  if (verdicts.length === 0) return cards;
-  const passed = new Set(verdicts.filter((v) => v.status === 'passed').map((v) => v.position));
-  return cards.filter((_, position) => passed.has(position));
+  return cards.filter((card, position) =>
+    verdicts.some((v) => v.position === position && v.status === 'passed' && isSameCard(v, card)),
+  );
 }
 
 /** Prompt versions newest first: the summary shown for a story is the first one it has. */
@@ -143,7 +148,11 @@ export function getEditionStories(db: Db, editionDate: string): RenderedStory[] 
       ...(s.category ? { category: s.category } : {}),
       ...(s.importance ? { importance: s.importance } : {}),
       basis: articles.some((a) => a.excerpt.trim() !== '') ? ('article' as const) : ('headline' as const),
-      vocabulary: publishableVocabulary(db, s.storyId, s.promptVersion, s.vocabulary),
+      vocabulary: publishableVocabulary(
+        db,
+        { storyId: s.storyId, promptVersion: s.promptVersion, state: s.vocabularyState },
+        s.vocabulary,
+      ),
       sources: articles.map(({ name, url }) => ({ name, url })),
     };
   });

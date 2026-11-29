@@ -38,22 +38,14 @@ export function loadEpisodeMaterial(db: Db, date: string, language: PodcastLangu
       .map((a) => ({ ...a, excerpt: a.excerpt.slice(0, MAX_EXCERPT_CHARS) })),
   }));
 
-  // The word of the day comes only from cards the vocabulary check passed: a
-  // summary that predates the check has no verdicts and offers no word.
+  // The word of the day comes only from cards the vocabulary check passed, as
+  // the page would show them. A summary that predates the check offers no word,
+  // though its cards are still shown.
+  const shown = new Map(rows.map((story) => [story.storyId, story.vocabulary] as const));
   const words: EpisodeWord[] = [...editionSummaries(db, date).values()].flatMap((summary) =>
-    db
-      .select()
-      .from(schema.vocabularyVerdicts)
-      .where(
-        and(
-          eq(schema.vocabularyVerdicts.storyId, summary.storyId),
-          eq(schema.vocabularyVerdicts.promptVersion, summary.promptVersion),
-          eq(schema.vocabularyVerdicts.status, 'passed'),
-        ),
-      )
-      .orderBy(asc(schema.vocabularyVerdicts.position))
-      .all()
-      .map((v) => ({ storyId: v.storyId, term: v.term, definitionEn: v.definitionEn, glossZh: v.glossZh })),
+    summary.vocabularyState === 'checked'
+      ? (shown.get(summary.storyId) ?? []).map((card) => ({ storyId: summary.storyId, ...card }))
+      : [],
   );
 
   const earlier = db

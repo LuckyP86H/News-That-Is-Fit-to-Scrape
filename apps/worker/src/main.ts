@@ -3,7 +3,7 @@ import { loadClientConnectConfig } from '@temporalio/envconfig';
 import { AiSdkPlugin } from '@temporalio/vercel-ai-sdk';
 import { NativeConnection, Worker } from '@temporalio/worker';
 import { ollama } from 'ollama-ai-provider-v2';
-import { createActivities, defaultDeps } from './activities/index.ts';
+import { createActivities, defaultDeps, describeModelChains } from './activities/index.ts';
 import { AUDIO_TASK_QUEUE, LLM_TASK_QUEUE, TASK_QUEUE } from './queues.ts';
 
 export { AUDIO_TASK_QUEUE, LLM_TASK_QUEUE, TASK_QUEUE } from './queues.ts';
@@ -12,6 +12,8 @@ export { AUDIO_TASK_QUEUE, LLM_TASK_QUEUE, TASK_QUEUE } from './queues.ts';
 const config = loadClientConnectConfig();
 const connection = await NativeConnection.connect(config.connectionOptions);
 try {
+  const deps = defaultDeps();
+  console.log(`Model chains: ${describeModelChains(deps)}`);
   const {
     summarizeStory,
     checkSummary,
@@ -20,7 +22,7 @@ try {
     checkVocabulary,
     synthesizeEpisode,
     ...newsroomActivities
-  } = createActivities(defaultDeps());
+  } = createActivities(deps);
   // Step 10: the deep-dive agent's model calls become activities through
   // this plugin; its model provider is the same local Ollama as the rest
   // of the newsroom. The provider's type predates the plugin's ProviderV4
