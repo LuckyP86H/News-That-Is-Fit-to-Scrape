@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PROMPT_VERSION, type RenderedStory } from '@newsroom/core';
 import { DATA_DIR, type Db, getEditionStories, openDb, schema } from '@newsroom/core/db';
-import { and, asc, desc, eq } from 'drizzle-orm';
+import { asc, desc, eq } from 'drizzle-orm';
 
 // One connection per server process (also survives dev-server module reloads).
 const globalForDb = globalThis as typeof globalThis & { newsroomDb?: Db };
@@ -50,19 +50,31 @@ export interface EditionStoryRef {
 /**
  * The edition's summarized stories with their story IDs, in the same order
  * `getEditionStories` returns them (Step 10: the reader page's Deep dive
- * button needs the ID to start `deepDiveWorkflow` for that story).
+ * button needs the ID to start `deepDiveWorkflow` for that story). Uses the
+ * same prompt-version fallback rule as `getEditionStories` so historical
+ * editions stay 1:1 across prompt version bumps.
  */
 export function listEditionStoryRefs(date: string): EditionStoryRef[] {
-  return db()
-    .select({ storyId: schema.stories.id, headlineEn: schema.summaries.headlineEn })
+  const rows = db()
+    .select({
+      storyId: schema.stories.id,
+      promptVersion: schema.summaries.promptVersion,
+      headlineEn: schema.summaries.headlineEn,
+    })
     .from(schema.stories)
-    .innerJoin(
-      schema.summaries,
-      and(eq(schema.summaries.storyId, schema.stories.id), eq(schema.summaries.promptVersion, PROMPT_VERSION)),
-    )
+    .innerJoin(schema.summaries, eq(schema.summaries.storyId, schema.stories.id))
     .where(eq(schema.stories.editionDate, date))
-    .orderBy(asc(schema.stories.id))
+    .orderBy(asc(schema.stories.id), desc(schema.summaries.createdAt), desc(schema.summaries.promptVersion))
     .all();
+
+  const byStory = new Map<number, (typeof rows)[number]>();
+  for (const row of rows) {
+    const existing = byStory.get(row.storyId);
+    if (!existing || (existing.promptVersion !== PROMPT_VERSION && row.promptVersion === PROMPT_VERSION)) {
+      byStory.set(row.storyId, row);
+    }
+  }
+  return [...byStory.values()].map(({ storyId, headlineEn }) => ({ storyId, headlineEn }));
 }
 
 /** A finished deep dive's stored briefing (Step 10), or null when none exists for the story. */

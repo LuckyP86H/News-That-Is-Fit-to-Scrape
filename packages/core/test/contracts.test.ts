@@ -2,11 +2,15 @@ import { describe, expect, test } from 'vitest';
 import {
   type DailyEditionInput,
   DEFAULT_APPROVAL_TIMEOUT,
+  type DroppedVocabularyCard,
+  formatDroppedVocabulary,
   formatPageExcerpts,
   parseApprovalTimeoutMs,
   storyDropReasonForError,
   validateDailyEditionInput,
 } from '../src/contracts.ts';
+import { getEditionStories, getVerifiedVocabularyForEdition, openDb, schema } from '../src/db/index.ts';
+import { PROMPT_VERSION } from '../src/summary.ts';
 
 describe('parseApprovalTimeoutMs', () => {
   test('parses the units the plan uses', () => {
@@ -122,5 +126,265 @@ const PAGE_CASES: [Record<string, number>, string][] = [
 describe('formatPageExcerpts (pinned to the console copy in apps/console/lib/progress.ts)', () => {
   test.each(PAGE_CASES)('%o → %s', (counts, line) => {
     expect(formatPageExcerpts(counts)).toBe(line);
+  });
+});
+
+const DROPPED_VOCABULARY_CASES: [readonly DroppedVocabularyCard[], string][] = [
+  [[], 'none'],
+  [
+    [{ storyId: 4, term: 'inference', reason: 'not verbatim in excerpt' }],
+    '1 card — story 4 "inference" (not verbatim in excerpt)',
+  ],
+  [
+    [
+      { storyId: 9, term: 'quantization', reason: 'definition unsupported by source' },
+      { storyId: 3, term: 'token', reason: 'gloss mismatches context' },
+      { storyId: 3, term: 'agentic', reason: 'term absent from excerpt' },
+    ],
+    '3 cards — story 3 "agentic" (term absent from excerpt); story 3 "token" (gloss mismatches context); story 9 "quantization" (definition unsupported by source)',
+  ],
+];
+
+describe('formatDroppedVocabulary (pinned to the console copy in apps/console/lib/progress.ts)', () => {
+  test.each(DROPPED_VOCABULARY_CASES)('%o → %s', (cards, line) => {
+    const snapshot = [...cards];
+    expect(formatDroppedVocabulary(cards)).toBe(line);
+    expect(cards).toEqual(snapshot);
+  });
+});
+
+describe('getEditionStories & getVerifiedVocabularyForEdition (P1 prompt-version cliff + verified vocab)', () => {
+  test('prefers PROMPT_VERSION when present, falls back to latest createdAt/promptVersion for historical rows, and returns editorial fields', () => {
+    const db = openDb(':memory:');
+    db.insert(schema.sources)
+      .values([
+        { id: 'src-a', name: 'Source A', feedUrl: 'https://a.example/rss', language: 'en' },
+        { id: 'src-b', name: 'Source B', feedUrl: 'https://b.example/rss', language: 'en' },
+      ])
+      .run();
+    const art1 = db
+      .insert(schema.articles)
+      .values({ sourceId: 'src-b', canonicalUrl: 'https://b.example/1', title: 'B1' })
+      .returning({ id: schema.articles.id })
+      .get();
+    const art2 = db
+      .insert(schema.articles)
+      .values({ sourceId: 'src-a', canonicalUrl: 'https://a.example/2', title: 'A2' })
+      .returning({ id: schema.articles.id })
+      .get();
+
+    // Story 1: historical legacy row stored only under 'v1' (createdAt fallback).
+    const s1 = db
+      .insert(schema.stories)
+      .values({ editionDate: '2026-11-25', headline: 'Legacy story' })
+      .returning({ id: schema.stories.id })
+      .get();
+    db.insert(schema.storyArticles)
+      .values([
+        { storyId: s1.id, articleId: art1.id },
+        { storyId: s1.id, articleId: art2.id },
+      ])
+      .run();
+    db.insert(schema.summaries)
+      .values([
+        {
+          storyId: s1.id,
+          promptVersion: 'v0',
+          headlineEn: 'Oldest v0 headline',
+          summaryEn: 'Oldest.',
+          headlineZh: '旧标题',
+          summaryZh: '旧摘要。',
+          vocabulary: [],
+          model: 'mock',
+          createdAt: '2026-11-25T01:00:00.000Z',
+        },
+        {
+          storyId: s1.id,
+          promptVersion: 'v1',
+          headlineEn: 'Historical v1 headline',
+          summaryEn: 'Historical summary.',
+          headlineZh: '历史标题',
+          summaryZh: '历史摘要。',
+          vocabulary: [{ term: 'latency', definitionEn: 'Response delay', glossZh: '延迟' }],
+          model: 'mock',
+          createdAt: '2026-11-25T02:00:00.000Z',
+        },
+      ])
+      .run();
+
+    // Story 2: has both 'v1' (newer timestamp) and PROMPT_VERSION (older timestamp); PROMPT_VERSION must win.
+    const s2 = db
+      .insert(schema.stories)
+      .values({ editionDate: '2026-11-25', headline: 'Current prompt story' })
+      .returning({ id: schema.stories.id })
+      .get();
+    db.insert(schema.summaries)
+      .values([
+        {
+          storyId: s2.id,
+          promptVersion: 'v1',
+          headlineEn: 'Stale v1 headline',
+          summaryEn: 'Stale.',
+          headlineZh: '旧',
+          summaryZh: '旧。',
+          vocabulary: [],
+          model: 'mock',
+          createdAt: '2026-11-26T10:00:00.000Z',
+        },
+        {
+          storyId: s2.id,
+          promptVersion: PROMPT_VERSION,
+          headlineEn: 'Current prompt headline',
+          summaryEn: 'Current summary.',
+          headlineZh: '当前标题',
+          summaryZh: '当前摘要。',
+          category: 'chips',
+          significance: 'lead',
+          whyItMattersEn: 'Supply shifts shape model training budgets.',
+          whyItMattersZh: '供应变化影响模型训练预算。',
+          vocabulary: [{ term: 'wafer', definitionEn: 'Silicon slice', glossZh: '晶圆' }],
+          model: 'mock',
+          createdAt: '2026-11-25T05:00:00.000Z',
+        },
+      ])
+      .run();
+
+    // Story 3: unsummarized story is left out.
+    db.insert(schema.stories).values({ editionDate: '2026-11-25', headline: 'Failed story' }).run();
+
+    const stories = getEditionStories(db, '2026-11-25');
+    expect(stories).toHaveLength(2);
+    expect(stories[0]).toEqual({
+      storyId: s1.id,
+      headlineEn: 'Historical v1 headline',
+      summaryEn: 'Historical summary.',
+      headlineZh: '历史标题',
+      summaryZh: '历史摘要。',
+      category: 'industry',
+      significance: 'notable',
+      whyItMattersEn: '',
+      whyItMattersZh: '',
+      vocabulary: [{ term: 'latency', definitionEn: 'Response delay', glossZh: '延迟' }],
+      sources: [
+        { name: 'Source B', url: 'https://b.example/1' },
+        { name: 'Source A', url: 'https://a.example/2' },
+      ],
+    });
+    expect(stories[1]).toEqual({
+      storyId: s2.id,
+      headlineEn: 'Current prompt headline',
+      summaryEn: 'Current summary.',
+      headlineZh: '当前标题',
+      summaryZh: '当前摘要。',
+      category: 'chips',
+      significance: 'lead',
+      whyItMattersEn: 'Supply shifts shape model training budgets.',
+      whyItMattersZh: '供应变化影响模型训练预算。',
+      vocabulary: [{ term: 'wafer', definitionEn: 'Silicon slice', glossZh: '晶圆' }],
+      sources: [],
+    });
+  });
+
+  test('getVerifiedVocabularyForEdition filters vocabularyVerdicts by passed === true and falls back on legacy rows', () => {
+    const db = openDb(':memory:');
+
+    // Story 1: P1 row with mixed verdicts (1 passed, 1 failed).
+    const s1 = db
+      .insert(schema.stories)
+      .values({ editionDate: '2026-11-27', headline: 'Checked story' })
+      .returning({ id: schema.stories.id })
+      .get();
+    db.insert(schema.summaries)
+      .values({
+        storyId: s1.id,
+        promptVersion: PROMPT_VERSION,
+        headlineEn: 'Checked headline',
+        summaryEn: 'Summary.',
+        headlineZh: '标题',
+        summaryZh: '摘要。',
+        vocabulary: [{ term: 'throughput', definitionEn: 'Units processed per second', glossZh: '吞吐量' }],
+        vocabularyVerdicts: [
+          {
+            term: 'throughput',
+            definitionEn: 'Units processed per second',
+            glossZh: '吞吐量',
+            passed: true,
+          },
+          {
+            term: 'hallucinated-term',
+            definitionEn: 'Not in source',
+            glossZh: '无',
+            passed: false,
+            reason: 'term absent from excerpt',
+          },
+        ],
+        model: 'mock',
+      })
+      .run();
+
+    // Story 2: P1 row where every candidate failed (verdicts non-empty, 0 passed) -> returns none, no fallback.
+    const s2 = db
+      .insert(schema.stories)
+      .values({ editionDate: '2026-11-27', headline: 'All pruned story' })
+      .returning({ id: schema.stories.id })
+      .get();
+    db.insert(schema.summaries)
+      .values({
+        storyId: s2.id,
+        promptVersion: PROMPT_VERSION,
+        headlineEn: 'All pruned headline',
+        summaryEn: 'Summary.',
+        headlineZh: '标题',
+        summaryZh: '摘要。',
+        vocabulary: [{ term: 'stale', definitionEn: 'Should not surface', glossZh: '旧' }],
+        vocabularyVerdicts: [
+          {
+            term: 'stale',
+            definitionEn: 'Should not surface',
+            glossZh: '旧',
+            passed: false,
+            reason: 'definition unsupported',
+          },
+        ],
+        model: 'mock',
+      })
+      .run();
+
+    // Story 3: legacy pre-P1 row ('v2', empty vocabularyVerdicts) -> falls back to summary.vocabulary.
+    const s3 = db
+      .insert(schema.stories)
+      .values({ editionDate: '2026-11-27', headline: 'Legacy story' })
+      .returning({ id: schema.stories.id })
+      .get();
+    db.insert(schema.summaries)
+      .values({
+        storyId: s3.id,
+        promptVersion: 'v1',
+        headlineEn: 'Legacy headline',
+        summaryEn: 'Summary.',
+        headlineZh: '标题',
+        summaryZh: '摘要。',
+        vocabulary: [{ term: 'benchmark', definitionEn: 'Standardized evaluation test', glossZh: '基准测试' }],
+        vocabularyVerdicts: [],
+        model: 'mock',
+      })
+      .run();
+
+    expect(getVerifiedVocabularyForEdition(db, '2026-11-27')).toEqual([
+      {
+        storyId: s1.id,
+        headlineEn: 'Checked headline',
+        term: 'throughput',
+        definitionEn: 'Units processed per second',
+        glossZh: '吞吐量',
+      },
+      {
+        storyId: s3.id,
+        headlineEn: 'Legacy headline',
+        term: 'benchmark',
+        definitionEn: 'Standardized evaluation test',
+        glossZh: '基准测试',
+      },
+    ]);
   });
 });

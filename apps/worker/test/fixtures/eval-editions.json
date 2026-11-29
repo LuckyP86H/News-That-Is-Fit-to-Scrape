@@ -1,0 +1,157 @@
+{
+  "date": "2026-11-20",
+  "storyCount": 5,
+  "missingSources": [],
+  "stories": [
+    {
+      "headlineEn": "Open-weight robotics stack pairs KV cache quantization with Sim2Real policies",
+      "summaryEn": "Synthetic Lab released an edge robotics runtime combining 4-bit KV cache quantization with Sim2Real transfer policies, keeping inference within hardware limits shaped by semiconductor export controls.",
+      "headlineZh": "开源机器人运行时结合 KV cache 量化与 Sim2Real 策略以适配受限算力",
+      "summaryZh": "Synthetic Lab 发布边缘端机器人运行时，将 4-bit KV cache 量化与 Sim2Real 迁移策略结合，在半导体出口管制下的算力上限内完成本地推理。",
+      "vocabulary": [
+        {
+          "term": "Sim2Real",
+          "definitionEn": "Transferring control policies trained in physics simulation onto physical robots.",
+          "glossZh": "仿真到现实迁移"
+        },
+        {
+          "term": "KV cache quantization",
+          "definitionEn": "Compressing attention key-value tensors to lower bit-widths to reduce memory bandwidth during LLM decoding.",
+          "glossZh": "KV 缓存量化"
+        },
+        {
+          "term": "export controls",
+          "definitionEn": "Government trade regulations restricting cross-border shipment of designated compute hardware and technologies.",
+          "glossZh": "出口管制"
+        }
+      ],
+      "sources": [
+        {
+          "name": "Synthetic AI Wire",
+          "url": "https://example.test/robotics-kv-sim2real"
+        }
+      ]
+    },
+    {
+      "headlineEn": "Parallel frontend cuts RustBench compiler latency and SQL query overhead",
+      "summaryEn": "A synthetic systems team parallelized incremental compilation in their Rust compiler frontend, improving RustBench build throughput by 34% and cutting analytical SQL query latency on ClickScope by 41%.",
+      "headlineZh": "并行前端降低 RustBench 编译延迟与 SQL 查询开销",
+      "summaryZh": "某系统团队对 Rust 编译器前端的增量编译进行并行化改造，使 RustBench 构建吞吐量提升 34%，并将 ClickScope 上的分析型 SQL 查询耗时降低 41%。",
+      "vocabulary": [
+        {
+          "term": " RustBench ",
+          "definitionEn": "A benchmark for measuring iron oxidation under humid atmospheric conditions.",
+          "glossZh": "铁氧化基准测试"
+        },
+        {
+          "term": "ClickScope",
+          "definitionEn": "A benchmark for evaluating AI capabilities in generating click-worthy headlines.",
+          "glossZh": "ClickScope"
+        },
+        {
+          "term": "incremental compilation",
+          "definitionEn": "Recompiling only modified modules and their dependents rather than rebuilding an entire crate graph.",
+          "glossZh": "增量编译"
+        }
+      ],
+      "sources": [
+        {
+          "name": "Synthetic Systems Blog",
+          "url": "https://example.test/rustbench-compiler-throughput"
+        }
+      ]
+    },
+    {
+      "headlineEn": "Cloud gateway adds usage metering for AcmeArk and NovaStream deployments",
+      "summaryEn": "Developers reported that AcmeArk and NovaStream web apps began showing per-token usage tiers alongside Radeon inference pools.",
+      "headlineZh": "云网关为 AcmeArk 与 NovaStream 部署新增用量计费展示",
+      "summaryZh": "开发者反馈 AcmeArk 与 NovaStream 网页应用已开始展示按 token 计费梯度以及 Radeon 推理资源池。",
+      "vocabulary": [
+        {
+          "term": "AcmeArk",
+          "definitionEn": "[Brand/Product Name]",
+          "glossZh": "[品牌/产品名称]"
+        },
+        {
+          "term": "Radeon",
+          "definitionEn": "Not defined in the source text.",
+          "glossZh": "来源文本中未定义"
+        },
+        {
+          "term": "web apps",
+          "definitionEn": "Software applications accessed through a web browser.",
+          "glossZh": "网页应用"
+        }
+      ],
+      "sources": [
+        {
+          "name": "Synthetic Dev Digest",
+          "url": "https://example.test/acmeark-metering"
+        }
+      ]
+    },
+    {
+      "headlineEn": "Title-only listing lacks body text for story on ggml kernel runner",
+      "summaryEn": "Source 1 contains insufficient information for summary. Based on Source 1, the excerpt section contains no text and does not state any specific facts about tinyinfer.cpp.",
+      "headlineZh": "仅包含标题的帖子缺少关于 ggml 内核运行器的正文",
+      "summaryZh": "基于来源 1，摘录部分没有任何文本，未陈述任何具体事实。",
+      "vocabulary": [
+        {
+          "term": "fact-check",
+          "definitionEn": "The verification of factual accuracy against primary sources.",
+          "glossZh": "事实核查"
+        },
+        {
+          "term": "facts stated",
+          "definitionEn": "Claims explicitly written in the text.",
+          "glossZh": "文中陈述的事实"
+        },
+        {
+          "term": "tinyinfer.cpp",
+          "definitionEn": "A lightweight C++ inference runner.",
+          "glossZh": "tinyinfer.cpp（轻量级推理运行器，此处保留英文原名）"
+        },
+        {
+          "term": "speculative decoding",
+          "definitionEn": "Drafting candidate tokens with a small model and verifying them in parallel with a target model.",
+          "glossZh": "投机解码"
+        }
+      ],
+      "sources": [
+        {
+          "name": "Synthetic Links",
+          "url": "https://example.test/tinyinfer-cpp"
+        }
+      ]
+    },
+    {
+      "headlineEn": "Vendor consortium announces a strategic partnership to unlock global growth for enterprises through fun AI assistants across every department",
+      "summaryEn": "According to the source, netizens noted the consortium stated that enterprises need useful AI to unlock global growth for enterprises, making workflow automation fun.",
+      "headlineZh": "厂商联盟宣布战略合作以打开企业全球增长新空间",
+      "summaryZh": "据文章标题所示，一项新的协同套件被提出，该联盟表示企业需要有用的人工智能以打开企业全球增长新空间。",
+      "vocabulary": [
+        {
+          "term": "AI",
+          "definitionEn": "Artificial intelligence software systems.",
+          "glossZh": "人工智能"
+        },
+        {
+          "term": "fun",
+          "definitionEn": "Providing enjoyment or amusement.",
+          "glossZh": "有趣"
+        },
+        {
+          "term": "Enterprise",
+          "definitionEn": "A large business organization.",
+          "glossZh": "企业"
+        }
+      ],
+      "sources": [
+        {
+          "name": "Synthetic PR Wire",
+          "url": "https://example.test/consortium-pr"
+        }
+      ]
+    }
+  ]
+}

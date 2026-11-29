@@ -5,6 +5,7 @@ import {
   type DailyEditionInput,
   type DailyEditionResult,
   DEFAULT_APPROVAL_TIMEOUT,
+  type DroppedVocabularyCard,
   type EditionProgress,
   type NewsDeskInput,
   type NewsDeskState,
@@ -118,6 +119,7 @@ export interface StoryWorkflowInput {
 
 export interface StoryWorkflowResult {
   storyId: number;
+  droppedVocabulary?: DroppedVocabularyCard[];
 }
 
 /**
@@ -135,7 +137,10 @@ export async function storyWorkflow(input: StoryWorkflowInput): Promise<StoryWor
     await llm.summarizeStory({ storyId: input.storyId, promptVersion });
     let verdict = await llm.checkSummary({ storyId: input.storyId, promptVersion });
     if (!verdict.ok) {
-      const feedback = verdict.problems.map((p) => `- ${p}`).join('\n');
+      const feedback = [
+        ...verdict.problems.map((p) => `- ${p}`),
+        ...(verdict.vocabularyProblems ?? []).map((v) => `- Vocabulary "${v.term}": ${v.reason}`),
+      ].join('\n');
       await llm.summarizeStory({ storyId: input.storyId, promptVersion, feedback });
       verdict = await llm.checkSummary({ storyId: input.storyId, promptVersion });
       if (!verdict.ok) {
@@ -153,7 +158,12 @@ export async function storyWorkflow(input: StoryWorkflowInput): Promise<StoryWor
         );
       }
     }
-    return { storyId: input.storyId };
+    const dropped: DroppedVocabularyCard[] = (verdict.vocabularyProblems ?? []).map((v) => ({
+      storyId: input.storyId,
+      term: v.term,
+      reason: v.reason,
+    }));
+    return { storyId: input.storyId, ...(dropped.length > 0 ? { droppedVocabulary: dropped } : {}) };
   } catch (err) {
     // Fail closed on every failure path, not just the double-check-failure
     // one: if summarize or check throws after its retries (model down, an
@@ -247,6 +257,7 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
     storiesDone: 0,
     storiesTotal: 0,
     droppedStories: [],
+    droppedVocabulary: [],
   };
   let decision: 'approved' | 'rejected' | undefined;
 
@@ -256,6 +267,7 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
     ...state,
     missingSources: [...state.missingSources],
     droppedStories: [...state.droppedStories],
+    droppedVocabulary: [...(state.droppedVocabulary ?? [])],
     ...(state.pageExcerpts ? { pageExcerpts: { ...state.pageExcerpts } } : {}),
   }));
   const refuseUnlessAwaiting = (action: string): void => {
@@ -432,8 +444,11 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
           // The child's lifetime is exactly the edition's.
           parentClosePolicy: ParentClosePolicy.TERMINATE,
         }).then(
-          () => {
+          (res) => {
             state.storiesDone++;
+            if (res?.droppedVocabulary?.length) {
+              state.droppedVocabulary?.push(...res.droppedVocabulary);
+            }
           },
           (err: unknown) => {
             state.droppedStories.push({ storyId, reason: storyDropReasonForError(err) });

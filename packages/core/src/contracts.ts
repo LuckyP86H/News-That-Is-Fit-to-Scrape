@@ -105,6 +105,25 @@ export function formatPageExcerpts(counts: Readonly<Record<string, number>>): st
   return `${enriched} of ${total} enriched${others.length > 0 ? ` (${others.join(', ')})` : ''}`;
 }
 
+/** One vocabulary card pruned during checkSummary without failing its parent story. */
+export interface DroppedVocabularyCard {
+  storyId: number;
+  term: string;
+  reason: string;
+}
+
+/**
+ * Deterministic summary line for dropped vocabulary cards, shared by
+ * `edition:report` and mirrored in the console progress helper.
+ * Sorted by storyId then term on a copy so settlement order never leaks.
+ */
+export function formatDroppedVocabulary(cards: readonly DroppedVocabularyCard[]): string {
+  if (cards.length === 0) return 'none';
+  const sorted = [...cards].sort((a, b) => a.storyId - b.storyId || a.term.localeCompare(b.term));
+  const items = sorted.map((c) => `story ${c.storyId} "${c.term}" (${c.reason})`).join('; ');
+  return `${sorted.length} ${sorted.length === 1 ? 'card' : 'cards'} — ${items}`;
+}
+
 /** Live state of one edition run, returned by `progressQuery` and at completion. */
 export interface EditionProgress {
   editionDate: string;
@@ -114,6 +133,14 @@ export interface EditionProgress {
   storiesTotal: number;
   /** Stories clustered but not published, with reasons; explains the storiesTotal − storiesDone gap. */
   droppedStories: DroppedStory[];
+  /**
+   * Vocabulary cards dropped from published stories during the self-check,
+   * with item-level reasons. Disjoint from `droppedStories`: a story that
+   * failed twice and was discarded entirely appears only in `droppedStories`,
+   * never here, so counts in `edition:report` are never double-counted.
+   * Absent for runs executed before the P1 vocabulary check landed.
+   */
+  droppedVocabulary?: DroppedVocabularyCard[];
   /**
    * Page-excerpt fetches for thin-excerpt articles, counted by outcome
    * ('enriched', 'paywall', 'unsupported-host', ...; 'failed' when the

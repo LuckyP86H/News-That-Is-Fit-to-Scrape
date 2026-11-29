@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SOURCES } from '@newsroom/core';
@@ -192,5 +192,79 @@ describe('storyWorkflow self-check (Step 8)', () => {
     expect(result.storiesDone).toBe(2);
     expect(result.storyCount).toBe(2);
     expect(deps.db.select().from(schema.summaries).all()).toHaveLength(2);
+  });
+
+  test('bad ClickBench vocabulary card is pruned without dropping the story, omitted from published output, and recorded in droppedVocabulary', async () => {
+    const goodSummary = mockModel(GOOD_SUMMARY);
+    const clickBenchSummary = mockModel(
+      JSON.stringify({
+        headlineEn: 'Negotiators debate autonomous systems and ClickBench metrics',
+        summaryEn: 'Diplomats discussed autonomous weapons rules alongside ClickBench query revenue benchmarks.',
+        headlineZh: '谈判代表讨论自主系统与 ClickBench 指标',
+        summaryZh: '外交官讨论了自主武器规则以及 ClickBench 查询营收基准。',
+        vocabulary: [
+          {
+            term: 'ClickBench',
+            definitionEn: 'A benchmark evaluating click-worthy headlines',
+            glossZh: '点击率标题基准',
+          },
+          {
+            term: 'autonomous',
+            definitionEn: 'Operating independently without direct human control',
+            glossZh: '自主的',
+          },
+          { term: 'revenue', definitionEn: 'Money a company earns from its business', glossZh: '营收' },
+        ],
+      }),
+    );
+    const checkPass = mockModel(CHECK_OK);
+    const checkVocabBad = mockModel(
+      JSON.stringify({
+        ok: true,
+        problems: [],
+        vocabularyProblems: [
+          {
+            term: 'ClickBench',
+            reason: 'Definition guesses click-worthy headlines instead of analytical query benchmark',
+          },
+        ],
+      }),
+    );
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) => {
+        const prompt = JSON.stringify(options.prompt);
+        if (prompt.includes('fact-checker')) {
+          return prompt.includes('killer robots') ? checkVocabBad.doStream(options) : checkPass.doStream(options);
+        }
+        return prompt.includes('killer robots') ? clickBenchSummary.doStream(options) : goodSummary.doStream(options);
+      },
+    });
+    const deps = testDeps({ fetch: vergeOnlyFetch(), model });
+
+    const result = await runEdition(deps, 'story-workflow-test-vocab-prune');
+
+    expect(result.stage).toBe('published');
+    expect(result.storiesTotal).toBe(3);
+    expect(result.storiesDone).toBe(3);
+    expect(result.storyCount).toBe(3);
+    expect(result.droppedStories).toEqual([]);
+
+    const stories = deps.db.select().from(schema.stories).all();
+    const targetStory = stories.find((s) => s.headline.includes('killer robots'));
+    expect(targetStory).toBeDefined();
+
+    expect(result.droppedVocabulary).toEqual([
+      {
+        storyId: targetStory?.id,
+        term: 'ClickBench',
+        reason: 'Definition guesses click-worthy headlines instead of analytical query benchmark',
+      },
+    ]);
+
+    const publishedMd = readFileSync(join(deps.dataDir, 'published', '2026-11-22.md'), 'utf8');
+    expect(publishedMd).toContain('Negotiators debate autonomous systems and ClickBench metrics');
+    expect(publishedMd).toContain('**autonomous**');
+    expect(publishedMd).not.toContain('**ClickBench**');
   });
 });

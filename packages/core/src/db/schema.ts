@@ -59,9 +59,30 @@ export const summaries = sqliteTable(
     summaryEn: text().notNull(),
     headlineZh: text().notNull(),
     summaryZh: text().notNull(),
-    /** Key-vocabulary list (plan Section 7.1), stored as JSON: [{ term, definitionEn, glossZh }]. */
+    /** Editorial topic bucket for scannable hierarchy (default 'industry' for pre-v3 rows). */
+    category: text({ enum: ['models', 'agents', 'chips', 'open-source', 'industry', 'research', 'policy'] })
+      .notNull()
+      .default('industry'),
+    /** Editorial weight: lead (top stories), notable, or brief (quick scan). */
+    significance: text({ enum: ['lead', 'notable', 'brief'] })
+      .notNull()
+      .default('notable'),
+    /** Optional 1-line grounded 'why it matters' dek in English; empty when source is too thin. */
+    whyItMattersEn: text().notNull().default(''),
+    /** Optional 1-line grounded 'why it matters' dek in Chinese; empty when source is too thin. */
+    whyItMattersZh: text().notNull().default(''),
+    /** Verified key-vocabulary list (only passed items remain after checkSummary): [{ term, definitionEn, glossZh }]. */
     vocabulary: text({ mode: 'json' })
       .$type<{ term: string; definitionEn: string; glossZh: string }[]>()
+      .notNull()
+      .default([]),
+    /**
+     * Durable per-card audit record from checkSummary (P1): stores both passed and
+     * dropped cards with their reasons so Word-of-the-Day and operator audits can
+     * query verified items directly.
+     */
+    vocabularyVerdicts: text({ mode: 'json' })
+      .$type<{ term: string; definitionEn: string; glossZh: string; passed: boolean; reason?: string }[]>()
       .notNull()
       .default([]),
     model: text().notNull(),

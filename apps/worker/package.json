@@ -8,6 +8,7 @@
     "schedule:upsert": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/upsert-schedule.ts",
     "edition:report": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/edition-report.ts",
     "export:edition": "node src/export-edition.ts",
+    "eval:edition": "node src/eval-edition.ts",
     "kill-test": "node scripts/kill-test.ts",
     "typecheck": "tsc --noEmit"
   },

@@ -1,6 +1,7 @@
 import type { StorySummary } from './summary.ts';
 
 export interface RenderedStory extends StorySummary {
+  storyId?: number;
   sources: { name: string; url: string }[];
 }
 

@@ -2,7 +2,13 @@
 // the panel renders by. This module is deliberately free of server-only
 // imports (no Temporal client, no database) so the client panel can import
 // the predicate as a value, not just the types.
-import type { DailyEditionResult, DroppedStory, EditionProgress, StoryDropReason } from '@newsroom/core';
+import type {
+  DailyEditionResult,
+  DroppedStory,
+  DroppedVocabularyCard,
+  EditionProgress,
+  StoryDropReason,
+} from '@newsroom/core';
 
 /** Which start path produced a date's workflow run: a person (console/CLI) or the daily schedule. */
 export type EditionRunSource = 'manual' | 'scheduled';
@@ -66,16 +72,35 @@ export function formatPageExcerpts(counts: Readonly<Record<string, number>>): st
 }
 
 /**
+ * The panel's dropped-vocabulary line, e.g. `2 cards — story 3 "agentic" (...)`.
+ * Mirrors `formatDroppedVocabulary` in @newsroom/core (used by `edition:report`);
+ * copied rather than imported as a runtime value so @temporalio/workflow never
+ * enters the Next.js client bundle. Pinned to identical output by tests on both sides.
+ */
+export function formatDroppedVocabulary(cards: readonly DroppedVocabularyCard[]): string {
+  if (cards.length === 0) return 'none';
+  const sorted = [...cards].sort((a, b) => a.storyId - b.storyId || a.term.localeCompare(b.term));
+  const items = sorted.map((c) => `story ${c.storyId} "${c.term}" (${c.reason})`).join('; ');
+  return `${sorted.length} ${sorted.length === 1 ? 'card' : 'cards'} — ${items}`;
+}
+
+/**
  * Normalizes a progress-query payload from a workflow run (fix round,
  * Fix 1). Runs executed by pre-PR code have no `droppedStories` key at
  * all — the field did not exist — so an unguarded read in the panel
  * throws for any pre-deploy date still resolvable and for an old-code
  * run in flight during deploy. Default it to `[]` when absent. Pure, so
  * it lives here with the other panel rules; `lib/temporal.ts` applies it
- * at the point both payload paths enter the console.
+ * at the point both payload paths enter the console. `droppedVocabulary`
+ * stays `undefined` when absent so pre-P1 runs remain distinguishable, or
+ * is shallow-copied when present.
  */
 export function normalizeEditionProgress(progress: EditionProgress): EditionProgress {
-  return { ...progress, droppedStories: progress.droppedStories ?? [] };
+  return {
+    ...progress,
+    droppedStories: progress.droppedStories ?? [],
+    droppedVocabulary: Array.isArray(progress.droppedVocabulary) ? [...progress.droppedVocabulary] : undefined,
+  };
 }
 
 /**
@@ -85,12 +110,14 @@ export function normalizeEditionProgress(progress: EditionProgress): EditionProg
  * has no such key, so it stays absent — the panel renders nothing about
  * the export — and a present-but-unrecognized value (a payload from a
  * newer deploy than this console) is dropped to absent rather than
- * rendered verbatim.
+ * rendered verbatim. `droppedVocabulary` stays `undefined` when absent or
+ * is shallow-copied when present.
  */
 export function normalizeDailyEditionResult(result: DailyEditionResult): DailyEditionResult {
   return {
     ...result,
     droppedStories: result.droppedStories ?? [],
+    droppedVocabulary: Array.isArray(result.droppedVocabulary) ? [...result.droppedVocabulary] : undefined,
     exportStatus:
       result.exportStatus === 'exported' || result.exportStatus === 'failed' ? result.exportStatus : undefined,
   };

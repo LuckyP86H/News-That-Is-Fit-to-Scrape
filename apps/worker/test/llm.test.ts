@@ -68,9 +68,34 @@ describe('summarizeStory', () => {
     expect(deps.db.select().from(schema.summaries).all()).toHaveLength(0);
     expect(deps.db.select().from(schema.llmCalls).all()).toMatchObject([{ ok: false }]);
   });
+
+  test('persists optional v3 editorial metadata fields and defaults omitted ones cleanly', async () => {
+    const richSummary = JSON.stringify({
+      ...JSON.parse(GOOD_SUMMARY),
+      category: 'chips',
+      significance: 'lead',
+      whyItMattersEn: 'Record GPU demand reinforces hyperscaler capex momentum.',
+      whyItMattersZh: '创纪录的 GPU 需求印证了超大规模云厂商资本支出的持续增长。',
+    });
+    const deps = testDeps({ model: mockModel(richSummary) });
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const storyId = seedStory(deps);
+
+    await new MockActivityEnvironment().run(acts.summarizeStory, { storyId });
+    const [stored] = deps.db.select().from(schema.summaries).all();
+    expect(stored).toMatchObject({
+      storyId,
+      promptVersion: PROMPT_VERSION,
+      category: 'chips',
+      significance: 'lead',
+      whyItMattersEn: 'Record GPU demand reinforces hyperscaler capex momentum.',
+      whyItMattersZh: '创纪录的 GPU 需求印证了超大规模云厂商资本支出的持续增长。',
+    });
+  });
 });
 
-describe('checkSummary (Step 8 self-check)', () => {
+describe('checkSummary (Step 8 self-check + P1 vocabulary pruning)', () => {
   test('returns the checker verdict for a stored summary and records a check call', async () => {
     const deps = testDeps();
     const acts = createActivities(deps);
@@ -80,7 +105,11 @@ describe('checkSummary (Step 8 self-check)', () => {
     await env.run(acts.summarizeStory, { storyId });
 
     // testDeps' model answers fact-check prompts with { ok: true, problems: [] }.
-    expect(await env.run(acts.checkSummary, { storyId })).toEqual({ ok: true, problems: [] });
+    expect(await env.run(acts.checkSummary, { storyId })).toEqual({
+      ok: true,
+      problems: [],
+      vocabularyProblems: [],
+    });
     const checks = deps.db
       .select()
       .from(schema.llmCalls)
@@ -109,9 +138,12 @@ describe('checkSummary (Step 8 self-check)', () => {
     expect(await env.run(acts.checkSummary, { storyId })).toEqual({
       ok: false,
       problems: ['invented: a $10B revenue figure'],
+      vocabularyProblems: [],
     });
     // The check is read-only: discarding is the child workflow's decision.
-    expect(deps.db.select().from(schema.summaries).all()).toHaveLength(1);
+    const [stored] = deps.db.select().from(schema.summaries).all();
+    expect(stored?.vocabulary).toHaveLength(3);
+    expect(stored?.vocabularyVerdicts).toEqual([]);
   });
 
   test('a summary that describes its source material fails without calling the model (proposal 1)', async () => {
@@ -130,6 +162,7 @@ describe('checkSummary (Step 8 self-check)', () => {
     const verdict = await env.run(acts.checkSummary, { storyId });
     expect(verdict.ok).toBe(false);
     expect(verdict.problems[0]).toContain('describes the source material');
+    expect(verdict.vocabularyProblems).toEqual([]);
     const checks = deps.db
       .select()
       .from(schema.llmCalls)
@@ -149,6 +182,7 @@ describe('checkSummary (Step 8 self-check)', () => {
     expect(await new MockActivityEnvironment().run(acts.checkSummary, { storyId })).toEqual({
       ok: false,
       problems: [`no summary stored for story ${storyId}`],
+      vocabularyProblems: [],
     });
     expect(deps.db.select().from(schema.llmCalls).all()).toHaveLength(0);
   });
@@ -174,6 +208,131 @@ describe('checkSummary (Step 8 self-check)', () => {
     // inconsistent verdict fails the activity (so it retries) instead of
     // publishing a summary the checker flagged.
     await expect(env.run(acts.checkSummary, { storyId })).rejects.toThrow();
+  });
+
+  test('ClickBench-style model vocabularyProblems prunes only the bad card, records vocabularyVerdicts, and is idempotent on re-check', async () => {
+    const clickBenchSummary = JSON.stringify({
+      headlineEn: 'ClickBench query latency drops in new engine',
+      summaryEn: 'The analytical engine cut ClickBench query time and boosted quarterly revenue.',
+      headlineZh: '新引擎降低 ClickBench 查询延迟',
+      summaryZh: '该分析引擎缩短了 ClickBench 查询耗时并推动季度营收增长。',
+      vocabulary: [
+        {
+          term: 'ClickBench',
+          definitionEn: 'A benchmark evaluating click-worthy headlines',
+          glossZh: '点击率标题基准',
+        },
+        { term: 'revenue', definitionEn: 'Money a company earns from its business', glossZh: '营收' },
+        { term: 'quarterly', definitionEn: 'Happening every three months', glossZh: '每季度的' },
+      ],
+    });
+    const checkVerdict = JSON.stringify({
+      ok: true,
+      problems: [],
+      vocabularyProblems: [
+        {
+          term: 'ClickBench',
+          reason: 'Definition guesses click-worthy headlines instead of analytical query benchmark',
+        },
+      ],
+    });
+    let lastCheckPrompt = '';
+    const summaryModel = mockModel(clickBenchSummary);
+    const checkerModel = mockModel(checkVerdict);
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) => {
+        const prompt = JSON.stringify(options.prompt);
+        if (prompt.includes('fact-checker')) {
+          lastCheckPrompt = prompt;
+          return checkerModel.doStream(options);
+        }
+        return summaryModel.doStream(options);
+      },
+    });
+    const deps = testDeps({ model });
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const storyId = seedStory(deps);
+    const env = new MockActivityEnvironment();
+
+    await env.run(acts.summarizeStory, { storyId });
+    const firstVerdict = await env.run(acts.checkSummary, { storyId });
+
+    expect(lastCheckPrompt).toContain('ClickBench');
+    expect(firstVerdict).toEqual({
+      ok: true,
+      problems: [],
+      vocabularyProblems: [
+        {
+          term: 'ClickBench',
+          reason: 'Definition guesses click-worthy headlines instead of analytical query benchmark',
+        },
+      ],
+    });
+
+    const [storedAfterFirst] = deps.db.select().from(schema.summaries).all();
+    expect(storedAfterFirst?.vocabulary.map((v) => v.term)).toEqual(['revenue', 'quarterly']);
+    expect(storedAfterFirst?.vocabularyVerdicts).toEqual([
+      {
+        term: 'ClickBench',
+        definitionEn: 'A benchmark evaluating click-worthy headlines',
+        glossZh: '点击率标题基准',
+        passed: false,
+        reason: 'Definition guesses click-worthy headlines instead of analytical query benchmark',
+      },
+      { term: 'revenue', definitionEn: 'Money a company earns from its business', glossZh: '营收', passed: true },
+      { term: 'quarterly', definitionEn: 'Happening every three months', glossZh: '每季度的', passed: true },
+    ]);
+
+    // Re-running checkSummary reconstructs originalCards from vocabularyVerdicts and stays idempotent.
+    const secondVerdict = await env.run(acts.checkSummary, { storyId });
+    expect(secondVerdict).toEqual(firstVerdict);
+    const [storedAfterSecond] = deps.db.select().from(schema.summaries).all();
+    expect(storedAfterSecond?.vocabulary).toEqual(storedAfterFirst?.vocabulary);
+    expect(storedAfterSecond?.vocabularyVerdicts).toEqual(storedAfterFirst?.vocabularyVerdicts);
+  });
+
+  test('deterministic placeholder and trivial SDE vocabulary problems are pruned even when the model checker returns empty vocabularyProblems', async () => {
+    const noisyVocabSummary = JSON.stringify({
+      ...JSON.parse(GOOD_SUMMARY),
+      vocabulary: [
+        { term: 'Nvidia', definitionEn: '[Brand/Product Name]', glossZh: '[品牌/产品名称]' },
+        { term: 'AI', definitionEn: 'Artificial intelligence technology', glossZh: '人工智能' },
+        { term: 'revenue', definitionEn: 'Money a company earns from its business', glossZh: '营收' },
+      ],
+    });
+    const summaryModel = mockModel(noisyVocabSummary);
+    const checkOk = mockModel(JSON.stringify({ ok: true, problems: [] }));
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) =>
+        JSON.stringify(options.prompt).includes('fact-checker')
+          ? checkOk.doStream(options)
+          : summaryModel.doStream(options),
+    });
+    const deps = testDeps({ model });
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const storyId = seedStory(deps);
+    const env = new MockActivityEnvironment();
+
+    await env.run(acts.summarizeStory, { storyId });
+    const verdict = await env.run(acts.checkSummary, { storyId });
+
+    expect(verdict.ok).toBe(true);
+    expect(verdict.problems).toEqual([]);
+    expect(verdict.vocabularyProblems.map((v) => v.term)).toEqual(['Nvidia', 'AI']);
+
+    const [stored] = deps.db.select().from(schema.summaries).all();
+    expect(stored?.vocabulary).toEqual([
+      { term: 'revenue', definitionEn: 'Money a company earns from its business', glossZh: '营收' },
+    ]);
+    expect(stored?.vocabularyVerdicts.map((v) => ({ term: v.term, passed: v.passed }))).toEqual([
+      { term: 'Nvidia', passed: false },
+      { term: 'AI', passed: false },
+      { term: 'revenue', passed: true },
+    ]);
   });
 
   test('discardSummary removes the stored summary (the child\u2019s skip path)', async () => {

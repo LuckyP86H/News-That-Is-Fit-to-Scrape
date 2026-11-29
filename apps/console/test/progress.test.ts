@@ -5,12 +5,13 @@
 // 'scheduled') and after it published (a finished run, or a stored
 // 'published' row) — so every state except a truly untouched date must
 // refuse here, and `startEdition` backstops the same rule server-side.
-import type { DailyEditionResult, EditionProgress } from '@newsroom/core';
+import type { DailyEditionResult, DroppedVocabularyCard, EditionProgress } from '@newsroom/core';
 import { describe, expect, test } from 'vitest';
 import {
   canRunNow,
   droppedStoryReasonLabel,
   formatDroppedStories,
+  formatDroppedVocabulary,
   formatPageExcerpts,
   normalizeDailyEditionResult,
   normalizeEditionProgress,
@@ -155,6 +156,22 @@ describe('old-shape payload normalization (fix round, Fix 1: pre-PR runs have no
     expect(normalizeEditionProgress({ ...oldProgress, droppedStories: [...dropped] }).droppedStories).toEqual(dropped);
     expect(normalizeDailyEditionResult({ ...oldResult, droppedStories: [...dropped] }).droppedStories).toEqual(dropped);
   });
+
+  test('droppedVocabulary stays undefined when absent (pre-P1 run) and copies the array when present', () => {
+    expect(normalizeEditionProgress(oldProgress).droppedVocabulary).toBeUndefined();
+    expect(normalizeDailyEditionResult(oldResult).droppedVocabulary).toBeUndefined();
+
+    expect(normalizeEditionProgress({ ...oldProgress, droppedVocabulary: [] }).droppedVocabulary).toEqual([]);
+    expect(normalizeDailyEditionResult({ ...oldResult, droppedVocabulary: [] }).droppedVocabulary).toEqual([]);
+
+    const cards: DroppedVocabularyCard[] = [{ storyId: 4, term: 'inference', reason: 'not verbatim in excerpt' }];
+    const normProgress = normalizeEditionProgress({ ...oldProgress, droppedVocabulary: cards });
+    const normResult = normalizeDailyEditionResult({ ...oldResult, droppedVocabulary: cards });
+    expect(normProgress.droppedVocabulary).toEqual(cards);
+    expect(normProgress.droppedVocabulary).not.toBe(cards);
+    expect(normResult.droppedVocabulary).toEqual(cards);
+    expect(normResult.droppedVocabulary).not.toBe(cards);
+  });
 });
 
 const PAGE_CASES: [Record<string, number>, string][] = [
@@ -166,5 +183,29 @@ const PAGE_CASES: [Record<string, number>, string][] = [
 describe('formatPageExcerpts (pinned to @newsroom/core formatPageExcerpts: same cases)', () => {
   test.each(PAGE_CASES)('%o → %s', (counts, line) => {
     expect(formatPageExcerpts(counts)).toBe(line);
+  });
+});
+
+const DROPPED_VOCABULARY_CASES: [readonly DroppedVocabularyCard[], string][] = [
+  [[], 'none'],
+  [
+    [{ storyId: 4, term: 'inference', reason: 'not verbatim in excerpt' }],
+    '1 card — story 4 "inference" (not verbatim in excerpt)',
+  ],
+  [
+    [
+      { storyId: 9, term: 'quantization', reason: 'definition unsupported by source' },
+      { storyId: 3, term: 'token', reason: 'gloss mismatches context' },
+      { storyId: 3, term: 'agentic', reason: 'term absent from excerpt' },
+    ],
+    '3 cards — story 3 "agentic" (term absent from excerpt); story 3 "token" (gloss mismatches context); story 9 "quantization" (definition unsupported by source)',
+  ],
+];
+
+describe('formatDroppedVocabulary (pinned to @newsroom/core formatDroppedVocabulary: same cases)', () => {
+  test.each(DROPPED_VOCABULARY_CASES)('%o → %s', (cards, line) => {
+    const snapshot = [...cards];
+    expect(formatDroppedVocabulary(cards)).toBe(line);
+    expect(cards).toEqual(snapshot);
   });
 });

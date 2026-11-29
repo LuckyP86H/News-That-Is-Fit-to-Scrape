@@ -1,10 +1,14 @@
 import {
   type AiRelevanceVerdict,
+  AUDIENCE_PROFILE,
   PROMPT_VERSION,
   parseAiRelevance,
   StorySummary,
   SummaryCheck,
   sourceMaterialProblems,
+  type VocabularyCardProblem,
+  type VocabularyItem,
+  vocabularyCardProblems,
 } from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
 import { Context } from '@temporalio/activity';
@@ -27,10 +31,16 @@ function formatSources(articles: ArticleExcerpt[]): string {
 
 function buildPrompt(articles: ArticleExcerpt[], feedback?: string): string {
   const parts = [
-    'You write a daily AI news digest in English and Simplified Chinese.',
-    'Summarize the story below. Use only facts stated in the sources; do not add opinions, predictions or background knowledge.',
-    'If the sources disagree, say so briefly.',
-    'Also list 3-5 vocabulary items: key English terms that appear in the sources, each with a short English definition and a Chinese gloss. Do not translate brand or product names in the Chinese text; keep them in English.',
+    'You are a senior technology editor writing a bilingual daily AI news digest in English and Simplified Chinese.',
+    AUDIENCE_PROFILE,
+    '',
+    'Editorial rules:',
+    '- Summarize ONLY facts stated in the sources below: concrete actors, numbers, benchmarks, mechanisms, and outcomes. Do not add unstated background knowledge, speculation, opinions, inflated filler, or PR slogans. If the sources disagree, state the disagreement briefly.',
+    '- Write directly about the news itself. Never use meta-phrases such as "According to the source", "The excerpt states", or "as stated in the article title", and never mention missing excerpts or thin text.',
+    '- Populate `category` (`models`, `agents`, `chips`, `open-source`, `industry`, `research`, or `policy`) and `significance` (`lead` for major frontier/industry shifts, `notable` for substantive developments, `brief` for minor updates or thin single-link items).',
+    '- Populate `whyItMattersEn` and `whyItMattersZh` with 1 concise sentence explaining the concrete technical or industry significance ONLY when directly supported by the sources; emit `""` for both when sources are thin or title-only.',
+    '- Write native, idiomatic Simplified Chinese journalism in `headlineZh` and `summaryZh`: use active voice and natural Chinese syntax rather than stiff translationese. Keep brand, company, and product/model names in English directly in the sentence without parenthetical translator notes (never add notes like "此处保留英文原名").',
+    '- Select 0-4 `vocabulary` cards (`[]` if the sources are thin or contain no specialized terms): choose only specialized research, engineering, benchmark, policy, or domain terms grounded in the sources. Never output placeholder text, and never guess a product or benchmark meaning by decomposing its name (for example, never infer "click-worthy headlines" from "Click" in "ClickBench") when the sources do not define it.',
     '',
     formatSources(articles),
   ];
@@ -44,20 +54,26 @@ function buildPrompt(articles: ArticleExcerpt[], feedback?: string): string {
   return parts.join('\n');
 }
 
+function formatVocabularyForCheck(cards: readonly VocabularyItem[]): string {
+  if (cards.length === 0) return '(none)';
+  return cards.map((c, i) => `${i + 1}. ${c.term} — EN: ${c.definitionEn} | ZH: ${c.glossZh}`).join('\n');
+}
+
 /**
- * The Step 8 self-check prompt. Deliberately strict: the checker must not give
- * the summary the benefit of the doubt — a claim counts as supported only when
- * the excerpts state it. The word "fact-checker" in the first line is also the
- * marker the test mocks dispatch on.
+ * The Step 8 + P1 self-check prompt. `ok` and `problems` judge ONLY the story's
+ * headlines and summaries; vocabulary cards are verified separately and reported
+ * in `vocabularyProblems` so bad cards can be pruned without dropping the story.
+ * The word "fact-checker" in the first line is the marker test mocks dispatch on.
  */
 function buildCheckPrompt(
   articles: ArticleExcerpt[],
   summary: { headlineEn: string; summaryEn: string; headlineZh: string; summaryZh: string },
+  vocabulary: readonly VocabularyItem[],
 ): string {
   return [
-    'You are a strict fact-checker verifying a news summary against its sources.',
-    'Check every factual claim in the summary below — numbers, names, dates, products, quotes and events, in both the English and the Chinese text. A claim is supported only if the excerpts state it directly; background knowledge and plausible inference do NOT count as support.',
-    'If every claim is supported, answer ok=true with an empty problems list. Otherwise answer ok=false and list each unsupported or invented claim in problems, quoting or paraphrasing the claim itself.',
+    'You are a strict fact-checker verifying a news summary and its vocabulary cards against its sources.',
+    '1. Summary verification (`ok` and `problems`): Judge ONLY `Headline (EN)`, `Summary (EN)`, `Headline (ZH)`, and `Summary (ZH)` — numbers, names, dates, products, quotes, and events in both languages. Faithful paraphrases and concise syntheses of stated facts count as supported; unstated background knowledge and invented claims do NOT. If every claim in the headlines and summaries is supported by the excerpts, set `ok=true` with an empty `problems` list. Otherwise set `ok=false` and list each unsupported or invented claim in `problems`.',
+    '2. Vocabulary verification (`vocabularyProblems`): Separately verify each vocabulary card (`term`, `definitionEn`, and `glossZh`) against the excerpts. Standard dictionary or technical definitions of general concepts/idioms (`export controls`, `self-hosting`, `fork`, `eerie silence`) are valid when faithful to how the excerpts use the term and free of unstated event claims. However, proper-noun benchmarks, models, or products (`ClickBench`, `Quickwit`, `Hy3D`) MUST NOT be guessed from their name when the excerpts do not state what they are (e.g., defining "ClickBench" as "click-worthy headlines" when the excerpts discuss Quickwit query latency). List any card in `vocabularyProblems` (`[{ term, reason }]`) that contradicts the excerpts, guesses a proper noun from surface etymology, invents event-specific claims, uses placeholder text, or mismatches between `definitionEn` and `glossZh` — WITHOUT setting `ok=false`!',
     '',
     'Excerpts:',
     formatSources(articles),
@@ -67,7 +83,34 @@ function buildCheckPrompt(
     `Summary (EN): ${summary.summaryEn}`,
     `Headline (ZH): ${summary.headlineZh}`,
     `Summary (ZH): ${summary.summaryZh}`,
+    '',
+    'Vocabulary cards to verify:',
+    formatVocabularyForCheck(vocabulary),
   ].join('\n');
+}
+
+function termKey(term: string): string {
+  return term.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function mergeVocabularyProblems(
+  detProblems: readonly VocabularyCardProblem[],
+  modelProblems: readonly VocabularyCardProblem[],
+): VocabularyCardProblem[] {
+  const byTerm = new Map<string, VocabularyCardProblem>();
+  for (const p of detProblems) {
+    const key = termKey(p.term);
+    if (!byTerm.has(key)) {
+      byTerm.set(key, { term: p.term, reason: p.reason });
+    }
+  }
+  for (const p of modelProblems) {
+    const key = termKey(p.term);
+    if (!byTerm.has(key)) {
+      byTerm.set(key, { term: p.term, reason: p.reason });
+    }
+  }
+  return [...byTerm.values()];
 }
 
 /** The Step 10 relevance prompt. The marker phrase "relevance filter" is what test mocks dispatch on. */
@@ -153,7 +196,20 @@ export function llmActivities(deps: ActivityDeps) {
         }
         const summary = StorySummary.parse(await result.output);
         db.insert(schema.summaries)
-          .values({ storyId, promptVersion, model: deps.modelName, ...summary })
+          .values({
+            storyId,
+            promptVersion,
+            model: deps.modelName,
+            headlineEn: summary.headlineEn,
+            summaryEn: summary.summaryEn,
+            headlineZh: summary.headlineZh,
+            summaryZh: summary.summaryZh,
+            category: summary.category ?? 'industry',
+            significance: summary.significance ?? 'notable',
+            whyItMattersEn: summary.whyItMattersEn ?? '',
+            whyItMattersZh: summary.whyItMattersZh ?? '',
+            vocabulary: summary.vocabulary,
+          })
           .onConflictDoNothing()
           .run();
         ok = true;
@@ -271,13 +327,12 @@ export function llmActivities(deps: ActivityDeps) {
     },
 
     /**
-     * The Step 8 self-check: asks the same model, with a strict fact-checker prompt, whether the
-     * story's stored summary mentions only facts stated in the story's excerpts. Read-only on the
-     * summary itself — the child workflow decides what a failed check means (one re-summarize with
-     * this verdict's problems as feedback, then the story is skipped). Records an `llm_calls` row
-     * with purpose 'check', like `summarizeStory` does for 'summarize'. A story with no stored
-     * summary fails the check with that as its only problem (the child never calls this after a
-     * failed summarize, so reaching that case means the summary vanished — failing closed is right).
+     * The Step 8 + P1 self-check: asks the model, with a strict fact-checker prompt, whether the
+     * story's stored summary mentions only facts stated in the story's excerpts, and verifies each
+     * vocabulary card deterministically and via the model. When `ok` is false, the stored summary
+     * is left untouched (read-only) so the child workflow can re-summarize with feedback or discard.
+     * When `ok` is true, item-level verdicts are persisted to `vocabularyVerdicts` and failing cards
+     * are pruned from `vocabulary` so the story publishes with only verified cards.
      */
     async checkSummary({
       storyId,
@@ -292,19 +347,32 @@ export function llmActivities(deps: ActivityDeps) {
           summaryEn: schema.summaries.summaryEn,
           headlineZh: schema.summaries.headlineZh,
           summaryZh: schema.summaries.summaryZh,
+          vocabulary: schema.summaries.vocabulary,
+          vocabularyVerdicts: schema.summaries.vocabularyVerdicts,
         })
         .from(schema.summaries)
         .where(and(eq(schema.summaries.storyId, storyId), eq(schema.summaries.promptVersion, promptVersion)))
         .get();
-      if (!summary) return { ok: false, problems: [`no summary stored for story ${storyId}`] };
+      if (!summary) return { ok: false, problems: [`no summary stored for story ${storyId}`], vocabularyProblems: [] };
       // LEARNING.md proposal 1: a summary that describes its own source
       // material ("the excerpt contains no text") fails without a model
       // call — the model check cannot catch it, since such a summary is
       // faithful to an empty excerpt. No llm_calls row: nothing was called.
       const metaProblems = sourceMaterialProblems(summary);
-      if (metaProblems.length > 0) return { ok: false, problems: metaProblems };
+      if (metaProblems.length > 0) return { ok: false, problems: metaProblems, vocabularyProblems: [] };
+
+      const originalCards: VocabularyItem[] =
+        summary.vocabularyVerdicts.length > 0
+          ? summary.vocabularyVerdicts.map(({ term, definitionEn, glossZh }) => ({ term, definitionEn, glossZh }))
+          : summary.vocabulary;
 
       const articles = articlesForStory(storyId);
+      const detVocabProblems = vocabularyCardProblems(originalCards, {
+        headlineEn: summary.headlineEn,
+        summaryEn: summary.summaryEn,
+        sourceText: formatSources(articles),
+      });
+
       const ctx = Context.current();
       const started = Date.now();
       let ok = false;
@@ -313,7 +381,7 @@ export function llmActivities(deps: ActivityDeps) {
         const result = streamText({
           model: deps.model,
           output: Output.object({ schema: SummaryCheck }),
-          prompt: buildCheckPrompt(articles, summary),
+          prompt: buildCheckPrompt(articles, summary, originalCards),
           providerOptions: { ollama: { think: false } },
           abortSignal: ctx.cancellationSignal,
         });
@@ -322,7 +390,49 @@ export function llmActivities(deps: ActivityDeps) {
           partials++;
           ctx.heartbeat({ partials });
         }
-        const verdict = SummaryCheck.parse(await result.output);
+        const modelVerdict = SummaryCheck.parse(await result.output);
+        const mergedVocabProblems = mergeVocabularyProblems(detVocabProblems, modelVerdict.vocabularyProblems);
+
+        if (modelVerdict.ok) {
+          const badByTerm = new Map<string, string>();
+          const duplicateOnlyTerms = new Set<string>();
+          const modelBadKeys = new Set(modelVerdict.vocabularyProblems.map((p) => termKey(p.term)));
+          for (const p of mergedVocabProblems) {
+            const key = termKey(p.term);
+            badByTerm.set(key, p.reason);
+            if (p.reason.startsWith('Duplicate vocabulary term ') && !modelBadKeys.has(key)) {
+              duplicateOnlyTerms.add(key);
+            }
+          }
+
+          const seenCards = new Set<string>();
+          const vocabularyVerdicts = originalCards.map((card) => {
+            const key = termKey(card.term);
+            const isDup = seenCards.has(key);
+            seenCards.add(key);
+            const badReason = badByTerm.get(key);
+            const failed = duplicateOnlyTerms.has(key) ? isDup : badReason !== undefined;
+            return {
+              term: card.term,
+              definitionEn: card.definitionEn,
+              glossZh: card.glossZh,
+              passed: !failed,
+              ...(failed && badReason ? { reason: badReason } : {}),
+            };
+          });
+          const passedVocabulary = vocabularyVerdicts
+            .filter((v) => v.passed)
+            .map(({ term, definitionEn, glossZh }) => ({ term, definitionEn, glossZh }));
+
+          db.update(schema.summaries)
+            .set({
+              vocabulary: passedVocabulary,
+              vocabularyVerdicts,
+            })
+            .where(and(eq(schema.summaries.storyId, storyId), eq(schema.summaries.promptVersion, promptVersion)))
+            .run();
+        }
+
         ok = true;
         try {
           const u = await result.usage;
@@ -330,7 +440,11 @@ export function llmActivities(deps: ActivityDeps) {
         } catch {
           usage = {};
         }
-        return verdict;
+        return {
+          ok: modelVerdict.ok,
+          problems: modelVerdict.problems,
+          vocabularyProblems: mergedVocabProblems,
+        };
       } finally {
         db.insert(schema.llmCalls)
           .values({
