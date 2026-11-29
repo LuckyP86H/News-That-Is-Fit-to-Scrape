@@ -63,6 +63,11 @@ const SOURCE_TALK = [
  */
 const PROMPT_WORDS = new Set(['fact-check', 'fact check', 'source', 'sources', 'facts stated', 'excerpt', 'summary']);
 
+/** Whether two cards carry the same text, so that a verdict on one speaks for the other. */
+export function isSameCard(a: VocabularyItem, b: VocabularyItem): boolean {
+  return a.term === b.term && a.definitionEn === b.definitionEn && a.glossZh === b.glossZh;
+}
+
 const normalize = (text: string) => text.normalize('NFKC').trim().toLowerCase();
 
 /**

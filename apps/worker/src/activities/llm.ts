@@ -1,6 +1,7 @@
 import {
   type AiRelevanceVerdict,
   type DroppedVocabulary,
+  isSameCard,
   PROMPT_VERSION,
   parseAiRelevance,
   StorySummary,
@@ -136,13 +137,21 @@ export interface HackerNewsRelevanceResult {
 export function llmActivities(deps: ActivityDeps) {
   const { db } = deps;
 
-  /** Verdicts belong to one summary's cards, so they go when the summary does. */
-  const deleteVerdicts = (storyId: number, promptVersion: string): void => {
-    db.delete(schema.vocabularyVerdicts)
-      .where(
-        and(eq(schema.vocabularyVerdicts.storyId, storyId), eq(schema.vocabularyVerdicts.promptVersion, promptVersion)),
-      )
-      .run();
+  /** Removes a summary and its verdicts together: neither is left without the other. */
+  const deleteSummary = (storyId: number, promptVersion: string): void => {
+    db.transaction((tx) => {
+      tx.delete(schema.vocabularyVerdicts)
+        .where(
+          and(
+            eq(schema.vocabularyVerdicts.storyId, storyId),
+            eq(schema.vocabularyVerdicts.promptVersion, promptVersion),
+          ),
+        )
+        .run();
+      tx.delete(schema.summaries)
+        .where(and(eq(schema.summaries.storyId, storyId), eq(schema.summaries.promptVersion, promptVersion)))
+        .run();
+    });
   };
 
   const articlesForStory = (storyId: number): ArticleExcerpt[] =>
@@ -173,12 +182,7 @@ export function llmActivities(deps: ActivityDeps) {
       promptVersion?: string;
       feedback?: string;
     }): Promise<SummarizeResult> {
-      if (feedback) {
-        deleteVerdicts(storyId, promptVersion);
-        db.delete(schema.summaries)
-          .where(and(eq(schema.summaries.storyId, storyId), eq(schema.summaries.promptVersion, promptVersion)))
-          .run();
-      }
+      if (feedback) deleteSummary(storyId, promptVersion);
       const done = db
         .select({ storyId: schema.summaries.storyId })
         .from(schema.summaries)
@@ -319,10 +323,7 @@ export function llmActivities(deps: ActivityDeps) {
       storyId: number;
       promptVersion?: string;
     }): Promise<void> {
-      deleteVerdicts(storyId, promptVersion);
-      db.delete(schema.summaries)
-        .where(and(eq(schema.summaries.storyId, storyId), eq(schema.summaries.promptVersion, promptVersion)))
-        .run();
+      deleteSummary(storyId, promptVersion);
     },
 
     /**
@@ -445,6 +446,15 @@ export function llmActivities(deps: ActivityDeps) {
           .all();
 
       db.transaction((tx) => {
+        // A verdict speaks only for the card text it judged: drop rows whose
+        // card has changed or gone before seeding the current cards.
+        for (const v of stored()) {
+          const card = row.vocabulary[v.position];
+          if (card && isSameCard(v, card)) continue;
+          tx.delete(schema.vocabularyVerdicts)
+            .where(and(verdictsWhere, eq(schema.vocabularyVerdicts.position, v.position)))
+            .run();
+        }
         row.vocabulary.forEach((card, position) => {
           const problem = vocabularyRuleProblem(card, {
             earlier: row.vocabulary.slice(0, position).map((c) => c.term),
@@ -463,6 +473,12 @@ export function llmActivities(deps: ActivityDeps) {
             .onConflictDoNothing()
             .run();
         });
+        // From here on the rows decide what is shown; before this commit the
+        // summary stays 'pending' (or 'legacy'), never half seeded.
+        tx.update(schema.summaries)
+          .set({ vocabularyState: 'checked' })
+          .where(and(eq(schema.summaries.storyId, storyId), eq(schema.summaries.promptVersion, promptVersion)))
+          .run();
       });
 
       const pending = stored()
@@ -500,7 +516,7 @@ export function llmActivities(deps: ActivityDeps) {
             usage = {};
           }
           db.transaction((tx) => {
-            for (const { n } of pending) {
+            for (const { n, card } of pending) {
               // Two answers for one card that disagree resolve to the failing one.
               const answers = check.cards.filter((c) => c.n === n);
               const answer = answers.find((c) => !c.ok) ?? answers[0];
@@ -511,8 +527,19 @@ export function llmActivities(deps: ActivityDeps) {
                   reason: answer.ok ? '' : answer.reason || 'rejected by the checker',
                   checker: 'model',
                   model: deps.modelName,
+                  checkedAt: new Date().toISOString(),
                 })
-                .where(and(verdictsWhere, eq(schema.vocabularyVerdicts.position, n - 1)))
+                // Only a row still waiting, and still holding the card that was judged.
+                .where(
+                  and(
+                    verdictsWhere,
+                    eq(schema.vocabularyVerdicts.position, n - 1),
+                    eq(schema.vocabularyVerdicts.status, 'unchecked'),
+                    eq(schema.vocabularyVerdicts.term, card.term),
+                    eq(schema.vocabularyVerdicts.definitionEn, card.definitionEn),
+                    eq(schema.vocabularyVerdicts.glossZh, card.glossZh),
+                  ),
+                )
                 .run();
             }
           });

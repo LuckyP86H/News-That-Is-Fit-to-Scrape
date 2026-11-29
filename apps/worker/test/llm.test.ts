@@ -2,6 +2,7 @@ import { PROMPT_VERSION } from '@newsroom/core';
 import { getEditionStories, schema } from '@newsroom/core/db';
 import { MockActivityEnvironment } from '@temporalio/testing';
 import { MockLanguageModelV4 } from 'ai/test';
+import { eq } from 'drizzle-orm';
 import { describe, expect, test } from 'vitest';
 import { createActivities } from '../src/activities/index.ts';
 import { GOOD_SUMMARY, mockModel, NOW, testDeps } from './helpers.ts';
@@ -295,14 +296,119 @@ describe('checkVocabulary', () => {
     expect(shownTerms(deps)).toEqual([]);
   });
 
+  test('a summary the check never recorded anything for shows no card', async () => {
+    const { deps } = await setup(MODEL_ANSWER);
+
+    expect(deps.db.select().from(schema.summaries).all()[0]?.vocabularyState).toBe('pending');
+    expect(shownTerms(deps)).toEqual([]);
+  });
+
+  test('a passed verdict does not carry over to a changed card, and stale rows are pruned', async () => {
+    const { deps, acts, env, storyId } = await setup(MODEL_ANSWER);
+    await env.run(acts.checkVocabulary, { storyId });
+    expect(shownTerms(deps)).toEqual(['revenue']);
+    // The cards change outside regeneration: a new first card, and the third is gone.
+    const changed = [{ term: 'margin', definitionEn: 'Profit left after costs', glossZh: '利润率' }, CARDS[1] as never];
+    deps.db.update(schema.summaries).set({ vocabulary: changed }).run();
+
+    expect(shownTerms(deps)).toEqual([]);
+
+    await env.run(acts.checkVocabulary, { storyId });
+    expect(verdicts(deps).map((v) => [v.position, v.term, v.status])).toEqual([
+      [0, 'margin', 'passed'],
+      [1, 'AI chip', 'failed'],
+    ]);
+    expect(shownTerms(deps)).toEqual(['margin']);
+  });
+
+  test('a late model answer changes neither a decided row nor a different card', async () => {
+    const { deps, acts, env, storyId } = await setup(
+      JSON.stringify({ cards: [1, 2].map((n) => ({ n, isName: false, reason: 'correct', ok: true })) }),
+    );
+    let release = () => {};
+    const answer = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const doStream = deps.model as MockLanguageModelV4;
+    const original = doStream.doStream.bind(doStream);
+    let asked = () => {};
+    const modelAsked = new Promise<void>((resolve) => {
+      asked = resolve;
+    });
+    doStream.doStream = async (options) => {
+      asked();
+      await answer;
+      return original(options);
+    };
+    const running = env.run(acts.checkVocabulary, { storyId });
+    await modelAsked;
+    // While the model is busy: card 1 is decided elsewhere and card 2's row is replaced.
+    deps.db
+      .update(schema.vocabularyVerdicts)
+      .set({ status: 'failed', reason: 'decided elsewhere' })
+      .where(eq(schema.vocabularyVerdicts.position, 0))
+      .run();
+    deps.db
+      .update(schema.vocabularyVerdicts)
+      .set({ term: 'GPU', definitionEn: 'A graphics processor' })
+      .where(eq(schema.vocabularyVerdicts.position, 1))
+      .run();
+    release();
+    await running;
+
+    expect(verdicts(deps).map((v) => [v.status, v.reason])).toEqual([
+      ['failed', 'decided elsewhere'],
+      ['unchecked', 'the check did not run'],
+      ['failed', 'placeholder instead of a definition'],
+    ]);
+  });
+
+  test('a meaning guessed from a name is recorded as failed and not published (ClickBench pattern)', async () => {
+    const card = {
+      term: 'PaperTrail',
+      definitionEn: 'A tool for tracking printed documents',
+      glossZh: '打印文件追踪工具',
+    };
+    const reason = 'the excerpts only name PaperTrail; nothing says it tracks documents';
+    const summary = summaryWith([card, ...CARDS.slice(0, 2)]);
+    const checker = mockModel(
+      JSON.stringify({
+        cards: [
+          { n: 1, isName: true, reason, ok: false },
+          { n: 2, isName: false, reason: 'correct', ok: true },
+          { n: 3, isName: false, reason: 'correct', ok: true },
+        ],
+      }),
+    );
+    const deps = testDeps({
+      model: new MockLanguageModelV4({
+        modelId: 'mock-model',
+        doStream: async (options) =>
+          JSON.stringify(options.prompt).includes('vocabulary card checker')
+            ? checker.doStream(options)
+            : summary.doStream(options),
+      }),
+    });
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const storyId = seedStory(deps);
+    const env = new MockActivityEnvironment();
+    await env.run(acts.summarizeStory, { storyId });
+
+    await env.run(acts.checkVocabulary, { storyId });
+
+    expect(verdicts(deps)[0]).toMatchObject({ term: 'PaperTrail', status: 'failed', checker: 'model', reason });
+    expect(shownTerms(deps)).not.toContain('PaperTrail');
+  });
+
   test('verdicts go with their summary when it is regenerated or discarded', async () => {
     const { deps, acts, env, storyId } = await setup(MODEL_ANSWER);
     await env.run(acts.checkVocabulary, { storyId });
 
     await env.run(acts.summarizeStory, { storyId, feedback: '- fix it' });
     expect(verdicts(deps)).toEqual([]);
-    // No verdict rows reads as "never checked", the same as an old edition.
-    expect(shownTerms(deps)).toHaveLength(3);
+    // The new summary is unchecked again, so it shows no card.
+    expect(shownTerms(deps)).toEqual([]);
 
     await env.run(acts.checkVocabulary, { storyId });
     await env.run(acts.discardSummary, { storyId });
