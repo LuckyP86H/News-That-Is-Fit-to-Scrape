@@ -321,6 +321,8 @@ The owner asked for an overhaul of content, reading and listening after Step 12.
 ![Text, then audio, then reading and listening](docs/overhaul-pipeline.svg)
 
 - `dailyEditionWorkflow` starts one `episodeWorkflow` child per language in `podcastLanguages`, behind `patched('episode')`: plan, write, check (one rewrite, else no episode), synthesize on the `audio` queue, export, re-export the page. The schedule includes no language until `NEWSROOM_PODCAST_LANGUAGES` is set.
+- Each language also has an `enabled` switch in `config/podcast.json`, enforced in the podcast activities. English is on; Mandarin is off, so it cannot be made by schedule or by hand until it is approved. The live run below predates the switch.
+- A stored script is named by the prompts, show bible, stories, words and writing settings it came from, so changed material gets a new script. A speech request that returns unusable audio twice stops the episode, and the budget check reserves the longest accepted audio.
 - Voices: Gemini 3.8 Flash TTS, two speakers per request, behind the `DialogueVoice` port. A line-by-line adapter wraps other AI SDK speech models; only Google is wired. ElevenLabs and MiniMax were not called.
 - Live run on the test server, from feeds to pages: 20 of 20 stories, both episodes ready (English 8:10, Mandarin 8:36), 7 speech requests each, no rate-limit refusals *(verified, 2026-11-29)*. The edition itself took 30 minutes, 17 of them the filter fault below.
 - Audio: about −16.8 LUFS with true peaks at or under −1.4 dBTP on those two files, 64 kbps mono, chapters present. Peak headroom was then raised by 0.5 dB.
@@ -330,7 +332,7 @@ The owner asked for an overhaul of content, reading and listening after Step 12.
 - Found in the live run and fixed: the Hacker News filter sent no heartbeat while the local model loaded, so calls were cancelled mid-load for 17 minutes (an older fault); and the intended script checker was missing from the checker chain.
 - Not verified: human listening (the P0 gate), a real podcast app, chapters in a podcast app, the scheduled run under launchd (ffmpeg path, secrets), real R2, and a paid tier.
 
-**To merge and turn on, in order.** Review and merge the branches (1a, 1b, 2, 3), run `pnpm install`, re-run `sh ops/launchd/install.sh` after the morning edition, set the `PODCAST_TOKENS` Worker secret, listen to two samples, then `NEWSROOM_PODCAST_LANGUAGES=en,zh pnpm schedule:upsert`, and backfill old pages with `pnpm export:edition <date>`.
+**To merge and turn on, in order.** Review and merge the branches (1a, 1b, 2, 3), run `pnpm install`, re-run `sh ops/launchd/install.sh` after the morning edition, set the `PODCAST_TOKENS` Worker secret, listen to two samples, then `NEWSROOM_PODCAST_LANGUAGES=en pnpm schedule:upsert` (add `zh` only after switching it on), and backfill old pages with `pnpm export:edition <date>`.
 
 **Open for the owner.** Whether the Google key is on the free or a paid tier is unconfirmed (check AI Studio). The listening audition (P0) still gates enabling any podcast language.
 

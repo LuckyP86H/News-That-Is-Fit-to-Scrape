@@ -10,12 +10,14 @@ import { MockActivityEnvironment, TestWorkflowEnvironment } from '@temporalio/te
 import { Worker } from '@temporalio/worker';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { createActivities } from '../src/activities/index.ts';
-import { chunkTurns, quotaRetryDelayMs } from '../src/activities/podcast.ts';
+import { chunkTurns, quotaRetryDelayMs, splitText } from '../src/activities/podcast.ts';
 import { loadNewsroomConfig } from '../src/config.ts';
-import { applyLexicon, loadPodcastConfig, loadShowBible } from '../src/podcast/config.ts';
+import { assertWithinBudget, TtsBudgetError } from '../src/podcast/budget.ts';
+import { applyLexicon, loadPodcastConfig } from '../src/podcast/config.ts';
 import { resolveFfmpeg } from '../src/podcast/ffmpeg.ts';
-import { scriptVersionFor } from '../src/podcast/script.ts';
+import { scriptVersionFor, showContext } from '../src/podcast/script.ts';
 import { fakeVoice } from '../src/voice/fake.ts';
+import { lineByLineVoice } from '../src/voice/line-by-line.ts';
 import type { DialogueVoice } from '../src/voice/port.ts';
 import { dailyEditionWorkflow, episodeWorkflow } from '../src/workflows/index.ts';
 import { aiSdkTestPlugin, NOW, recordingExportUploader, testDeps } from './helpers.ts';
@@ -161,7 +163,7 @@ function seedScript(deps: ReturnType<typeof testDeps>): { scriptVersion: string;
       { kind: 'close', title: 'Closing', turns: [turn('Mia', 'signoff')] },
     ],
   };
-  const scriptVersion = scriptVersionFor(loadShowBible('en').version);
+  const scriptVersion = 'v-seeded';
   deps.db
     .insert(schema.episodeScripts)
     .values({ date: DATE, language: 'en', scriptVersion, script, verdict: 'passed', model: 'mock' })
@@ -212,7 +214,7 @@ describe.skipIf(!hasFfmpeg)('synthesis and export (fake voice)', () => {
     expect(second.durationSeconds).toBeGreaterThan(spoken);
 
     const { audioKey, keys } = await new MockActivityEnvironment().run(acts.exportEpisode, ref);
-    expect(audioKey).toMatch(new RegExp(`^audio/${DATE}-en-[0-9a-f]+\\.mp3$`));
+    expect(audioKey).toMatch(new RegExp(`^audio/${DATE}-en-[0-9a-f]{16}\\.mp3$`));
     expect(keys).toEqual(expect.arrayContaining([audioKey, `episodes/${DATE}-en.json`, 'feeds/podcast-en.xml']));
     const feed = uploader.puts.find((p) => p.key === 'feeds/podcast-en.xml')?.body ?? '';
     expect(feed).toContain(`__SITE_ORIGIN__/pub/__LISTENER_TOKEN__/${audioKey}`);
@@ -221,6 +223,30 @@ describe.skipIf(!hasFfmpeg)('synthesis and export (fake voice)', () => {
     await acts.exportEdition({ editionDate: DATE });
     const page = uploader.puts.findLast((p) => p.key === `editions/${DATE}/index.html`)?.body ?? '';
     expect(page).toContain(audioKey);
+  });
+
+  test('unusable audio is bought at most twice, and the activity is not retried', async () => {
+    let requests = 0;
+    const short: DialogueVoice = {
+      ...fakeVoice({}),
+      async synthesize(req) {
+        requests++;
+        const audio = await fakeVoice({}).synthesize(req);
+        return { ...audio, pcm: audio.pcm.subarray(0, 200) };
+      },
+    };
+    const deps = testDeps({ podcastConfig: config(15, 1), voiceFor: () => short, now: () => NOW });
+    const acts = createActivities(deps);
+    const { scriptVersion } = seedScript(deps);
+
+    await expect(
+      new MockActivityEnvironment().run(acts.synthesizeEpisode, { editionDate: DATE, language: 'en', scriptVersion }),
+    ).rejects.toMatchObject({ type: 'TtsUnusableAudio', nonRetryable: true });
+
+    expect(requests).toBe(2);
+    const calls = deps.db.select().from(schema.ttsCalls).all();
+    expect(calls.map((c) => c.ok)).toEqual([false, false]);
+    expect(calls.every((c) => c.costUsd > 0)).toBe(true);
   });
 
   test('a paid voice over the monthly cap is refused before any request', async () => {
@@ -237,6 +263,79 @@ describe.skipIf(!hasFfmpeg)('synthesis and export (fake voice)', () => {
       new MockActivityEnvironment().run(acts.synthesizeEpisode, { editionDate: DATE, language: 'en', scriptVersion }),
     ).rejects.toMatchObject({ type: 'TtsBudgetExceeded' });
     expect(counting.requests()).toBe(0);
+  });
+});
+
+describe('hardening (PR #35 review)', () => {
+  test('Mandarin is switched off, and every episode activity refuses it', async () => {
+    const config = loadPodcastConfig();
+    expect([config.languages.en.enabled, config.languages.zh.enabled]).toEqual([true, false]);
+    const acts = createActivities(testDeps());
+    const ref = { editionDate: DATE, language: 'zh' as const, scriptVersion: 'v' };
+    const env = () => new MockActivityEnvironment();
+
+    for (const call of [
+      env().run(acts.writeEpisodeScript, ref),
+      env().run(acts.checkEpisodeScript, ref),
+      env().run(acts.synthesizeEpisode, ref),
+      env().run(acts.exportEpisode, ref),
+    ]) {
+      await expect(call).rejects.toMatchObject({ type: 'PodcastLanguageDisabled', nonRetryable: true });
+    }
+  });
+
+  test('a script version follows the material and the writing settings', () => {
+    const deps = testDeps();
+    const config = loadPodcastConfig();
+    const context = showContext(deps.db, config, DATE, 'en');
+    const version = (c = config, x = context) => scriptVersionFor(c, x, '7');
+    const word = { storyId: 1, term: 'cache', definitionEn: 'A fast store', glossZh: '缓存' };
+
+    expect(version()).toBe(version());
+    expect(version(config, { ...context, material: { ...context.material, words: [word] } })).not.toBe(version());
+    expect(version({ ...config, scriptThinking: 'high' })).not.toBe(version());
+    // Earlier episodes are not part of it.
+    const later = { ...context.material, firstEpisode: false, recentEpisodes: [{ date: '2026-11-21', title: 'T' }] };
+    expect(version(config, { ...context, material: later })).toBe(version());
+  });
+
+  test('the budget reserves the longest audio a request could bill', () => {
+    const deps = testDeps();
+    const config = {
+      ...loadPodcastConfig(),
+      budget: { monthlyCapUsd: 2 },
+      prices: { voice: { usdPerMillionInput: 0, usdPerMillionOutput: 1_000_000 } },
+    };
+    // $1 expected fits a $2 cap; the $2.50 it could reach does not.
+    expect(() => assertWithinBudget(deps.db, config, 'voice', { unit: 'audio-tokens', amount: 1 }, NOW)).toThrow(
+      TtsBudgetError,
+    );
+    // Text is billed as written.
+    expect(() => assertWithinBudget(deps.db, config, 'voice', { unit: 'characters', amount: 1 }, NOW)).not.toThrow();
+  });
+
+  test('an oversize turn is split at sentences, keeping voice tags whole', () => {
+    const text = 'First sentence here. <short pause> Second one follows, with a clause. 第三句话。第四句话。';
+    const pieces = splitText(text, 30);
+
+    expect(pieces.every((p) => p.length <= 30)).toBe(true);
+    expect(pieces.join('').replace(/\s/g, '')).toBe(text.replace(/\s/g, ''));
+    expect(pieces.filter((p) => p.includes('<short pause>'))).toHaveLength(1);
+    expect(splitText('甲'.repeat(25), 10).map((p) => p.length)).toEqual([10, 10, 5]);
+    const chunks = chunkTurns([{ speaker: 'Mia', text }], { maxTurns: 10, maxChars: 30 });
+    expect(chunks.flat().every((t) => t.speaker === 'Mia' && t.text.length <= 30)).toBe(true);
+  });
+
+  test('the line-by-line voice takes the configured request size', () => {
+    const voice = lineByLineVoice({
+      provider: 'google',
+      model: 'unused',
+      modelId: 'm',
+      decode: async () => ({ pcm: new Uint8Array(), sampleRate: 24_000 }),
+      maxChars: 123,
+    });
+
+    expect(voice.limits.maxChars).toBe(123);
   });
 });
 

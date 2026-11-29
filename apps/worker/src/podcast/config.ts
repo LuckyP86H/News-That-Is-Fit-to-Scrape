@@ -22,6 +22,12 @@ const Host = z.object({
 });
 
 const LanguageConfig = z.object({
+  /**
+   * Whether episodes may be made in this language at all, by the schedule or by
+   * hand. Off unless the file says otherwise: a language is switched on after
+   * someone has listened to it and approved it.
+   */
+  enabled: z.boolean().default(false),
   feedTitle: z.string().min(1),
   feedDescription: z.string().min(1),
   voice: VoiceConfig,

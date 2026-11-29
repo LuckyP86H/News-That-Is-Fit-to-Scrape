@@ -2,7 +2,8 @@
 // request — for reading scripts while the show bible or the prompts change:
 //   NEWSROOM_DB=<a copy of the database> node apps/worker/scripts/podcast-script.ts <date> <en|zh> [--fresh]
 // Runs the same activities as episodeWorkflow (one rewrite after a failed
-// check) and prints the script as Markdown.
+// check) and prints the script as Markdown. It works for a switched-off
+// language too: it only writes text into the database you name.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type EpisodePlan, type PodcastLanguage, scriptMinutes } from '@newsroom/core';
@@ -10,6 +11,7 @@ import { schema } from '@newsroom/core/db';
 import { MockActivityEnvironment } from '@temporalio/testing';
 import { and, eq } from 'drizzle-orm';
 import { createActivities, defaultDeps } from '../src/activities/index.ts';
+import { loadPodcastConfig } from '../src/podcast/config.ts';
 
 const [date, language, flag] = process.argv.slice(2) as [string, PodcastLanguage, string?];
 if (!date || (language !== 'en' && language !== 'zh')) {
@@ -21,12 +23,14 @@ if (!process.env.NEWSROOM_DB) {
   process.exit(1);
 }
 
-const deps = defaultDeps();
+const podcastConfig = loadPodcastConfig();
+podcastConfig.languages[language].enabled = true;
+const deps = defaultDeps({ podcastConfig });
 const activities = createActivities(deps);
 const env = new MockActivityEnvironment();
 const ref = { editionDate: date, language };
 
-const { scriptVersion } = await env.run(activities.writeEpisodeScript, {
+let { scriptVersion } = await env.run(activities.writeEpisodeScript, {
   ...ref,
   ...(flag === '--fresh' ? { fresh: true } : {}),
 });
@@ -34,7 +38,7 @@ let verdict = await env.run(activities.checkEpisodeScript, { ...ref, scriptVersi
 const rounds = [verdict.problems];
 if (!verdict.ok) {
   const feedback = verdict.problems.map((p) => `- ${p}`).join('\n');
-  await env.run(activities.writeEpisodeScript, { ...ref, feedback });
+  ({ scriptVersion } = await env.run(activities.writeEpisodeScript, { ...ref, feedback }));
   verdict = await env.run(activities.checkEpisodeScript, { ...ref, scriptVersion });
   rounds.push(verdict.problems);
 }
@@ -52,7 +56,7 @@ const row = deps.db
   .get();
 if (!row) throw new Error('No script was stored');
 const plan = JSON.parse(
-  readFileSync(join(deps.dataDir, 'podcast', `${date}-${language}`, 'plan.json'), 'utf8'),
+  readFileSync(join(deps.dataDir, 'podcast', `${date}-${language}`, `plan-${scriptVersion}.json`), 'utf8'),
 ) as EpisodePlan;
 const { script } = row;
 

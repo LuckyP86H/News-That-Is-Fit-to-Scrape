@@ -85,6 +85,20 @@ export class TtsProviderError extends Error {
   override readonly name = 'TtsProviderError';
 }
 
+/**
+ * Audio arrived but cannot be used, its length being far from what the text
+ * needs. It is billed all the same, and the same request tends to do it again.
+ */
+export class TtsUnusableAudioError extends Error {
+  override readonly name = 'TtsUnusableAudio';
+  /** What the provider billed, when the audio never reached the caller. */
+  readonly usage: Usage | undefined;
+  constructor(message: string, usage?: Usage) {
+    super(message);
+    this.usage = usage;
+  }
+}
+
 /** Characters of speakable text in a request. */
 export function requestChars(req: DialogueRequest): number {
   return req.turns.reduce((sum, t) => sum + t.text.length, 0);

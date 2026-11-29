@@ -1,5 +1,6 @@
 // The script side of an episode: plan, write, check. The model calls go through
 // the configured chains; everything decided in code is decided here.
+import { createHash } from 'node:crypto';
 import {
   EpisodePlan,
   type EpisodeScript,
@@ -22,7 +23,27 @@ import { checkerPrompt, PODCAST_PROMPT_VERSION, producerPrompt, type ShowContext
 /** A whole script takes a hosted model well over the usual per-attempt limit. */
 const SCRIPT_TIMEOUT_MS = 4 * 60_000;
 
-export const scriptVersionFor = (bibleVersion: string): string => `${PODCAST_PROMPT_VERSION}-b${bibleVersion}`;
+/**
+ * Names a stored script by what it was written from: the prompts, the show
+ * bible, the day's stories and words, and the settings that shape the writing
+ * and its check. A change to any of them gets a new script instead of reusing
+ * one that no longer matches. Which earlier episodes exist is left out, so that
+ * publishing an older day does not rewrite a newer one.
+ */
+export function scriptVersionFor(config: PodcastConfig, context: ShowContext, bibleVersion: string): string {
+  const inputs = {
+    date: context.material.date,
+    stories: context.material.stories,
+    words: context.material.words,
+    shape: context.shape,
+    show: config.show,
+    hosts: context.show.hosts.map((h) => h.name),
+    scriptThinking: config.scriptThinking,
+    checkerModel: config.checkerModel ?? null,
+  };
+  const digest = createHash('sha256').update(JSON.stringify(inputs)).digest('hex').slice(0, 12);
+  return `${PODCAST_PROMPT_VERSION}-b${bibleVersion}-${digest}`;
+}
 
 export function showContext(db: Db, config: PodcastConfig, date: string, language: PodcastLanguage): ShowContext {
   const bible = loadShowBible(language);
