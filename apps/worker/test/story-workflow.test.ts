@@ -2,14 +2,23 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SOURCES } from '@newsroom/core';
-import { schema } from '@newsroom/core/db';
+import { getEditionStories, schema } from '@newsroom/core/db';
+import { ApplicationFailure } from '@temporalio/activity';
 import { TestWorkflowEnvironment } from '@temporalio/testing';
 import { Worker } from '@temporalio/worker';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { type ActivityDeps, createActivities } from '../src/activities/index.ts';
 import { type DailyEditionResult, dailyEditionWorkflow } from '../src/workflows/index.ts';
-import { aiSdkTestPlugin, CHECK_OK, fixtureFetch, GOOD_SUMMARY, mockModel, testDeps } from './helpers.ts';
+import {
+  aiSdkTestPlugin,
+  CHECK_OK,
+  fixtureFetch,
+  GOOD_SUMMARY,
+  mockModel,
+  newsroomModel,
+  testDeps,
+} from './helpers.ts';
 
 // Step 8: per-story work runs in `storyWorkflow` children — summarize, then a
 // self-check that the summary mentions only facts in the excerpts, with one
@@ -29,9 +38,19 @@ afterAll(async () => {
 
 const WORKFLOWS_PATH = fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url));
 
-async function runEdition(deps: ActivityDeps, workflowId: string): Promise<DailyEditionResult> {
-  const { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, ...newsroomActivities } =
-    createActivities(deps);
+async function runEdition(
+  deps: ActivityDeps,
+  workflowId: string,
+  overrides: Partial<ReturnType<typeof createActivities>> = {},
+): Promise<DailyEditionResult> {
+  const {
+    summarizeStory,
+    checkSummary,
+    discardSummary,
+    checkHackerNewsArticle,
+    checkVocabulary,
+    ...newsroomActivities
+  } = { ...createActivities(deps), ...overrides };
   const newsroom = await Worker.create({
     connection: env.nativeConnection,
     taskQueue: 'newsroom',
@@ -42,7 +61,7 @@ async function runEdition(deps: ActivityDeps, workflowId: string): Promise<Daily
   const llmWorker = await Worker.create({
     connection: env.nativeConnection,
     taskQueue: 'llm',
-    activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle },
+    activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, checkVocabulary },
     maxConcurrentActivityTaskExecutions: 1,
   });
   const runs = Promise.all([newsroom.run(), llmWorker.run()]);
@@ -192,5 +211,72 @@ describe('storyWorkflow self-check (Step 8)', () => {
     expect(result.storiesDone).toBe(2);
     expect(result.storyCount).toBe(2);
     expect(deps.db.select().from(schema.summaries).all()).toHaveLength(2);
+  });
+
+  test('a failed vocabulary card is dropped and reported; the story still publishes', async () => {
+    const base = newsroomModel();
+    const bad = mockModel(
+      JSON.stringify({
+        cards: [
+          { n: 1, isName: false, reason: 'wrong meaning', ok: false },
+          { n: 2, isName: false, reason: 'correct', ok: true },
+          { n: 3, isName: false, reason: 'correct', ok: true },
+        ],
+      }),
+    );
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) => {
+        const prompt = JSON.stringify(options.prompt);
+        if (prompt.includes('vocabulary card checker') && prompt.includes('killer robots'))
+          return bad.doStream(options);
+        return base.doStream(options);
+      },
+    });
+    const deps = testDeps({ fetch: vergeOnlyFetch(), model });
+
+    const result = await runEdition(deps, 'story-workflow-test-vocabulary-drop');
+
+    expect(result.storyCount).toBe(3);
+    expect(result.droppedStories).toEqual([]);
+    expect(result.droppedVocabulary).toMatchObject([{ term: 'revenue', status: 'failed', reason: 'wrong meaning' }]);
+  });
+
+  test('a vocabulary check that cannot run never fails the story', async () => {
+    const base = newsroomModel();
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) => {
+        if (JSON.stringify(options.prompt).includes('vocabulary card checker')) throw new Error('checker is down');
+        return base.doStream(options);
+      },
+    });
+    const deps = testDeps({ fetch: vergeOnlyFetch(), model });
+
+    const result = await runEdition(deps, 'story-workflow-test-vocabulary-down');
+
+    expect(result.storyCount).toBe(3);
+    expect(result.droppedStories).toEqual([]);
+    expect(result.droppedVocabulary).toHaveLength(3);
+    expect(result.droppedVocabulary?.every((d) => d.status === 'unchecked' && d.term === undefined)).toBe(true);
+    // The cards stay recorded, and none is published.
+    const rows = deps.db.select().from(schema.vocabularyVerdicts).all();
+    expect(rows).toHaveLength(9);
+    expect(rows.every((r) => r.status === 'unchecked')).toBe(true);
+  });
+
+  test('a vocabulary check that fails before recording anything publishes no card', async () => {
+    const deps = testDeps({ fetch: vergeOnlyFetch() });
+
+    const result = await runEdition(deps, 'story-workflow-test-vocabulary-unseeded', {
+      checkVocabulary: async () => {
+        throw ApplicationFailure.nonRetryable('failed before any verdict row', 'SeedingFailed');
+      },
+    });
+
+    expect(result.storyCount).toBe(3);
+    expect(result.droppedVocabulary).toHaveLength(3);
+    expect(deps.db.select().from(schema.vocabularyVerdicts).all()).toEqual([]);
+    expect(getEditionStories(deps.db, '2026-11-22').flatMap((s) => s.vocabulary)).toEqual([]);
   });
 });

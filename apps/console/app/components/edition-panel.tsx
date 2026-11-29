@@ -6,7 +6,7 @@
 import Link from 'next/link';
 import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import { approveAction, getProgressAction, rejectAction, runNowAction } from '@/app/actions';
-import { canRunNow, formatDroppedStories, formatPageExcerpts } from '@/lib/progress';
+import { canRunNow, formatDroppedStories, formatDroppedVocabulary, formatPageExcerpts } from '@/lib/progress';
 import type { ActionOutcome, ProgressState } from '@/lib/temporal';
 
 const POLL_MS = 3_000;
@@ -116,6 +116,11 @@ export default function EditionPanel({ date, initial }: { date: string; initial:
           {progress.droppedStories.length > 0 && (
             <p className="mt-3 text-sm text-amber-700 dark:text-amber-400">
               Dropped stories: {formatDroppedStories(progress.droppedStories)}
+            </p>
+          )}
+          {progress.droppedVocabulary && progress.droppedVocabulary.length > 0 && (
+            <p className="mt-2 text-sm text-amber-700 dark:text-amber-400">
+              Dropped vocabulary: {formatDroppedVocabulary(progress.droppedVocabulary)}
             </p>
           )}
           {progress.pageExcerpts && Object.keys(progress.pageExcerpts).length > 0 && (

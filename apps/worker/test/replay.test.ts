@@ -192,3 +192,23 @@ test('replays the page-excerpts edition history (edition-2026-11-27-page-excerpt
     'edition-workflow-test-i',
   );
 });
+
+// P1 (vocabulary check, PR #32 review): a successful `storyWorkflow` child as
+// the code before the 'vocabulary-check' patch ran it. Recorded in the
+// time-skipping test server from master's workflow code with stub activities;
+// the identity was scrubbed (replay does not compare it). Its history ends
+// after the story check, so replaying it proves the patched code schedules no
+// vocabulary check for a child that was already past that point.
+test('replays a pre-vocabulary-check storyWorkflow history (story-workflow-prepatch-success)', async () => {
+  const history: unknown = JSON.parse(
+    readFileSync(new URL('./histories/story-workflow-prepatch-success.json', import.meta.url), 'utf8'),
+  );
+  await Worker.runReplayHistory(
+    {
+      workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)),
+      plugins: [aiSdkTestPlugin()],
+    },
+    history,
+    'story-1',
+  );
+});

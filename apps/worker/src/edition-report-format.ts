@@ -13,6 +13,7 @@ import {
   type DailyEditionResult,
   type DroppedStory,
   type EditionProgress,
+  formatDroppedVocabulary,
   formatPageExcerpts,
   type StoryDropReason,
 } from '@newsroom/core';
@@ -55,6 +56,13 @@ function droppedStoriesLine(payload: EditionProgress | DailyEditionResult): stri
   return `Dropped stories: ${list}`;
 }
 
+/** The dropped-vocabulary line, with the same missing-versus-empty distinction as dropped stories. */
+function droppedVocabularyLine(payload: EditionProgress | DailyEditionResult): string {
+  if (payload.droppedVocabulary === undefined) return 'Dropped vocabulary: not recorded';
+  if (payload.droppedVocabulary.length === 0) return 'Dropped vocabulary: none';
+  return `Dropped vocabulary: ${formatDroppedVocabulary(payload.droppedVocabulary)}`;
+}
+
 /**
  * The page-excerpts line. A run before the 'page-excerpts' patch (or one
  * still before its fetch step) has no counts; an empty count object means
@@ -78,6 +86,7 @@ export function formatEditionReport(input: {
     lines.push(`Status: running (stage: ${data.progress.stage})`);
     lines.push(`Stories: ${data.progress.storiesDone} done of ${data.progress.storiesTotal} clustered`);
     lines.push(droppedStoriesLine(data.progress));
+    lines.push(droppedVocabularyLine(data.progress));
     lines.push(pageExcerptsLine(data.progress));
   } else if (data.kind === 'finished') {
     lines.push(`Status: completed (${data.result.stage})`);
@@ -89,6 +98,7 @@ export function formatEditionReport(input: {
     }
     lines.push(`Stories: ${data.result.storyCount} published of ${data.result.storiesTotal} clustered`);
     lines.push(droppedStoriesLine(data.result));
+    lines.push(droppedVocabularyLine(data.result));
     lines.push(pageExcerptsLine(data.result));
     // Step 12: a pre-Step-12 result has no exportStatus key at all, which
     // is reported distinctly from a present value, mirroring the

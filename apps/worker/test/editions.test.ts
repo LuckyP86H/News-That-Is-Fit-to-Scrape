@@ -38,6 +38,7 @@ describe('renderEdition and publishEdition', () => {
           { term: 'quarterly', definitionEn: 'Every three months', glossZh: '每季度的' },
         ],
         model: 'mock',
+        vocabularyState: 'legacy', // stored before the vocabulary check: shown as stored
       })
       .run();
 

@@ -124,6 +124,11 @@ export const GOOD_SUMMARY = JSON.stringify({
 /** The Step 8 self-check's passing verdict, as the mock model returns it. */
 export const CHECK_OK = JSON.stringify({ ok: true, problems: [] });
 
+/** The vocabulary check passing every card of a summary (card numbers are 1-based). */
+export const VOCABULARY_OK = JSON.stringify({
+  cards: [1, 2, 3, 4, 5].map((n) => ({ n, isName: false, reason: 'correct', ok: true })),
+});
+
 /**
  * A mock LLM that answers both model calls a story now makes (Step 8): prompts
  * carrying the check prompt's "fact-checker" marker get `CHECK_OK`; everything
@@ -133,12 +138,14 @@ export const CHECK_OK = JSON.stringify({ ok: true, problems: [] });
 export function newsroomModel(): MockLanguageModelV4 {
   const summary = mockModel(GOOD_SUMMARY);
   const check = mockModel(CHECK_OK);
+  const vocabulary = mockModel(VOCABULARY_OK);
   const relevance = mockModel('yes');
   return new MockLanguageModelV4({
     modelId: 'mock-model',
     doStream: async (options) => {
       const prompt = JSON.stringify(options.prompt);
       if (prompt.includes('fact-checker')) return check.doStream(options);
+      if (prompt.includes('vocabulary card checker')) return vocabulary.doStream(options);
       // Step 10: the HN relevance check — the fixture HN stories are all AI stories.
       if (prompt.includes('relevance filter')) return relevance.doStream(options);
       return summary.doStream(options);

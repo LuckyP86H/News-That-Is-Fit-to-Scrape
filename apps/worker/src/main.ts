@@ -12,8 +12,14 @@ export { LLM_TASK_QUEUE, TASK_QUEUE } from './queues.ts';
 const config = loadClientConnectConfig();
 const connection = await NativeConnection.connect(config.connectionOptions);
 try {
-  const { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, ...newsroomActivities } =
-    createActivities(defaultDeps());
+  const {
+    summarizeStory,
+    checkSummary,
+    discardSummary,
+    checkHackerNewsArticle,
+    checkVocabulary,
+    ...newsroomActivities
+  } = createActivities(defaultDeps());
   // Step 10: the deep-dive agent's model calls become activities through
   // this plugin; its model provider is the same local Ollama as the rest
   // of the newsroom. The provider's type predates the plugin's ProviderV4
@@ -34,13 +40,13 @@ try {
     plugins: [aiSdkPlugin],
   });
   // LLM worker: one model call at a time — the local model is the bottleneck (plan Section 4.4).
-  // Step 8 adds the storyWorkflow child's other two activities on this queue: the
-  // self-check (checkSummary) and discardSummary.
+  // Step 8 adds the storyWorkflow child's other activities on this queue: the
+  // self-checks (checkSummary, checkVocabulary) and discardSummary.
   const llmWorker = await Worker.create({
     connection,
     namespace: config.namespace ?? 'default',
     taskQueue: LLM_TASK_QUEUE,
-    activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle },
+    activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, checkVocabulary },
     plugins: [aiSdkPlugin],
     maxConcurrentActivityTaskExecutions: 1,
   });

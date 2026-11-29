@@ -100,7 +100,14 @@ describe('newsDeskWorkflow', () => {
     const acts = createActivities(deps);
     await acts.listSources();
     const { nvidiaStory, bakeryStory } = seedEditions(deps);
-    const { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, ...newsroomActivities } = acts;
+    const {
+      summarizeStory,
+      checkSummary,
+      discardSummary,
+      checkHackerNewsArticle,
+      checkVocabulary,
+      ...newsroomActivities
+    } = acts;
     const newsroom = await Worker.create({
       connection: env.nativeConnection,
       taskQueue: 'newsroom',
@@ -111,7 +118,7 @@ describe('newsDeskWorkflow', () => {
     const llmWorker = await Worker.create({
       connection: env.nativeConnection,
       taskQueue: 'llm',
-      activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle },
+      activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, checkVocabulary },
       maxConcurrentActivityTaskExecutions: 1,
     });
     const runs = Promise.all([newsroom.run(), llmWorker.run()]);
@@ -190,7 +197,14 @@ describe('newsDeskWorkflow', () => {
     const acts = createActivities(deps);
     await acts.listSources();
     const { nvidiaStory, bakeryStory } = seedEditions(deps);
-    const { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, ...newsroomActivities } = acts;
+    const {
+      summarizeStory,
+      checkSummary,
+      discardSummary,
+      checkHackerNewsArticle,
+      checkVocabulary,
+      ...newsroomActivities
+    } = acts;
     let firstScanStarted = false;
     let scanCalls = 0;
     const spied = {
@@ -215,7 +229,7 @@ describe('newsDeskWorkflow', () => {
     const llmWorker = await Worker.create({
       connection: env.nativeConnection,
       taskQueue: 'llm',
-      activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle },
+      activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, checkVocabulary },
       maxConcurrentActivityTaskExecutions: 1,
     });
     const runs = Promise.all([newsroom.run(), llmWorker.run()]);

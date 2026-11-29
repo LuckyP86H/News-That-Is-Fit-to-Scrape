@@ -5,6 +5,7 @@ import {
   type DailyEditionInput,
   type DailyEditionResult,
   DEFAULT_APPROVAL_TIMEOUT,
+  type DroppedVocabulary,
   type EditionProgress,
   type NewsDeskInput,
   type NewsDeskState,
@@ -101,7 +102,7 @@ const pages = proxyActivities<Pick<Activities, 'enrichArticleExcerpt'>>({
 const PAGE_FETCH_CONCURRENCY = 4;
 
 const llm = proxyActivities<
-  Pick<Activities, 'summarizeStory' | 'checkSummary' | 'discardSummary' | 'checkHackerNewsArticle'>
+  Pick<Activities, 'summarizeStory' | 'checkSummary' | 'discardSummary' | 'checkHackerNewsArticle' | 'checkVocabulary'>
 >({
   taskQueue: 'llm',
   // About 3x the per-story time measured in Step 0 (plan Section 4.4); heartbeats prove liveness meanwhile.
@@ -118,6 +119,8 @@ export interface StoryWorkflowInput {
 
 export interface StoryWorkflowResult {
   storyId: number;
+  /** Cards the vocabulary check kept out; absent for runs before the check. */
+  droppedVocabulary?: DroppedVocabulary[];
 }
 
 /**
@@ -153,7 +156,24 @@ export async function storyWorkflow(input: StoryWorkflowInput): Promise<StoryWor
         );
       }
     }
-    return { storyId: input.storyId };
+    // Design Section 9, P1: the summary passed; now its vocabulary cards.
+    // Behind the 'vocabulary-check' patch because it adds a command. A bad
+    // card is dropped by the activity. A check that cannot run leaves its
+    // cards unpublished and is reported, and the story is still published:
+    // nothing about vocabulary may fail a story.
+    if (!patched('vocabulary-check')) return { storyId: input.storyId };
+    try {
+      const { dropped } = await llm.checkVocabulary({ storyId: input.storyId, promptVersion });
+      return { storyId: input.storyId, droppedVocabulary: dropped };
+    } catch (err) {
+      if (isCancellation(err)) throw err;
+      return {
+        storyId: input.storyId,
+        droppedVocabulary: [
+          { storyId: input.storyId, status: 'unchecked', reason: 'the vocabulary check did not complete' },
+        ],
+      };
+    }
   } catch (err) {
     // Fail closed on every failure path, not just the double-check-failure
     // one: if summarize or check throws after its retries (model down, an
@@ -256,6 +276,7 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
     ...state,
     missingSources: [...state.missingSources],
     droppedStories: [...state.droppedStories],
+    ...(state.droppedVocabulary ? { droppedVocabulary: [...state.droppedVocabulary] } : {}),
     ...(state.pageExcerpts ? { pageExcerpts: { ...state.pageExcerpts } } : {}),
   }));
   const refuseUnlessAwaiting = (action: string): void => {
@@ -432,8 +453,12 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
           // The child's lifetime is exactly the edition's.
           parentClosePolicy: ParentClosePolicy.TERMINATE,
         }).then(
-          () => {
+          (child) => {
             state.storiesDone++;
+            if (child.droppedVocabulary) {
+              state.droppedVocabulary ??= [];
+              state.droppedVocabulary.push(...child.droppedVocabulary);
+            }
           },
           (err: unknown) => {
             state.droppedStories.push({ storyId, reason: storyDropReasonForError(err) });

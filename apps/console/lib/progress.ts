@@ -2,7 +2,13 @@
 // the panel renders by. This module is deliberately free of server-only
 // imports (no Temporal client, no database) so the client panel can import
 // the predicate as a value, not just the types.
-import type { DailyEditionResult, DroppedStory, EditionProgress, StoryDropReason } from '@newsroom/core';
+import type {
+  DailyEditionResult,
+  DroppedStory,
+  DroppedVocabulary,
+  EditionProgress,
+  StoryDropReason,
+} from '@newsroom/core';
 
 /** Which start path produced a date's workflow run: a person (console/CLI) or the daily schedule. */
 export type EditionRunSource = 'manual' | 'scheduled';
@@ -45,6 +51,21 @@ export function formatDroppedStories(droppedStories: readonly DroppedStory[]): s
     .sort((a, b) => a.storyId - b.storyId)
     .map((d) => `story ${d.storyId} (${droppedStoryReasonLabel(d.reason)})`)
     .join(', ');
+}
+
+/**
+ * The panel's dropped-vocabulary line. Mirrors `formatDroppedVocabulary` in
+ * @newsroom/core, copied for the reason given on `formatPageExcerpts` below.
+ */
+export function formatDroppedVocabulary(dropped: readonly DroppedVocabulary[]): string {
+  return [...dropped]
+    .sort((a, b) => a.storyId - b.storyId || (a.term ?? '').localeCompare(b.term ?? ''))
+    .map((d) => {
+      const card = d.term === undefined ? 'all cards' : `"${d.term}"`;
+      const why = d.status === 'unchecked' ? `unchecked: ${d.reason}` : d.reason;
+      return `story ${d.storyId} ${card} (${why})`;
+    })
+    .join('; ');
 }
 
 /**
