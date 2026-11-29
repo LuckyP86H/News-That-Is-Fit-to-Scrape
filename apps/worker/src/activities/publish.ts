@@ -1,25 +1,33 @@
 // Step 12: exportEdition — uploads a published edition to R2 (the
 // newsroom-editions bucket) through the S3 API, for the site Worker to
 // serve. The rendering itself is pure functions in @newsroom/core
-// (publish.ts); this module is the I/O: load the edition, refuse unless
-// published, render, PUT robots.txt and the edition's objects first and
-// the archive index last (so the index never links to a missing page).
+// (publish.ts) and ../reading-feed.ts; this module is the I/O: load the
+// editions and their episodes, refuse unless published, render, PUT the
+// static files and hashed assets first, then the pages, and the archive
+// index last (so nothing links to a missing object). Idempotent: the same
+// database gives the same objects, so it can be run again when an episode
+// becomes ready.
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import {
-  PUBLISHED_ROBOTS_TXT,
+  episodeJsonKey,
+  PODCAST_LANGUAGES,
   type PublishedIndexEntry,
   parseEditionDate,
   renderPublishedEditionHtml,
   renderPublishedEditionJson,
   renderPublishedIndexHtml,
   renderPublishedIndexJson,
+  SITE_ASSETS,
+  type SiteFile,
+  siteStaticFiles,
 } from '@newsroom/core';
-import { getEditionStories, schema } from '@newsroom/core/db';
+import { getEditionStories, getReadyEpisodes, schema } from '@newsroom/core/db';
 import { ApplicationFailure } from '@temporalio/activity';
 import { asc, eq } from 'drizzle-orm';
 import { SECRETS_FILE } from '../config.ts';
+import { READING_FEED_KEY, renderReadingFeed } from '../reading-feed.ts';
 import type { ActivityDeps } from './deps.ts';
 
 export { SECRETS_FILE } from '../config.ts';
@@ -122,7 +130,7 @@ export function defaultUploader(): EditionUploader {
   return dir ? createDirectoryUploader(dir) : createS3Uploader(loadR2Config());
 }
 
-export function publishActivities(deps: ActivityDeps) {
+export function publishActivities(deps: Pick<ActivityDeps, 'db' | 'exportUploader'>) {
   const { db } = deps;
   return {
     /**
@@ -162,36 +170,91 @@ export function publishActivities(deps: ActivityDeps) {
       }
 
       const upload = uploader ?? deps.exportUploader ?? defaultUploader();
-      const stories = getEditionStories(db, editionDate);
-      const input = { date: editionDate, stories, missingSources: edition.missingSources };
 
-      // The archive index is regenerated from ALL published editions,
-      // including this one (its row is already 'published').
-      const indexEntries: PublishedIndexEntry[] = db
+      // Every published edition, oldest first, including this one (its row is
+      // already 'published'): the archive, the reading feed and the previous /
+      // next links are regenerated from all of them, never patched.
+      const published = db
         .select()
         .from(schema.editions)
         .where(eq(schema.editions.status, 'published'))
         .orderBy(asc(schema.editions.date))
         .all()
-        .map((row) => ({ date: row.date, storyCount: row.storyCount, missingSources: row.missingSources }));
+        .map((row) => ({ ...row, stories: getEditionStories(db, row.date) }));
+      const position = published.findIndex((row) => row.date === editionDate);
 
-      const objects: { key: string; body: string; contentType: string }[] = [
-        // The one open static object (plan Step 12's robots.txt verify item).
-        { key: 'pub/static/robots.txt', body: PUBLISHED_ROBOTS_TXT, contentType: 'text/plain; charset=utf-8' },
+      /** One date's page, its JSON and its ready episodes' JSON (which the page's player loads). */
+      const editionObjects = (index: number): SiteFile[] => {
+        const row = published[index];
+        if (!row) return [];
+        const episodes = getReadyEpisodes(db, row.date);
+        const input = {
+          date: row.date,
+          stories: row.stories,
+          missingSources: row.missingSources,
+          episodes,
+          previousDate: published[index - 1]?.date,
+          nextDate: published[index + 1]?.date,
+        };
+        const episodeFiles = PODCAST_LANGUAGES.flatMap((language) => {
+          const meta = episodes[language];
+          if (!meta) return [];
+          return [
+            {
+              key: episodeJsonKey(row.date, language),
+              body: `${JSON.stringify(meta, null, 2)}\n`,
+              contentType: 'application/json',
+            },
+          ];
+        });
+        // The transcript goes up before the page that asks for it.
+        return [
+          ...episodeFiles,
+          {
+            key: `editions/${row.date}/index.html`,
+            body: renderPublishedEditionHtml(input),
+            contentType: 'text/html; charset=utf-8',
+          },
+          {
+            key: `editions/${row.date}.json`,
+            body: renderPublishedEditionJson(input),
+            contentType: 'application/json',
+          },
+        ];
+      };
+
+      const indexEntries: PublishedIndexEntry[] = published.map((row) => ({
+        date: row.date,
+        storyCount: row.storyCount,
+        missingSources: row.missingSources,
+        leadHeadlineEn: row.stories[0]?.headlineEn,
+        leadHeadlineZh: row.stories[0]?.headlineZh,
+      }));
+      const newest = published.at(-1);
+      const latest = newest ? { ...newest, episodes: getReadyEpisodes(db, newest.date) } : undefined;
+
+      const objects: SiteFile[] = [
+        // The open static objects (robots.txt, manifest, icons), then the
+        // content-hashed assets, both before any page that names them.
+        ...siteStaticFiles(),
+        ...Object.values(SITE_ASSETS),
+        ...editionObjects(position),
+        // The neighbours, so their previous / next links reach this edition.
+        ...editionObjects(position - 1),
+        ...editionObjects(position + 1),
         {
-          key: `editions/${editionDate}/index.html`,
-          body: renderPublishedEditionHtml(input),
+          key: READING_FEED_KEY,
+          body: renderReadingFeed(published),
+          contentType: 'application/rss+xml; charset=utf-8',
+        },
+        {
+          key: 'index.html',
+          body: renderPublishedIndexHtml(indexEntries, latest),
           contentType: 'text/html; charset=utf-8',
         },
-        {
-          key: `editions/${editionDate}.json`,
-          body: renderPublishedEditionJson(input),
-          contentType: 'application/json',
-        },
-        { key: 'index.html', body: renderPublishedIndexHtml(indexEntries), contentType: 'text/html; charset=utf-8' },
         { key: 'index.json', body: renderPublishedIndexJson(indexEntries), contentType: 'application/json' },
       ];
-      // robots.txt and the edition's objects first, index last — sequential, in array order.
+      // Sequential, in array order: nothing links to an object not yet uploaded.
       for (const object of objects) {
         await upload.put(object);
       }

@@ -440,6 +440,10 @@ Meanwhile the existing gates run on their own track: tomorrow's second unattende
 
 ---
 
+**P3 update (2026-11-29):** the reading app in Section 6 is built. On a phone, four headlines (not five or six) fit below the Listen card, and the page is about 80 KB rather than 60 KB because both languages share one page. Results: `plan.md` Section 0.7.
+
+---
+
 ## 10. Decisions for the owner, and what this replaces
 
 | # | Decision | Recommendation |

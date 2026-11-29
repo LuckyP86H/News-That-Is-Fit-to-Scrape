@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SOURCES } from '@newsroom/core';
+import { SITE_ASSETS, SOURCES, siteStaticFiles } from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
 import { CancelledFailure, WorkflowFailedError } from '@temporalio/client';
 import { TestWorkflowEnvironment } from '@temporalio/testing';
@@ -103,13 +103,15 @@ describe('dailyEditionWorkflow', () => {
     expect(result.storyCount).toBeGreaterThan(0);
     // Step 12: the export success branch, end to end — the result
     // records 'exported', and the recording test uploader (never the
-    // real bucket) received robots.txt and the four edition objects, index last.
+    // real bucket) received the static files and assets, the edition's
+    // objects, the reading feed, and the index last.
     expect(result.exportStatus).toBe('exported');
     const exportPuts = (deps.exportUploader as RecordingExportUploader).puts;
     expect(exportPuts.map((p) => p.key)).toEqual([
-      'pub/static/robots.txt',
+      ...[...siteStaticFiles(), ...Object.values(SITE_ASSETS)].map((f) => f.key),
       'editions/2026-11-22/index.html',
       'editions/2026-11-22.json',
+      'feeds/reading.xml',
       'index.html',
       'index.json',
     ]);
