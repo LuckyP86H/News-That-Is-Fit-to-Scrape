@@ -100,14 +100,15 @@ Make that date's two-host episodes (needs `GOOGLE_GENERATIVE_AI_API_KEY` in the 
 
 ```sh
 pnpm podcast:make 2026-11-29 en      # about 2 minutes; 7 speech requests
-pnpm podcast:make 2026-11-29 zh
 node apps/worker/scripts/podcast-listen.ts <episode.mp3> <episodes/date-lang.json>   # a model's review
 ```
 
-After you have listened and approve a language, schedule it:
+Mandarin is switched off (`languages.zh.enabled` in `config/podcast.json`), so no episode is made in it, scheduled or by hand. To audition it, point the worker at a copy of that file with `enabled` set to `true` (`NEWSROOM_PODCAST_CONFIG=<copy>`). `apps/worker/scripts/podcast-script.ts` writes a Mandarin script as text without that.
+
+After you have listened and approve a language, switch it on in `config/podcast.json` and schedule it:
 
 ```sh
-NEWSROOM_PODCAST_LANGUAGES=en,zh pnpm schedule:upsert
+NEWSROOM_PODCAST_LANGUAGES=en pnpm schedule:upsert
 ```
 
 Change what the hosts do in `content/podcast/show-bible.<lang>.md` (bump `Version:`), how names are spoken in `content/podcast/lexicon.json`, voices and length in `config/podcast.json`, and the reader profile in `content/editorial/audience.md`. `pnpm eval:news` checks the news writer and checker after a prompt or model change.

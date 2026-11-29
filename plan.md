@@ -309,10 +309,11 @@ The owner asked for an overhaul of content, reading and listening after Step 12.
 
 - English and 中文 tabs; one lead, two featured stories, then a scannable list with a topic filter; "why it matters" under each summary; the other language and vocabulary on request.
 - A Listen card above the headlines, a mini player, a transcript and chapter panel, per-story ▶, and Media Session controls. Auto, Light and Dark themes; web app manifest and icons; `feeds/reading.xml`.
-- Site Worker: one token per listener (`PODCAST_TOKENS`, a JSON object of name to token; `PODCAST_TOKEN` still works). Stored feeds are templates filled in per request; there is no gated feed.
+- Site Worker: one token per listener (`PODCAST_TOKENS`, a JSON object of name to token; `PODCAST_TOKEN` still works). Stored feeds are templates filled in per request and served as `private, no-cache`; there is no gated feed.
+- Once every listener has their own entry, delete the old shared secret with `wrangler secret delete PODCAST_TOKEN`: while it is set, anyone holding it is still admitted.
 - Preview without Cloudflare: `NEWSROOM_EXPORT_DIR=<dir> pnpm export:edition <date>`, then `pnpm preview:site <dir>`. The export CLI opens the secrets file only for a real upload.
 - Checked in headless browsers with the Worker's own headers and synthetic episodes: 396 combinations of size, theme, language and JavaScript on or off with no layout problems and AA contrast; 51 of 51 player checks in Chromium, 50 in WebKit (its one flag is WebKit's own same-origin `blob:` media request). On a 375×812 phone, the Listen card is 72 px and four headlines are fully visible *(verified, 2026-11-29)*.
-- **Not met:** the 60 KB page budget. A real bilingual edition of 19 stories with an episode is about 80 KB uncompressed, about 25 KB gzipped. Meeting 60 KB means putting each language on its own page.
+- **Not met:** the 60 KB page budget. A real bilingual edition of 19 stories with an episode is about 80 KB uncompressed, about 25 KB gzipped. Meeting 60 KB means putting each language on its own page. **Owner decision, still open:** accept about 80 KB, or split the pages.
 - **Not verified:** real phones and tablets, the installed app and its Access login, lock-screen controls, Lighthouse, a real feed reader, real R2 and Access.
 - After the merge, run `pnpm export:edition <date>` for each past date to restyle old pages.
 
@@ -321,6 +322,8 @@ The owner asked for an overhaul of content, reading and listening after Step 12.
 ![Text, then audio, then reading and listening](docs/overhaul-pipeline.svg)
 
 - `dailyEditionWorkflow` starts one `episodeWorkflow` child per language in `podcastLanguages`, behind `patched('episode')`: plan, write, check (one rewrite, else no episode), synthesize on the `audio` queue, export, re-export the page. The schedule includes no language until `NEWSROOM_PODCAST_LANGUAGES` is set.
+- Each language also has an `enabled` switch in `config/podcast.json`, enforced in the podcast activities. English is on; Mandarin is off, so it cannot be made by schedule or by hand until it is approved. The live run below predates the switch.
+- A stored script is named by the prompts, show bible, stories, words and writing settings it came from, so changed material gets a new script. A speech request that returns unusable audio twice stops the episode, and the budget check reserves the longest accepted audio.
 - Voices: Gemini 3.8 Flash TTS, two speakers per request, behind the `DialogueVoice` port. A line-by-line adapter wraps other AI SDK speech models; only Google is wired. ElevenLabs and MiniMax were not called.
 - Live run on the test server, from feeds to pages: 20 of 20 stories, both episodes ready (English 8:10, Mandarin 8:36), 7 speech requests each, no rate-limit refusals *(verified, 2026-11-29)*. The edition itself took 30 minutes, 17 of them the filter fault below.
 - Audio: about −16.8 LUFS with true peaks at or under −1.4 dBTP on those two files, 64 kbps mono, chapters present. Peak headroom was then raised by 0.5 dB.
@@ -332,7 +335,7 @@ The owner asked for an overhaul of content, reading and listening after Step 12.
 
 **Mandarin follow-up (2026-11-29, `feature/zh-podcast-polish`).** The owner found the English okay and the Chinese in need of much more work. Show bible `zh` version 11 asks for plain speech and no longer demands two jokes an episode; new guards reject slang, talk about the source material, more than two percentages in a turn, and figures in the closing recap. A new script for the same day passed after one rewrite (about 9.6 minutes). Rendering it with a shorter voice direction caused speaker mix-ups in a machine review, so voice settings are unchanged. With the original settings the review still scored it 3 of 5 and heard mispronounced names and one "83 times" read as "83 percent" (confirmed by a second model; the recap guard was added afterwards) *(machine evaluation, not human listening)*. **Mandarin is still not ready to schedule.**
 
-**To merge and turn on, in order.** Review and merge the branches (1a, 1b, 2, 3), run `pnpm install`, re-run `sh ops/launchd/install.sh` after the morning edition, set the `PODCAST_TOKENS` Worker secret, listen to two samples, then `NEWSROOM_PODCAST_LANGUAGES=en,zh pnpm schedule:upsert`, and backfill old pages with `pnpm export:edition <date>`.
+**To merge and turn on, in order.** Review and merge the branches (1a, 1b, 2, 3), run `pnpm install`, re-run `sh ops/launchd/install.sh` after the morning edition, set the `PODCAST_TOKENS` Worker secret, listen to two samples, then `NEWSROOM_PODCAST_LANGUAGES=en pnpm schedule:upsert` (add `zh` only after switching it on), and backfill old pages with `pnpm export:edition <date>`.
 
 **Open for the owner.** Whether the Google key is on the free or a paid tier is unconfirmed (check AI Studio). The listening audition (P0) still gates enabling any podcast language.
 

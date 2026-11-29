@@ -54,11 +54,26 @@ export interface ActivityDeps {
   ffmpegPath?: string;
 }
 
-/** The model chain for one role. */
+/**
+ * The model chain for one role. A role with no usable model, whether unset or
+ * emptied because its hosted models have no API key, uses the local model.
+ */
 export function chainFor(deps: ActivityDeps, role: keyof NonNullable<ActivityDeps['models']>): ModelChoice[] {
-  return (
-    deps.models?.[role] ?? [{ name: deps.modelName, model: deps.model, providerOptions: { ollama: { think: false } } }]
-  );
+  const chain = deps.models?.[role];
+  if (chain && chain.length > 0) return chain;
+  return [{ name: deps.modelName, model: deps.model, providerOptions: { ollama: { think: false } } }];
+}
+
+/** One line naming each role's models in the order tried. Names only, never keys. */
+export function describeModelChains(deps: ActivityDeps): string {
+  return (['writer', 'checker', 'vocabulary', 'script'] as const)
+    .map(
+      (role) =>
+        `${role}=${chainFor(deps, role)
+          .map((c) => c.name)
+          .join(' > ')}`,
+    )
+    .join('; ');
 }
 
 export const USER_AGENT = 'Mozilla/5.0 (newsroom-feed-reader; personal project)';

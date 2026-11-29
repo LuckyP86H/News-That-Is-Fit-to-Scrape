@@ -419,3 +419,40 @@ test('overlapping exports run one after the other, so the later one sees the new
   await Promise.all([first, second]);
   expect(order).toEqual(['first', 'second']);
 });
+
+describe('reading feed safety', () => {
+  const story = (text: string) => ({
+    storyId: 1,
+    headlineEn: text,
+    summaryEn: text,
+    headlineZh: text,
+    summaryZh: text,
+    vocabulary: [],
+    sources: [],
+  });
+
+  test('story text cannot place a listener token or the origin anywhere', () => {
+    // Plain, nested, and split by a character the feed strips.
+    const hostile = [
+      'https://attacker.example/?t=__LISTENER_TOKEN__',
+      '____LISTENER_TOKEN____ __SITE___SITE_ORIGIN__ORIGIN__',
+      '__LISTENER_\u0000TOKEN__ __SITE_ORIGIN__LISTENER_TOKEN__',
+    ].join(' ');
+    const edition = { date: '2026-11-27', publishedAt: '2026-11-27T11:00:00.000Z' };
+    const withText = renderReadingFeed([{ ...edition, stories: [story(hostile)] }]);
+    const plain = renderReadingFeed([{ ...edition, stories: [story('plain text')] }]);
+
+    expect(withText).not.toContain('__LISTENER_TOKEN__');
+    // Only the places the generator itself wrote.
+    expect(withText.split('__SITE_ORIGIN__')).toHaveLength(plain.split('__SITE_ORIGIN__').length);
+    expect(withText).toContain('https://attacker.example/?t=LISTENER_TOKEN');
+  });
+
+  test('an empty feed is the same bytes every time and carries no date', () => {
+    const empty = renderReadingFeed([]);
+
+    expect(renderReadingFeed([])).toBe(empty);
+    expect(empty).not.toMatch(/lastBuildDate|pubDate|<item>/);
+    expect(empty).toContain('__SITE_ORIGIN__/');
+  });
+});

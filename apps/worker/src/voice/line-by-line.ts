@@ -13,6 +13,7 @@ import {
   TtsProviderError,
   TtsQuotaError,
   TtsRequestError,
+  TtsUnusableAudioError,
   type Usage,
 } from './port.ts';
 import { type PcmAudio, silence } from './wav.ts';
@@ -49,8 +50,10 @@ export function lineByLineVoice(options: {
   modelId: string;
   /** Turns the provider's audio file into mono PCM at the given rate (ffmpeg in production). */
   decode: (audio: Uint8Array, sampleRate: number, signal?: AbortSignal) => Promise<PcmAudio>;
+  /** Longest request, in characters; longer segments are split before they get here. */
+  maxChars?: number;
 }): DialogueVoice {
-  const { provider, model, modelId, decode } = options;
+  const { provider, model, modelId, decode, maxChars = 4000 } = options;
   const lines = (req: DialogueRequest) =>
     req.turns.flatMap((turn) => {
       const text = spokenTextForDisplay(turn.text);
@@ -65,7 +68,7 @@ export function lineByLineVoice(options: {
     id: `line-by-line:${provider}`,
     provider,
     model: modelId,
-    limits: { maxTurns: 60, maxChars: 4000 },
+    limits: { maxTurns: 60, maxChars },
     estimateUsage,
     async synthesize(req: DialogueRequest): Promise<DialogueAudio> {
       const parts: Uint8Array[] = [];
@@ -95,7 +98,10 @@ export function lineByLineVoice(options: {
         parts.push(audio.pcm);
         // A line shorter than a fraction of its text is broken audio, not fast speech.
         if (audio.pcm.length / 2 / SAMPLE_RATE < estimatedSeconds(text, req.language) * 0.3) {
-          throw new TtsProviderError(`The audio for one line of ${turn.speaker} is far too short`);
+          throw new TtsUnusableAudioError(
+            `The audio for one line of ${turn.speaker} is far too short`,
+            estimateUsage(req),
+          );
         }
         previous = turn;
       }

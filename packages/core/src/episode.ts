@@ -104,6 +104,20 @@ export const podcastFeedKey = (language: PodcastLanguage): string => `feeds/podc
 export const FEED_ORIGIN_PLACEHOLDER = '__SITE_ORIGIN__';
 export const FEED_TOKEN_PLACEHOLDER = '__LISTENER_TOKEN__';
 
+/**
+ * Makes untrusted text safe to put in a stored feed. The Worker fills in the
+ * placeholders wherever they appear, so story text that spelled one out would
+ * receive the listener's token, for example inside a link to another site. A
+ * placeholder loses its underscores, repeating until none is left. Every feed
+ * generator passes all text it did not write through this.
+ */
+export function withoutFeedPlaceholders(text: string): string {
+  const placeholder = /__(SITE_ORIGIN|LISTENER_TOKEN)__/g;
+  let safe = text;
+  while (safe.search(placeholder) !== -1) safe = safe.replace(placeholder, '$1');
+  return safe;
+}
+
 /** Removes voice markup from a turn's text: `<short pause>`, `<laugh>`, `|mhm|`. */
 export function spokenTextForDisplay(text: string): string {
   return text

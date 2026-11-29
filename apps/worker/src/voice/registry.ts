@@ -30,6 +30,7 @@ export function createVoice(config: VoiceConfig, context: VoiceContext): Dialogu
       model: createGoogleGenerativeAI({ apiKey }).speech(config.model),
       modelId: config.model,
       decode,
+      maxChars,
     });
   }
   throw new Error(`No speech provider "${config.provider}" is built in (available: google)`);

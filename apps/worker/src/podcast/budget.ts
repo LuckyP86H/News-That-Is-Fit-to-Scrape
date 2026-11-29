@@ -27,14 +27,26 @@ export function monthSpendUsd(db: Db, now: Date): number {
   return row?.total ?? 0;
 }
 
-/** Throws when making a call with this expected usage would pass the monthly cap. */
+/**
+ * The longest audio accepted for a request, as a multiple of its expected
+ * length. Anything longer is thrown away, but is billed first.
+ */
+export const MAX_AUDIO_LENGTH_RATIO = 2.5;
+
+/** The most a call can bill: output measured in audio can run long, text cannot. */
+export function worstCaseUsage(expected: Usage): Usage {
+  if (expected.unit !== 'audio-tokens' && expected.unit !== 'seconds') return expected;
+  return { ...expected, amount: Math.ceil(expected.amount * MAX_AUDIO_LENGTH_RATIO) };
+}
+
+/** Throws when a call with this expected usage could pass the monthly cap. */
 export function assertWithinBudget(db: Db, config: PodcastConfig, model: string, expected: Usage, now: Date): void {
-  const cost = costUsd(config, model, expected);
+  const cost = costUsd(config, model, worstCaseUsage(expected));
   if (cost <= 0) return;
   const spent = monthSpendUsd(db, now);
   if (spent + cost > config.budget.monthlyCapUsd) {
     throw new TtsBudgetError(
-      `Speech budget: $${spent.toFixed(2)} spent this month and about $${cost.toFixed(2)} more would pass the $${config.budget.monthlyCapUsd} cap`,
+      `Speech budget: $${spent.toFixed(2)} spent this month and up to $${cost.toFixed(2)} more would pass the $${config.budget.monthlyCapUsd} cap`,
     );
   }
 }

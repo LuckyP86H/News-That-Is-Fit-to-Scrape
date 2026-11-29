@@ -2,7 +2,13 @@
 // published edition, served only on the token path. Deterministic: every date in
 // it comes from the stored editions, never from the clock. The site Worker
 // replaces FEED_ORIGIN_PLACEHOLDER with the request's origin as it serves it.
-import { dateLabels, escapeHtml, FEED_ORIGIN_PLACEHOLDER, type RenderedStory } from '@newsroom/core';
+import {
+  dateLabels,
+  escapeHtml,
+  FEED_ORIGIN_PLACEHOLDER,
+  type RenderedStory,
+  withoutFeedPlaceholders,
+} from '@newsroom/core';
 import { generateRssFeed } from 'feedsmith';
 
 export const READING_FEED_KEY = 'feeds/reading.xml';
@@ -16,9 +22,13 @@ export interface ReadingFeedEdition {
   stories: RenderedStory[];
 }
 
-/** XML 1.0 forbids most control characters even inside CDATA; feed text may carry them. */
-const xmlSafe = (text: string): string =>
-  text.replace(/[^\t\n\r\x20-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu, '');
+/**
+ * Story text as the feed may carry it. XML 1.0 forbids most control characters
+ * even inside CDATA; placeholders are removed after them, because stripping a
+ * character can join one together.
+ */
+export const feedText = (text: string): string =>
+  withoutFeedPlaceholders(text.replace(/[^\t\n\r\x20-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu, ''));
 
 /** The publish time, or (for a row without one) noon UTC of the edition's own date. */
 function publishedDate(edition: ReadingFeedEdition): Date {
@@ -27,7 +37,7 @@ function publishedDate(edition: ReadingFeedEdition): Date {
 }
 
 function itemBody(edition: ReadingFeedEdition, link: string): string {
-  const text = (value: string) => escapeHtml(xmlSafe(value));
+  const text = (value: string) => escapeHtml(feedText(value));
   const stories = edition.stories
     .slice(0, STORIES_PER_ITEM)
     .map(
@@ -50,7 +60,7 @@ export function renderReadingFeed(editions: ReadingFeedEdition[]): string {
       const link = `${FEED_ORIGIN_PLACEHOLDER}/editions/${edition.date}/`;
       const lead = edition.stories[0];
       return {
-        title: xmlSafe(`${dateLabels(edition.date).shortEn}${lead ? `: ${lead.headlineEn}` : ''}`),
+        title: feedText(`${dateLabels(edition.date).shortEn}${lead ? `: ${lead.headlineEn}` : ''}`),
         link,
         guid: { value: `ai-news-edition-${edition.date}`, isPermaLink: false },
         pubDate: publishedDate(edition),

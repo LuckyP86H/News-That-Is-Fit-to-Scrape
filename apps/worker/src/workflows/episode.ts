@@ -66,10 +66,15 @@ export async function episodeWorkflow(input: EpisodeWorkflowInput): Promise<Epis
       ...episode,
       ...(input.fresh ? { fresh: true } : {}),
     });
-    const script = { ...episode, scriptVersion };
+    let script = { ...episode, scriptVersion };
     let verdict = await scripts.checkEpisodeScript(script);
     if (!verdict.ok) {
-      await scripts.writeEpisodeScript({ ...episode, feedback: verdict.problems.map((p) => `- ${p}`).join('\n') });
+      // The rewrite names the script it stored: the day's material may have changed meanwhile.
+      const rewritten = await scripts.writeEpisodeScript({
+        ...episode,
+        feedback: verdict.problems.map((p) => `- ${p}`).join('\n'),
+      });
+      script = { ...episode, scriptVersion: rewritten.scriptVersion };
       verdict = await scripts.checkEpisodeScript(script);
       if (!verdict.ok) {
         // No episode today: there is no lesser fallback.

@@ -287,18 +287,21 @@ describe('assets and static files', () => {
 // Design Section 6.5 asks for at most 60 KB of HTML, CSS and JavaScript a page.
 // A twenty-story bilingual edition with both podcasts does not fit that: its
 // visible text alone is about 20 KB, and the rest is the markup, one stylesheet
-// and the player. These ceilings keep it from growing further.
+// and the player. These ceilings keep it from growing further. The fixture's
+// text differs from story to story, so the compressed figure is close to a real
+// edition's (about 25 KB). Whether to accept this or split the languages into
+// separate pages is the owner's decision, still open (plan.md Section 0.7).
 describe('page weight: a 20-story bilingual edition with both episodes', () => {
   const assets = Object.values(SITE_ASSETS).map((f) => String(f.body));
   const parts = [html, ...assets];
 
-  test('stays under 86 KB uncompressed and 24 KB gzipped', () => {
+  test('stays under 90 KB uncompressed and 27 KB gzipped', () => {
     const raw = parts.reduce((sum, part) => sum + bytes(part), 0);
     const zipped = parts.reduce((sum, part) => sum + gzipSync(part).length, 0);
     console.log(
       `page weight: ${raw} B raw (HTML ${bytes(html)}, CSS ${bytes(String(SITE_ASSETS.css.body))}, JS ${raw - bytes(html) - bytes(String(SITE_ASSETS.css.body))}), ${zipped} B gzipped`,
     );
-    expect(raw).toBeLessThan(86_000);
-    expect(zipped).toBeLessThan(24_000);
+    expect(raw).toBeLessThan(90_000);
+    expect(zipped).toBeLessThan(27_000);
   });
 });

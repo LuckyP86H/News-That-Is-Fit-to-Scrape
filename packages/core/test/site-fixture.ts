@@ -107,33 +107,57 @@ const SEEDS: [StoryCategory, string, string, string][] = [
   ['other', 'Community meetup on local models opens registration', '本地模型社区聚会开放报名', 'Hacker News'],
 ];
 
+const EN_WORDS = (
+  'team release model latency tooling dataset weights license scheduler kernel memory throughput agent review ' +
+  'benchmark audit rollout region customer pricing quota cache index query prompt token adapter runtime compiler ' +
+  'driver cluster node batch stream pipeline policy disclosure voice contract grading lecture meeting transcript ' +
+  'search answer ticket pull request checkpoint sparse dense retrieval context window accuracy recall error budget'
+).split(' ');
+const ZH_CHARS =
+  '团队发布模型延迟工具数据权重许可调度内核内存吞吐智能体评审基准审计上线地区客户价格配额缓存索引查询提示适配运行编译驱动集群节点批次流程政策披露语音合同评分课程会议记录搜索答案工单合并请求检查点稀疏稠密召回上下文窗口准确率错误预算开发者研究者公开实验版本磁盘存储浏览器拒绝执行翻译语言协议大学社区聚会摘要数字';
+
+/**
+ * Invented text that differs from story to story, so that gzip cannot fold the
+ * twenty stories into one. Deterministic: the same seed gives the same words.
+ */
+function varied(seed: number) {
+  let state = (seed * 2654435761 + 1) >>> 0;
+  const next = (n: number) => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return (state >>> 8) % n;
+  };
+  const en = (words: number) => {
+    const picked = Array.from({ length: words }, () => EN_WORDS[next(EN_WORDS.length)] as string).join(' ');
+    return `${picked.charAt(0).toUpperCase()}${picked.slice(1)}.`;
+  };
+  const zh = (chars: number) => `${Array.from({ length: chars }, () => ZH_CHARS[next(ZH_CHARS.length)]).join('')}。`;
+  return { en, zh };
+}
+
 export function fixtureStories(count = SEEDS.length, offset = 0): RenderedStory[] {
   return Array.from({ length: count }, (_, i) => {
     const seed = SEEDS[(i + offset) % SEEDS.length] as (typeof SEEDS)[number];
     const [category, headlineEn, headlineZh, source] = seed;
     const headlineOnly = i % 6 === 4;
     const storyId = offset * 100 + i + 1;
+    const text = varied(storyId);
     return {
       storyId,
       headlineEn,
       headlineZh,
-      summaryEn:
-        'The team says the change is available now and works with existing tools. In its own tests, typical requests finished about a third faster, while quality stayed level on the public benchmark it chose to report.',
-      summaryZh:
-        '团队表示改动现已可用，并兼容现有工具。在其自行测试中，典型请求快了约三分之一，在所选公开基准上的质量保持不变。',
+      summaryEn: `${text.en(16)} ${text.en(22)}`,
+      summaryZh: `${text.zh(24)}${text.zh(30)}`,
       // Some summaries cannot support a "why" sentence.
-      whyEn: headlineOnly
-        ? ''
-        : 'Teams running their own models could lower latency without changing application code.',
-      whyZh: headlineOnly ? '' : '自行部署模型的团队有望在不改应用代码的情况下降低延迟。',
+      whyEn: headlineOnly ? '' : text.en(16),
+      whyZh: headlineOnly ? '' : text.zh(26),
       category,
       importance: i === 0 ? 5 : i < 3 ? 4 : 3,
       basis: headlineOnly ? ('headline' as const) : ('article' as const),
-      vocabulary: [
-        { term: 'inference', definitionEn: 'Running a trained model to get an answer', glossZh: '推理' },
-        { term: 'latency', definitionEn: 'The delay before a response arrives', glossZh: '延迟' },
-        { term: 'benchmark', definitionEn: 'A standard test used to compare systems', glossZh: '基准测试' },
-      ],
+      vocabulary: ['inference', 'latency', 'benchmark'].map((term) => ({
+        term,
+        definitionEn: text.en(9),
+        glossZh: text.zh(5),
+      })),
       sources: [
         { name: source, url: `https://example.com/news/${storyId}` },
         ...(i % 5 === 0 ? [{ name: 'Second Source', url: `https://example.org/${storyId}` }] : []),

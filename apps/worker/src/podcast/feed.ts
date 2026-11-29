@@ -10,6 +10,7 @@ import {
   type PodcastLanguage,
 } from '@newsroom/core';
 import { generateRssFeed } from 'feedsmith';
+import { feedText } from '../reading-feed.ts';
 import type { LanguageConfig } from './config.ts';
 
 export const COVER_KEY = 'pub/static/cover.png';
@@ -45,26 +46,26 @@ function showNotes(language: PodcastLanguage, { meta, stories }: FeedEpisode): {
   const words = NOTES[language];
   const link = editionUrl(meta.date);
   const text = [
-    meta.description,
+    feedText(meta.description),
     '',
     `${words.stories}:`,
-    ...stories.map((s, i) => `${i + 1}. ${s.headline}`),
+    ...stories.map((s, i) => `${i + 1}. ${feedText(s.headline)}`),
     '',
     `${words.page}: ${link}`,
     words.disclosure,
   ].join('\n');
   const items = stories.map((s) => {
     const sources = s.sources
-      .map((source) =>
-        isSafeLinkUrl(source.url)
-          ? `<a href="${escapeHtml(source.url)}">${escapeHtml(source.name)}</a>`
-          : escapeHtml(source.name),
-      )
+      .map((source) => {
+        const name = escapeHtml(feedText(source.name));
+        const url = feedText(source.url);
+        return isSafeLinkUrl(url) ? `<a href="${escapeHtml(url)}">${name}</a>` : name;
+      })
       .join(', ');
-    return `<li>${escapeHtml(s.headline)}${sources ? ` (${sources})` : ''}</li>`;
+    return `<li>${escapeHtml(feedText(s.headline))}${sources ? ` (${sources})` : ''}</li>`;
   });
   const html = [
-    `<p>${escapeHtml(meta.description)}</p>`,
+    `<p>${escapeHtml(feedText(meta.description))}</p>`,
     `<p>${words.stories}:</p>`,
     `<ol>${items.join('')}</ol>`,
     `<p><a href="${link}">${words.page}</a></p>`,
@@ -96,7 +97,7 @@ export function buildPodcastFeed(language: PodcastLanguage, show: LanguageConfig
       const { meta } = episode;
       const notes = showNotes(language, episode);
       return {
-        title: `${meta.title} (${meta.date})`,
+        title: `${feedText(meta.title)} (${meta.date})`,
         link: editionUrl(meta.date),
         description: notes.text,
         content: { encoded: notes.html },
@@ -110,7 +111,7 @@ export function buildPodcastFeed(language: PodcastLanguage, show: LanguageConfig
           image,
           block: true,
         },
-        psc: { chapters: meta.chapters.map((c) => ({ start: chapterTime(c.startSeconds), title: c.title })) },
+        psc: { chapters: meta.chapters.map((c) => ({ start: chapterTime(c.startSeconds), title: feedText(c.title) })) },
       };
     }),
   });

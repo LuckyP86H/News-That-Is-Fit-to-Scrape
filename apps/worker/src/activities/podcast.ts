@@ -25,7 +25,7 @@ import { getEditionStories, schema } from '@newsroom/core/db';
 import { ApplicationFailure, Context } from '@temporalio/activity';
 import { and, eq } from 'drizzle-orm';
 import { decodeToPcm, joinSegments, renderMp3, trimSilence } from '../podcast/audio.ts';
-import { assertWithinBudget, costUsd, TtsBudgetError } from '../podcast/budget.ts';
+import { assertWithinBudget, costUsd, MAX_AUDIO_LENGTH_RATIO, TtsBudgetError } from '../podcast/budget.ts';
 import { audioCacheDir, pruneCache, readCachedSegment, segmentKey, writeCachedSegment } from '../podcast/cache.ts';
 import {
   applyLexicon,
@@ -45,6 +45,8 @@ import {
   TtsAuthError,
   TtsQuotaError,
   TtsRequestError,
+  TtsUnusableAudioError,
+  type Usage,
 } from '../voice/port.ts';
 import { createVoice } from '../voice/registry.ts';
 import { type PcmAudio, pcmSeconds, silence } from '../voice/wav.ts';
@@ -94,7 +96,9 @@ const HEARTBEAT_EVERY_MS = 10_000;
 const INLINE_WAIT_MAX_MS = 90_000;
 const INLINE_WAITS_PER_SEGMENT = 3;
 /** Audio outside this share of the expected length is truncated or looping. */
-const LENGTH_BOUNDS = { min: 0.45, max: 2.5 };
+const LENGTH_BOUNDS = { min: 0.45, max: MAX_AUDIO_LENGTH_RATIO };
+/** Times one request may come back unusable, each one billed, before giving up for good. */
+const MAX_UNUSABLE_PER_REQUEST = 2;
 const CHUNK_GAP_MS = 300;
 
 const nonRetryable = (type: string, message: string) => ApplicationFailure.nonRetryable(message, type);
@@ -105,7 +109,41 @@ export function quotaRetryDelayMs(attempt: number, retryAfterMs: number | undefi
   return Math.min(60 * minute, Math.max(retryAfterMs ?? 0, 5 * minute * 2 ** (attempt - 1)));
 }
 
-/** Splits a segment into requests that fit the voice's limits, keeping whole turns. */
+/** Where to cut a text that is too long: after a sentence, else a clause, else a space. Never inside a voice tag. */
+function breakPoint(text: string, maxChars: number): number {
+  const tags = [...text.matchAll(/<[^<>]{1,40}>|\|[^|]{0,60}\|/g)].map(
+    (m) => [m.index, m.index + m[0].length] as const,
+  );
+  const insideTag = (at: number) => tags.find(([from, to]) => at > from && at < to);
+  for (const boundary of [/[。！？!?]|\.(?=\s)/g, /[；;，,、：:]/g, /\s/g]) {
+    const ends = [...text.slice(0, maxChars).matchAll(boundary)].map((m) => m.index + 1).filter((at) => !insideTag(at));
+    const last = ends.at(-1);
+    if (last !== undefined) return last;
+  }
+  const tag = insideTag(maxChars);
+  const cut = tag && tag[0] > 0 ? tag[0] : maxChars;
+  // Not between the two halves of one character.
+  return cut > 1 && /[\uD800-\uDBFF]/.test(text.charAt(cut - 1)) ? cut - 1 : cut;
+}
+
+/** One text as pieces no longer than `maxChars`. */
+export function splitText(text: string, maxChars: number): string[] {
+  const pieces: string[] = [];
+  let rest = text.trim();
+  while (rest.length > maxChars) {
+    const cut = breakPoint(rest, maxChars);
+    pieces.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest !== '') pieces.push(rest);
+  return pieces;
+}
+
+/**
+ * Splits a segment into requests that fit the voice's limits, keeping turns
+ * whole except one that is by itself too long, which becomes several turns of
+ * the same speaker.
+ */
 export function chunkTurns<T extends { text: string }>(
   turns: readonly T[],
   limits: { maxTurns: number; maxChars: number },
@@ -113,7 +151,12 @@ export function chunkTurns<T extends { text: string }>(
   const chunks: T[][] = [];
   let current: T[] = [];
   let chars = 0;
-  for (const turn of turns) {
+  const fitted = turns.flatMap((turn) =>
+    turn.text.length <= limits.maxChars
+      ? [turn]
+      : splitText(turn.text, limits.maxChars).map((text) => ({ ...turn, text })),
+  );
+  for (const turn of fitted) {
     if (current.length > 0 && (current.length >= limits.maxTurns || chars + turn.text.length > limits.maxChars)) {
       chunks.push(current);
       current = [];
@@ -131,8 +174,11 @@ export function podcastActivities(deps: ActivityDeps) {
   const config = (): PodcastConfig => deps.podcastConfig ?? loadPodcastConfig();
   const workDir = (date: string, language: PodcastLanguage) => join(deps.dataDir, 'podcast', `${date}-${language}`);
 
-  /** The same lock the web export has: nothing is made from an unpublished edition. */
-  const requirePublished = ({ editionDate, language }: EpisodeRef): void => {
+  /**
+   * Nothing is made in a language that is switched off, or from an unpublished
+   * edition (the same lock the web export has).
+   */
+  const requireEpisodeAllowed = ({ editionDate, language }: EpisodeRef): void => {
     try {
       parseEditionDate(editionDate);
     } catch {
@@ -140,6 +186,12 @@ export function podcastActivities(deps: ActivityDeps) {
     }
     if (!PODCAST_LANGUAGES.includes(language)) {
       throw nonRetryable('InvalidPodcastLanguage', `Unknown podcast language ${language}`);
+    }
+    if (!config().languages[language].enabled) {
+      throw nonRetryable(
+        'PodcastLanguageDisabled',
+        `The ${language} podcast is switched off (languages.${language}.enabled in config/podcast.json)`,
+      );
     }
     const edition = db.select().from(schema.editions).where(eq(schema.editions.date, editionDate)).get();
     if (edition?.status !== 'published') {
@@ -158,9 +210,11 @@ export function podcastActivities(deps: ActivityDeps) {
     );
   const scriptRow = (ref: ScriptRef) => db.select().from(schema.episodeScripts).where(scriptKey(ref)).get();
 
-  const readPlan = (ref: EpisodeRef): EpisodePlan | undefined => {
+  /** One plan per script version, so a script is never rewritten to another's plan. */
+  const planPath = (ref: ScriptRef) => join(workDir(ref.editionDate, ref.language), `plan-${ref.scriptVersion}.json`);
+  const readPlan = (ref: ScriptRef): EpisodePlan | undefined => {
     try {
-      const path = join(workDir(ref.editionDate, ref.language), 'plan.json');
+      const path = planPath(ref);
       return EpisodePlan.parse(JSON.parse(readFileSync(path, 'utf8')));
     } catch {
       return undefined;
@@ -187,13 +241,13 @@ export function podcastActivities(deps: ActivityDeps) {
       feedback,
       fresh,
     }: EpisodeRef & { feedback?: string; fresh?: boolean }): Promise<{ scriptVersion: string; reused: boolean }> {
-      requirePublished({ editionDate, language });
+      requireEpisodeAllowed({ editionDate, language });
       const settings = config();
       const context = showContext(db, settings, editionDate, language);
       if (context.shape.deepStories + context.shape.briefStories === 0) {
         throw nonRetryable('NoEpisodeMaterial', `Edition ${editionDate} has no story with enough content to discuss`);
       }
-      const scriptVersion = scriptVersionFor(loadShowBible(language).version);
+      const scriptVersion = scriptVersionFor(settings, context, loadShowBible(language).version);
       const ref = { editionDate, language, scriptVersion };
       const held = scriptRow(ref);
       if (held && !feedback && !fresh && held.verdict !== 'failed') return { scriptVersion, reused: true };
@@ -201,9 +255,10 @@ export function podcastActivities(deps: ActivityDeps) {
       let plan = feedback ? readPlan(ref) : undefined;
       if (!plan) {
         plan = (await planEpisode(deps, settings, context)).plan;
-        const dir = workDir(editionDate, language);
-        mkdirSync(dir, { recursive: true });
-        writeFileSync(join(dir, 'plan.json'), `${JSON.stringify(plan, null, 2)}\n`);
+        mkdirSync(workDir(editionDate, language), { recursive: true });
+        // Written aside and renamed, so a killed worker never leaves half a plan.
+        writeFileSync(`${planPath(ref)}.tmp`, `${JSON.stringify(plan, null, 2)}\n`);
+        renameSync(`${planPath(ref)}.tmp`, planPath(ref));
       }
       const revision = feedback && held ? { script: held.script, problems: feedback } : undefined;
       const { script, modelName } = await writeScript(deps, settings, context, plan, revision);
@@ -226,7 +281,7 @@ export function podcastActivities(deps: ActivityDeps) {
 
     /** Guards, then the strict model check. The verdict and its findings are stored with the script. */
     async checkEpisodeScript(ref: ScriptRef): Promise<{ ok: boolean; problems: string[] }> {
-      requirePublished(ref);
+      requireEpisodeAllowed(ref);
       const row = scriptRow(ref);
       if (!row) throw nonRetryable('ScriptNotFound', `No script for ${ref.editionDate} ${ref.language}`);
       if (row.verdict === 'passed') return { ok: true, problems: [] };
@@ -253,7 +308,7 @@ export function podcastActivities(deps: ActivityDeps) {
      * the heartbeat, so a retry or a restarted worker only does the rest.
      */
     async synthesizeEpisode(ref: ScriptRef): Promise<SynthesisResult> {
-      requirePublished(ref);
+      requireEpisodeAllowed(ref);
       const row = scriptRow(ref);
       if (row?.verdict !== 'passed') {
         throw nonRetryable(
@@ -313,27 +368,37 @@ export function podcastActivities(deps: ActivityDeps) {
 
         const callVoice = async (req: DialogueRequest): Promise<DialogueAudio> => {
           const estimate = voice.estimateUsage(req);
-          for (let waits = 0; ; waits++) {
+          let waits = 0;
+          let unusable = 0;
+          for (;;) {
             signal.throwIfAborted();
             assertWithinBudget(db, settings, voice.model, estimate, deps.now());
             const pause = lastCallAt + settings.synthesis.minSecondsBetweenRequests * 1000 - Date.now();
             if (pause > 0) await sleep(pause, undefined, { signal });
             const started = Date.now();
             lastCallAt = started;
-            let audio: DialogueAudio | undefined;
+            let billed: Usage | undefined;
             let ok = false;
             try {
-              audio = await voice.synthesize(req);
+              const audio = await voice.synthesize(req);
+              billed = audio.usage;
               const expected = req.turns.reduce((sum, t) => sum + estimatedSeconds(t.text, language), 0);
               const actual = pcmSeconds(audio);
               if (actual < expected * LENGTH_BOUNDS.min || actual > expected * LENGTH_BOUNDS.max + 5) {
-                throw new Error(
+                throw new TtsUnusableAudioError(
                   `Unusable audio: ${actual.toFixed(1)} s for a segment expected to take about ${expected.toFixed(1)} s`,
                 );
               }
               ok = true;
               return audio;
             } catch (err) {
+              if (err instanceof TtsUnusableAudioError) {
+                billed ??= err.usage;
+                // Retried here and counted: left to the activity's retries it
+                // would be bought again on every one of them.
+                if (++unusable < MAX_UNUSABLE_PER_REQUEST) continue;
+                throw nonRetryable('TtsUnusableAudio', `${err.message} (${unusable} times)`);
+              }
               if (
                 err instanceof TtsQuotaError &&
                 err.retryAfterMs !== undefined &&
@@ -342,13 +407,14 @@ export function podcastActivities(deps: ActivityDeps) {
               ) {
                 ctx.log.warn('Speech rate limit; waiting', { retryAfterMs: err.retryAfterMs });
                 await sleep(err.retryAfterMs + 1000, undefined, { signal });
+                waits++;
                 continue;
               }
               throw err;
             } finally {
               // One row per request that reached the provider. A refused request
               // bills nothing; audio that arrived is billed even if unusable.
-              const usage = audio?.usage ?? { unit: estimate.unit, amount: 0 };
+              const usage = billed ?? { unit: estimate.unit, amount: 0 };
               db.insert(schema.ttsCalls)
                 .values({
                   date: editionDate,
@@ -357,7 +423,7 @@ export function podcastActivities(deps: ActivityDeps) {
                   model: voice.model,
                   unit: usage.unit,
                   amount: usage.amount,
-                  costUsd: audio ? costUsd(settings, voice.model, usage) : 0,
+                  costUsd: billed ? costUsd(settings, voice.model, usage) : 0,
                   ms: Date.now() - started,
                   ok,
                   createdAt: deps.now().toISOString(),
@@ -456,7 +522,7 @@ export function podcastActivities(deps: ActivityDeps) {
      * makes pages show it.
      */
     async exportEpisode(ref: ScriptRef): Promise<{ audioKey: string; keys: string[] }> {
-      requirePublished(ref);
+      requireEpisodeAllowed(ref);
       const { editionDate, language } = ref;
       const row = scriptRow(ref);
       if (row?.verdict !== 'passed') {
@@ -474,7 +540,7 @@ export function podcastActivities(deps: ActivityDeps) {
       const script = EpisodeScript.parse(row.script);
       const settings = config();
       const show = settings.languages[language];
-      const audioKey = `audio/${editionDate}-${language}-${manifest.sha256.slice(0, 8)}.mp3`;
+      const audioKey = `audio/${editionDate}-${language}-${manifest.sha256.slice(0, 16)}.mp3`;
 
       const ready = db
         .select()

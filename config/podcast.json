@@ -4,6 +4,7 @@
   "checkerModel": "gemini-3.8-flash",
   "languages": {
     "en": {
+      "enabled": true,
       "feedTitle": "AI News on the Commute",
       "feedDescription": "Two hosts talk through the day's AI news. The hosts are AI voices reading an AI-written digest.",
       "voice": { "adapter": "gemini-dialogue", "model": "gemini-3.8-flash-tts" },
@@ -13,6 +14,7 @@
       ]
     },
     "zh": {
+      "enabled": false,
       "feedTitle": "通勤 AI 新闻",
       "feedDescription": "两位主播聊聊当天的 AI 消息。主播是 AI 合成的声音，内容基于 AI 整理的摘要。",
       "voice": { "adapter": "gemini-dialogue", "model": "gemini-3.8-flash-tts" },
