@@ -36,8 +36,12 @@ conservative by 2x. That's fine to keep.
 3. **Mandarin on demand.** Keep `zh.enabled: false`. Extend
    `pnpm podcast:backfill` (or add `pnpm podcast:make --week`) so
    `--language zh` makes the Mandarin episode for a chosen week or day.
-4. **Budget.** Lower `budget.monthlyCapUsd` from 15 to 5. One weekly English
-   episode should cost roughly $0.4–0.5 (estimate), about $2 a month.
+4. **Budget.** The cap in `budget.monthlyCapUsd` guards speech only; text
+   calls are recorded in `llm_calls` but not capped. Lower it from 15 to 5
+   for speech, and add a text-spend line to the cost report. One weekly
+   English episode should cost roughly $0.4–0.5 (estimate): speech is about
+   $0.24 at the guard's price, and the text for 7 editions of material has
+   not been measured yet.
 
 Done when: a test week of 7 seeded editions yields one English script that
 passes its checks, the daily schedule starts no episodes, and the backfill
@@ -49,19 +53,25 @@ The seams already exist. Text models go through `apps/worker/src/models.ts`
 (`provider:model` specs per role in `config/newsroom.json`). Speech goes
 through the voice port (`apps/worker/src/voice/registry.ts`).
 
-**Text to DeepSeek** (for example, the podcast `script` role):
+**Text to DeepSeek: done in #44 (merged 2026-11-30).**
 
-- `models.ts`: add a `deepseek:` branch using the AI SDK's DeepSeek provider
-  (`@ai-sdk/deepseek`, not yet a dependency), keyed by `DEEPSEEK_API_KEY` in
-  `secrets.env`. Skip it when the key is missing, like `google:`.
-- Provider options are Google-only today: `thinkingConfig` in `models.ts`
-  and `scriptThinking` in `podcast/script.ts`. Make them per-provider, so a
-  DeepSeek call sends its own option or none.
-- `podcast.json` `checkerModel` and the test that requires it to be a
-  `google:` model in the checker chain both need generalizing.
-- Structured output: DeepSeek documents JSON mode. Whether it holds our Zod
-  schemas as reliably as Gemini is uncertain. Check with `pnpm eval:news`
-  and a few scripts before switching.
+- `models.ts` has a `deepseek:` provider (`@ai-sdk/deepseek`), used only when
+  `DEEPSEEK_API_KEY` is in `secrets.env`.
+- `thinkingOptions(provider, level)` maps the thinking setting per provider.
+  DeepSeek has off, low and high, so minimal turns thinking off, low and
+  medium become low, and high stays high.
+- `config/newsroom.json` gives podcast scripts `script` and `scriptChecker`
+  chains of `deepseek:deepseek-flash`, then `google:gemini-3.8-flash`, and
+  `podcast.json` prefers `deepseek-flash` for checks.
+- Structured output (verified, one trial): all 5 calls of a 2026-11-30
+  English trial returned schema-valid objects from `deepseek-flash`. The AI
+  SDK puts the JSON schema in the system message for DeepSeek. Whether that
+  holds over many episodes is still uncertain.
+- With thinking on, DeepSeek ignores `temperature`, so the script check's
+  temperature 0 has no effect there (verified from the SDK's warning).
+- Fallback is on errors only: a schema-valid DeepSeek answer is used even if
+  it's a poor one, and Gemini isn't consulted. Writer and checker both prefer
+  `deepseek-flash`, so their mistakes may be correlated.
 
 **Speech elsewhere:** write an adapter, or hand an AI SDK speech model to
 `lineByLineVoice`, and add one case in `registry.ts`.
@@ -80,8 +90,10 @@ through the voice port (`apps/worker/src/voice/registry.ts`).
 
 ### Recommendation
 
-- **Script text: try deepseek-flash.** For a script it's roughly 4–6x cheaper
-  than gemini-3.8-flash (estimate). Keep Gemini as the fallback in the chain.
+- **Script text: deepseek-flash (now live).** On the same tokens it's about
+  2.9x cheaper than gemini-3.8-flash at DeepSeek's peak price and about 5.8x
+  off-peak, before cache discounts (estimate; Lily's arithmetic). The trial's
+  60k in / 64k out cost about $0.09 at peak against about $0.29 on Gemini.
 - **Speech: stay on Gemini, and try flash-lite-tts.** A 9-minute episode is
   about 13.5k audio tokens, roughly $0.12 on flash-tts or $0.08 on lite
   (estimate, assuming 25 tokens per second). The same episode on DeepSeek TTS
