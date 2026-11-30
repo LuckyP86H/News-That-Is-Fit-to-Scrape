@@ -607,7 +607,7 @@ const desk = proxyActivities<Pick<Activities, 'scanWatchedTopics'>>({
  * watchlist, matches, seen story IDs — is queryable at any time, and it is
  * carried across continue-as-new, which fires after `continueAfterEvents`
  * handled signals (default 25) so the history stays small no matter how long
- * the desk lives. Interpretation recorded in plan.md: the bullet asks for the
+ * the desk lives. Interpretation recorded in docs/plan-archive.md: the bullet asks for the
  * workflow, not a UI — a CLI or test-level client drives it; matches live in
  * workflow state (the query is the read API), not in a new table.
  */

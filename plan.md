@@ -6,9 +6,9 @@ Updated 2026-11-30. Earlier plans, decisions and the numbered Steps that code co
 
 | Built | What it does |
 |---|---|
-| Daily edition | Temporal on the Mac, 06:30 America/Toronto: 8 sources, English and Chinese summaries by a local model, fact and vocabulary checks, publish |
+| Daily edition | Temporal on the Mac, 06:30 America/Toronto: 8 sources, English and Chinese summaries (Gemini Flash-Lite first, local fallback), fact and vocabulary checks, publish |
 | Private reading app | Cloudflare Worker and R2 behind Access: light, reading and dark themes; English, 中文, 对照; a row of days |
-| Podcast pipeline | Two hosts per language, DeepSeek scripts with Gemini as fallback, Gemini voices, private feeds, `podcast:make` and `podcast:backfill`. English is on, Mandarin off |
+| Podcast pipeline | Two hosts per language, DeepSeek scripts with Gemini as fallback, Gemini voices, private feeds, `podcast:make` and `podcast:backfill`. English enabled, Mandarin disabled; neither scheduled yet |
 | Temporal practice | Workflows, schedules, retries, heartbeats, child workflows, safe code changes, replay tests |
 
 **Now (2026-11-30):** the edition published 13 of 19 stories. The first real Mandarin episode (8 min 19 s) awaits a listen. The English one failed on a word-of-the-day matching fault, since fixed; it was not remade, to save cost. Google's monthly spend cap interrupted speech for about two hours. Nothing is scheduled for podcasts yet. The checker date fix is not yet seen in a real edition. DeepSeek now writes scripts first; it has had one trial, not a real episode.
@@ -50,13 +50,13 @@ One English show a week from the week's editions, to keep speech cost low. Desig
 | Pick the week's stories | The last 7 published editions: about 3 deep and 5 brief, by `importance`, then by most sources | `loadEpisodeMaterial` takes a date range |
 | Make the episode | `weeklyEpisodeWorkflow` reusing the plan, script, check, speech and export activities; one feed item per week (`episode-week-YYYY-Www-en`) | Temporal, `apps/worker/src/workflows/` |
 | Schedule it | `weekly-episode`, Saturday 08:00 America/Toronto, English only; the daily schedule starts no episodes | `pnpm schedule:upsert` |
-| Mandarin on demand | A command for a chosen week or day, with `zh.enabled` still false for schedules | `pnpm podcast:make --week` or `podcast:backfill` |
+| Mandarin on demand | A command for a chosen week or day; separate manual/backfill permission from scheduled enablement so `zh.enabled=false` blocks schedules, not an explicit on-demand make, still requiring published material and budget checks | `pnpm podcast:make --week` or `podcast:backfill` |
 | Cap the spend | The cap guards speech only: lower `budget.monthlyCapUsd` from 15 to 5, and add text spend (recorded in `llm_calls`) to the cost report. About $0.4–0.5 an episode, speech about $0.24 of it; text for a week of material is unmeasured (estimates). Keep the Google project's spend cap above the speech cap | `config/podcast.json`, AI Studio |
 | Try cheaper speech | Compare `gemini-3.8-flash-lite-tts` by ear before switching | `config/podcast.json` |
 
 Then subscribe in a podcast app with your private feed address.
 
-**Done when:** a test week of 7 seeded editions yields a script that passes its checks, and two Saturday episodes arrive without help.
+**Done when:** a test week of 7 seeded editions yields a script that passes its checks, and two Saturday episodes arrive without help, with their text and speech spend recorded.
 
 ### 4. Dependable mornings
 

@@ -73,7 +73,7 @@ Namespace deletion is a **Cloud UI operation** (Edit → Delete Namespace,
 type `DELETE`), exactly as the plan's Option A item 4 already listed
 first. The plan text has been corrected in this prep (the Step 9 "Uses:"
 line and item 4; Option B inherits item 4 by reference), and the
-correction is recorded in the Step 9 prep note in plan.md — the same
+correction is recorded in the Step 9 prep note in plan-archive.md — the same
 correction Step 7's prep made for API-key creation. Every other command
 in this runbook was checked against the same binary: `schedule toggle /
 describe`, `workflow list / describe / terminate` and `config set / get /
