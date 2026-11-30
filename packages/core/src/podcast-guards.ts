@@ -163,17 +163,19 @@ const PLAIN_OPENERS = new Set(['the', 'a', 'and', 'it', 'i', 'this', '我们', '
  * Latin-script parts must match as whole words, so "MoE" is not found in "Moenia".
  */
 export function saysTerm(said: string, term: string): boolean {
-  const text = said.toLowerCase();
-  const normalized = term.replace(/（/g, '(').replace(/）/g, ')').toLowerCase().trim();
-  const inner = /\(([^()]+)\)/.exec(normalized)?.[1];
+  const normalize = (value: string) =>
+    value.replace(/（/g, '(').replace(/）/g, ')').replace(/[’‘]/g, "'").toLowerCase().replace(/\s+/g, ' ').trim();
+  const text = normalize(said);
+  const normalized = normalize(term);
+  const inners = [...normalized.matchAll(/\(([^()]+)\)/g)].map((match) => match[1]);
   const outer = normalized.replace(/\([^()]*\)/g, ' ');
-  const parts = [normalized, outer, inner]
+  const parts = [normalized, outer, ...inners]
     .map((x) => x?.replace(/\s+/g, ' ').trim())
-    .filter((x): x is string => Boolean(x && x.length >= 2));
+    .filter((x): x is string => Boolean(x && (x.length >= 2 || x === normalized)));
   return parts.some((part) => {
     if (!/^[\x20-\x7e]+$/.test(part)) return text.includes(part);
     const escaped = part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`).test(text);
+    return new RegExp(`(?<![a-z0-9])${escaped}(?:s|es)?(?![a-z0-9])`).test(text);
   });
 }
 
