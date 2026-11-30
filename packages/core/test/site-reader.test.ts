@@ -65,7 +65,9 @@ describe('edition page for a reader', () => {
 
   test('the both-languages choice shows the Chinese teaser too, not only the body', () => {
     const both = SITE_CSS_SOURCE.slice(SITE_CSS_SOURCE.indexOf('both languages: English first'));
-    expect(both).toContain('& .dek>span');
+    // The shared line cut is lifted and each language is cut on its own.
+    expect(both).toContain('& .dek{-webkit-line-clamp:none}');
+    expect(both).toContain('& .dek>span{display:-webkit-box');
     expect(both).toContain('& .dek>.zh');
   });
 

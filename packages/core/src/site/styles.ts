@@ -303,8 +303,11 @@ ${PAPER}{
 
 /* both languages: English first, Chinese under it, nothing to open per story */
 ${BOTH}{
-& h3>span,& .dek>span,& .tx{display:block}
+& h3>span,& .tx{display:block}
 & h3>.zh,& .dek>.zh{font-size:.82em;color:var(--muted)}
+/* each language's teaser is cut to its own two lines: one shared cut would drop the Chinese */
+& .dek{-webkit-line-clamp:none}
+& .dek>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 & .tx.zh{font-size:.97em}
 & .tx.zh .why{background:none;font-weight:400}
 & .b>.alt{display:none}
