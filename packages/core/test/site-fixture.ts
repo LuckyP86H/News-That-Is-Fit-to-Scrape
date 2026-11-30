@@ -198,7 +198,7 @@ export function fixtureEpisode(
     schemaVersion: 1,
     date,
     language,
-    title: zh ? `AI 新闻播客 ${date}` : `AI News Podcast, ${date}`,
+    title: zh ? `Cicada 通勤版 ${date}` : `Cicada on the Commute, ${date}`,
     description: zh ? '合成的测试节目。' : 'A synthetic test episode.',
     hosts,
     audioKey: `audio/${date}-${language}-synthetic.mp3`,
