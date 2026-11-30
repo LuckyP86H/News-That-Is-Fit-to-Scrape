@@ -1,4 +1,4 @@
-// Generates one overview SVG per plan step into docs/plan/ (embedded in plan.md, Section 5).
+// Generates one overview SVG per plan step into docs/plan/ (embedded in docs/plan-archive.md, Section 5).
 // Edit STEPS below when a step's status or content changes, then run:
 //   node scripts/plan-diagrams.ts
 import { mkdirSync, writeFileSync } from 'node:fs';

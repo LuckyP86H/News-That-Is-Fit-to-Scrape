@@ -1,7 +1,7 @@
 # Step 7 signup day: Temporal Cloud runbook (owner actions)
 
 This is the ordered checklist for the day the owner signs up for Temporal
-Cloud (plan.md, Step 7). It was prepared ahead of time — with the
+Cloud (plan-archive.md, Step 7). It was prepared ahead of time — with the
 profile-resolution tests in `apps/worker/test/profile.test.ts` — so signup
 day is execution, not design. **Nothing in this runbook has been done yet:**
 no account exists, no cloud contact has been made, and the 90-day credit

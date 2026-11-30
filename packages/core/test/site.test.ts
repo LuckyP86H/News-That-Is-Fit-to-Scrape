@@ -292,7 +292,7 @@ describe('assets and static files', () => {
 // and the player. These ceilings keep it from growing further. The fixture's
 // text differs from story to story, so the compressed figure is close to a real
 // edition's (about 25 KB). Whether to accept this or split the languages into
-// separate pages is the owner's decision, still open (plan.md Section 0.7).
+// separate pages is the owner's decision, still open (docs/plan-archive.md Section 0.7).
 describe('page weight: a 20-story bilingual edition with both episodes', () => {
   const assets = Object.values(SITE_ASSETS).map((f) => String(f.body));
   const parts = [html, ...assets];

@@ -1,7 +1,7 @@
 # Step 9 exit day: leaving Temporal Cloud runbook (owner actions)
 
 This is the ordered checklist for the end of the Temporal Cloud window
-(plan.md, Step 9): decide on day 60, and — for the leave options — execute
+(plan-archive.md, Step 9): decide on day 60, and — for the leave options — execute
 on days 75–80, at least 10 days before the 90-day credit expires. It was
 prepared ahead of time, like the Step 7 signup runbook
 (`docs/step-7-cloud-signup.md`), so exit day is execution, not design.

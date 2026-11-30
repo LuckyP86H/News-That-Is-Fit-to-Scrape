@@ -42,7 +42,7 @@ The foundation of an AI-first news site in English and Mandarin, built to learn 
 - **Step 10: Hacker News as an eighth source**, through its public API, with a cheap local-LLM check ("is this about AI?", on the `llm` queue) filtering its stories before clustering — anything that isn't a clear yes never forms a story. A **news-desk workflow** keeps a watchlist by Signal, scans published editions for watched topics, records matches in its queryable state, and continues as new to keep its history small. A **deep-dive agent**: a button on each story in the console starts a `deepDiveWorkflow` built on Temporal's AI SDK plugin — the model calls tools (fetch the article page, find related stories) as activities, progress streams back through a query, and the briefing lands in `.data/deep-dives/`. The other three stretch goals were not built: the public edition and the audio edition moved into Phase Four (Steps 12 and 14), and Langfuse traces are parked until an external account exists.
 - **Step 12: every published edition is also a website.** Right after `publishEdition`, the workflow runs a second, independent publish step behind `patched('export-edition')`: the `exportEdition` activity renders the edition page (HTML), a JSON view and the archive index from the stored summaries — pure templates in `packages/core`, every field escaped, links only for http/https URLs — and uploads them to Cloudflare R2, the edition's objects first and the index last. A small Worker (`apps/site`) serves the bucket: everything sits behind Cloudflare Access (email PIN login), and the Worker verifies the Access JWT itself and fails closed — no valid token, no page — while `/pub/<token>/feeds|audio` serves podcast clients that can't do a PIN login and `/pub/static/` stays open. A failed export never unpublishes anything: the workflow result records `exportStatus: 'failed'`, and the manual command below re-runs the same activity for backfills and retries. *Status (2026-11-28, in review in PR #30): the archive fills once the backfill below runs. Access currently uses a placeholder policy (Cloudflare account members only, 7-day session); the email PIN login and the `/pub/*` bypass that opens the podcast and static routes come after the first deploy (`plan.md` Step 12, "Still open").*
 
-**Not built yet:** audio (Phase Four Step 14). **Not started:** the move to Temporal Cloud (Step 7, prepped above). The roadmap is in [`plan.md`](plan.md).
+The podcast and the reading app described below are built. **Not started:** the move to Temporal Cloud (Step 7, prepped above). What is next is in [`plan.md`](plan.md).
 
 **Known limits:** the local model sometimes states things the source doesn't say (Step 8's self-check catches some of it, and is only as good as the small local model doing the checking), and story grouping only compares headlines. Both are tracked in `plan.md`.
 
@@ -213,7 +213,7 @@ pnpm export:edition 2026-11-27
 # stays local and its result records exportStatus: 'failed'.
 # Read the result at https://news-that-is-fit-to-scrape.paulxu155.workers.dev
 # (Cloudflare Access login; the email PIN policy replaces the current
-# account-members placeholder after the first deploy — plan.md Step 12).
+# account-members placeholder after the first deploy — docs/plan-archive.md, Step 12).
 # After each deploy or Access policy change, check what a stranger sees
 # (no credentials; exits 1 if any gated path answers):
 pnpm site:smoke https://news-that-is-fit-to-scrape.paulxu155.workers.dev
