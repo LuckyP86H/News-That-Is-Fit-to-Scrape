@@ -5,6 +5,7 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { eq } from 'drizzle-orm';
 import { describe, expect, test } from 'vitest';
 import { createActivities } from '../src/activities/index.ts';
+import { buildCheckPrompt } from '../src/activities/llm.ts';
 import { GOOD_SUMMARY, mockModel, NOW, testDeps } from './helpers.ts';
 
 function seedStory(deps: ReturnType<typeof testDeps>): number {
@@ -207,6 +208,19 @@ describe('checkSummary (Step 8 self-check)', () => {
     await env.run(acts.discardSummary, { storyId });
     expect(deps.db.select().from(schema.summaries).all()).toHaveLength(0);
   });
+});
+
+test('the check prompt tells the checker to judge dates against the sources, not today', () => {
+  const prompt = buildCheckPrompt([{ title: 'T', excerpt: 'On 25 November 2026 the lab shipped it.', source: 'S' }], {
+    headlineEn: 'H',
+    summaryEn: 'On 25 November 2026 the lab shipped it.',
+    whyEn: '',
+    headlineZh: 'H',
+    summaryZh: 'S',
+    whyZh: '',
+  });
+  expect(prompt).toContain('Judge dates only against the sources');
+  expect(prompt).toContain('a date that seems to be in the future is correct if the sources state it');
 });
 
 describe('checkVocabulary', () => {

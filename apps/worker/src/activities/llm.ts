@@ -93,6 +93,8 @@ export function buildPrompt(articles: ArticleExcerpt[], audience: string, feedba
  * The self-check prompt. Strict about facts, tolerant of wording: the first
  * version rejected 14 of 20 stories on 2026-11-28, many for paraphrase. The
  * word "fact-checker" in the first line is also the marker test mocks dispatch on.
+ * The date rule exists because the local model rejected source-stated dates as
+ * "in the future" (stories 57 on 2026-11-29 and 68 on 2026-11-30).
  */
 export function buildCheckPrompt(
   articles: ArticleExcerpt[],
@@ -116,6 +118,7 @@ export function buildCheckPrompt(
     '- the English and Chinese versions saying different things.',
     '',
     'These are NOT problems: paraphrase, translation, condensing, an obvious equivalent ("halt" for "pause"), leaving details out, or wording and style.',
+    "Judge dates only against the sources. Do not compare them with today's date or with what you believe has happened yet: a date that seems to be in the future is correct if the sources state it.",
     'The "why" lines are editorial analysis. Accept reasonable, modest implications of the stated facts; report them only if they introduce a new fact or an unsupported strong claim.',
     '',
     'If there are no real errors, answer ok=true with an empty problems list. Otherwise answer ok=false and list each error, quoting the claim and what the sources say instead.',
