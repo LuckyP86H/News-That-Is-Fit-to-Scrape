@@ -303,8 +303,8 @@ ${PAPER}{
 
 /* both languages: English first, Chinese under it, nothing to open per story */
 ${BOTH}{
-& h3>span,& .tx{display:block}
-& h3>.zh{font-size:.82em;color:var(--muted)}
+& h3>span,& .dek>span,& .tx{display:block}
+& h3>.zh,& .dek>.zh{font-size:.82em;color:var(--muted)}
 & .tx.zh{font-size:.97em}
 & .tx.zh .why{background:none;font-weight:400}
 & .b>.alt{display:none}

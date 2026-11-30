@@ -2,6 +2,7 @@
 // days, and a both-languages choice.
 import { describe, expect, test } from 'vitest';
 import { readerStories, renderPublishedEditionHtml, renderPublishedIndexHtml } from '../src/publish.ts';
+import { SITE_CSS_SOURCE } from '../src/site/styles.ts';
 import { saysNothing, sourceMaterialProblems } from '../src/summary.ts';
 import { fixtureStories } from './site-fixture.ts';
 
@@ -60,6 +61,12 @@ describe('edition page for a reader', () => {
     expect(page).toContain('href="/editions/2026-11-27/" aria-current="page"');
     expect(page).toContain('href="/editions/2026-11-26/" rel="prev"');
     expect(page).toContain('href="/editions/2026-11-25/">');
+  });
+
+  test('the both-languages choice shows the Chinese teaser too, not only the body', () => {
+    const both = SITE_CSS_SOURCE.slice(SITE_CSS_SOURCE.indexOf('both languages: English first'));
+    expect(both).toContain('& .dek>span');
+    expect(both).toContain('& .dek>.zh');
   });
 
   test('three language choices, and the front page has the row too', () => {
