@@ -1,7 +1,7 @@
 // One language's podcast episode (design Section 5.1): write the script, check
 // it (one rewrite with the problems as feedback), synthesize it, export it, and
 // re-export the day's page so it gains the player. Workflow code: no I/O.
-import type { PodcastLanguage } from '@newsroom/core';
+import { type PodcastLanguage, SCRIPT_ACTIVITY_TIMEOUT_MS } from '@newsroom/core';
 import { ActivityFailure, ApplicationFailure, isCancellation, log, proxyActivities } from '@temporalio/workflow';
 import type { Activities } from '../activities/index.ts';
 
@@ -25,7 +25,7 @@ export interface EpisodeWorkflowResult {
 // llm queue. A script takes a few minutes; retries wait out free-tier limits.
 const scripts = proxyActivities<Pick<Activities, 'writeEpisodeScript' | 'checkEpisodeScript'>>({
   taskQueue: 'newsroom',
-  startToCloseTimeout: '15 minutes',
+  startToCloseTimeout: SCRIPT_ACTIVITY_TIMEOUT_MS,
   heartbeatTimeout: '1 minute',
   retry: { initialInterval: '1 minute', backoffCoefficient: 3, maximumInterval: '30 minutes', maximumAttempts: 5 },
 });

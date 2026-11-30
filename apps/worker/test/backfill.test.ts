@@ -76,4 +76,12 @@ describe('which models a role may use', () => {
       scriptChecker: models.scriptChecker ?? models.checker,
     });
   });
+
+  test('without its own scriptChecker chain, podcast scripts are checked by the summary checker', () => {
+    const { scriptChecker: _, ...withoutScriptChecker } = models;
+    expect(roleSpecs(withoutScriptChecker, { NEWSROOM_LOCAL_ONLY: '1', NEWSROOM_HOSTED_PODCAST: '1' })).toEqual({
+      script: models.script,
+      scriptChecker: models.checker,
+    });
+  });
 });

@@ -5,6 +5,7 @@ import {
   EpisodePlan,
   type EpisodeScript,
   type PodcastLanguage,
+  SCRIPT_MODEL_TIMEOUT_MS,
   ScriptDraft,
   ScriptVerdict,
   scriptFromDraft,
@@ -21,7 +22,7 @@ import { loadEpisodeMaterial } from './material.ts';
 import { checkerPrompt, PODCAST_PROMPT_VERSION, producerPrompt, type ShowContext, writerPrompt } from './prompts.ts';
 
 /** A whole script takes a hosted model well over the usual per-attempt limit. */
-const SCRIPT_TIMEOUT_MS = 4 * 60_000;
+const SCRIPT_TIMEOUT_MS = SCRIPT_MODEL_TIMEOUT_MS;
 
 /**
  * Names a stored script by what it was written from: the prompts, the show

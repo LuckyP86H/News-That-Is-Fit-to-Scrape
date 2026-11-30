@@ -1,4 +1,10 @@
-import { HOSTED_MODEL_TIMEOUT_MS, LLM_ACTIVITY_TIMEOUT_MS, LOCAL_MODEL_BUDGET_MS } from '@newsroom/core';
+import {
+  HOSTED_MODEL_TIMEOUT_MS,
+  LLM_ACTIVITY_TIMEOUT_MS,
+  LOCAL_MODEL_BUDGET_MS,
+  SCRIPT_ACTIVITY_TIMEOUT_MS,
+  SCRIPT_MODEL_TIMEOUT_MS,
+} from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
 import { MockActivityEnvironment } from '@temporalio/testing';
 import { MockLanguageModelV4 } from 'ai/test';
@@ -149,5 +155,13 @@ describe('the model chain', () => {
       const worst = hosted * HOSTED_MODEL_TIMEOUT_MS + LOCAL_MODEL_BUDGET_MS;
       expect(worst, role).toBeLessThanOrEqual(LLM_ACTIVITY_TIMEOUT_MS);
     }
+  });
+
+  test('the podcast script chains fit inside one script activity attempt', () => {
+    const { checker, script, scriptChecker = checker } = loadNewsroomConfig().models;
+    const hosted = (specs: string[]) => specs.filter((s) => !s.startsWith('ollama:')).length;
+    // Writing a script is two calls (plan, then script); a check is one.
+    expect(2 * hosted(script) * SCRIPT_MODEL_TIMEOUT_MS).toBeLessThan(SCRIPT_ACTIVITY_TIMEOUT_MS);
+    expect(hosted(scriptChecker) * SCRIPT_MODEL_TIMEOUT_MS).toBeLessThan(SCRIPT_ACTIVITY_TIMEOUT_MS);
   });
 });

@@ -118,7 +118,7 @@ export function buildCheckPrompt(
     '- the English and Chinese versions saying different things.',
     '',
     'These are NOT problems: paraphrase, translation, condensing, an obvious equivalent ("halt" for "pause"), leaving details out, or wording and style.',
-    "Judge dates only against the sources. Do not compare them with today's date or with what you believe has happened yet: a date that seems to be in the future is correct if the sources state it.",
+    "Judge dates only against the sources. Do not compare them with today's date or with what you believe has happened yet: a date that seems to be in the future is correct if the sources state it. The tense and certainty around a date must still match the sources: a plan to ship on a date is not a release on it.",
     'The "why" lines are editorial analysis. Accept reasonable, modest implications of the stated facts; report them only if they introduce a new fact or an unsupported strong claim.',
     '',
     'If there are no real errors, answer ok=true with an empty problems list. Otherwise answer ok=false and list each error, quoting the claim and what the sources say instead.',

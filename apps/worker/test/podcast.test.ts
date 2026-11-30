@@ -466,6 +466,34 @@ test('the configured script checker is a model the checker chain actually contai
   expect(scriptChecker.some((spec) => spec.endsWith(`:${preferred}`))).toBe(true);
 });
 
+test('scriptProblems accepts the 2026-11-30 word-of-the-day turn that failed the EN episode', () => {
+  const word = {
+    storyId: 1,
+    term: 'Crypto Irregularity Review Group (CIRG)',
+    definitionEn: 'A group that reviews claimed breaks in cryptography',
+    glossZh: '密码异常审查组',
+  };
+  const problemsWith = (text: string) =>
+    scriptProblems(
+      {
+        language: 'en',
+        date: DATE,
+        title: 'Test',
+        description: 'Test',
+        segments: [{ kind: 'word', title: 'Word of the Day', turns: [{ speaker: 'Mia', kind: 'word', text }] }],
+      },
+      {
+        language: 'en',
+        date: DATE,
+        hosts: ['Mia', 'Leo'],
+        material: { date: DATE, stories: [], words: [word], recentEpisodes: [], firstEpisode: false },
+        shape: { deepStories: 0, briefStories: 0, targetMinutes: 1 },
+      },
+    ).filter((p) => p.startsWith('The word of the day'));
+  expect(problemsWith("Today's term is Crypto Irregularity Review Group, or CIRG.")).toEqual([]);
+  expect(problemsWith("Today's term is zero-knowledge proof.")).not.toEqual([]);
+});
+
 test('the word of the day counts when the host says either part of a bracketed term (2026-11-30 EN failure)', () => {
   expect(
     saysTerm("Today's term is Crypto Irregularity Review Group, or CIRG.", 'Crypto Irregularity Review Group (CIRG)'),
