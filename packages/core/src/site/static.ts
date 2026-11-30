@@ -22,8 +22,8 @@ const icon = (name: string, size: number, purpose: 'any' | 'maskable' = 'any') =
 
 const WEB_MANIFEST = `${JSON.stringify(
   {
-    name: BRAND.full,
-    short_name: BRAND.zh,
+    name: BRAND,
+    short_name: BRAND,
     description: 'A private daily AI news digest in English and Chinese.',
     id: '/',
     start_url: '/',

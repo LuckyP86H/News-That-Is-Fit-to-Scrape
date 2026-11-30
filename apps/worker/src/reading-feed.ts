@@ -53,7 +53,7 @@ export function renderReadingFeed(editions: ReadingFeedEdition[]): string {
   const newestFirst = [...editions].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   const newest = newestFirst[0];
   const xml = generateRssFeed({
-    title: BRAND.full,
+    title: BRAND,
     link: `${FEED_ORIGIN_PLACEHOLDER}/`,
     description: 'A private daily AI news digest in English and Chinese, written by AI.',
     ...(newest ? { lastBuildDate: publishedDate(newest) } : {}),

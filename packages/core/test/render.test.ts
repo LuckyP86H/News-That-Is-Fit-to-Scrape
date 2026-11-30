@@ -57,7 +57,7 @@ describe('renderEditionMarkdown escaping of model output', () => {
 
   test('does not escape source names/URLs, the date line, or the template Markdown', () => {
     const md = render([story()]);
-    expect(md).toContain('# 知了 · Cicada — 2026-11-23');
+    expect(md).toContain('# Cicada — 2026-11-23');
     expect(md).toContain('## 1. Nvidia posts record revenue');
     expect(md).toContain('**英伟达营收创纪录**');
     expect(md).toContain('**Vocabulary · 词汇**');
@@ -99,7 +99,7 @@ describe('renderEditionMarkdownV2 (Step 8 render-v2 layout)', () => {
   test('adds a numbered bilingual contents block under the title', () => {
     const md = renderEditionMarkdownV2({ date: '2026-11-23', stories: two, missingSources: [] });
     expect(md).toContain(
-      '# 知了 · Cicada — 2026-11-23\n\n## Contents · 目录\n\n1. Nvidia posts record revenue — 英伟达营收创纪录\n2. OpenAI ships a new model — OpenAI 发布新模型\n',
+      '# Cicada — 2026-11-23\n\n## Contents · 目录\n\n1. Nvidia posts record revenue — 英伟达营收创纪录\n2. OpenAI ships a new model — OpenAI 发布新模型\n',
     );
   });
 
