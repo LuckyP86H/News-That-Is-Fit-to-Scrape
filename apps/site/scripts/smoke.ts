@@ -94,7 +94,7 @@ async function main(): Promise<void> {
   }
   if (results.some((r) => r.verdict === 'pending-bypass')) {
     console.log(
-      '\npending-bypass: Access still intercepts /pub/*; add the /pub/* bypass application (plan.md Step 12, item 6).',
+      '\npending-bypass: Access still intercepts /pub/*; add the /pub/* bypass application (docs/plan-archive.md Step 12, item 6).',
     );
   }
   const bad = results.filter((r) => r.verdict === 'LEAK' || r.verdict === 'unexpected');

@@ -427,7 +427,7 @@ Meanwhile the existing gates run on their own track: tomorrow's second unattende
 
 | Phase | Do | Verify | Needs |
 |---|---|---|---|
-| **P0 Audition** (this week, ~1 evening) | Listen to Appendix A's two scripts on Gemini (AI Studio's speech playground, two speakers), ElevenLabs (free account) and MiniMax (trial credits). Or, once a key is in the secrets file, I render them all with one script. Score them with the rubric; record the voices, the host names and the first lexicon entries | A pass or fail per language, recorded in plan.md Section 7.3 | A free Google AI Studio key (yours). Optional: ElevenLabs and MiniMax accounts |
+| **P0 Audition** (this week, ~1 evening) | Listen to Appendix A's two scripts on Gemini (AI Studio's speech playground, two speakers), ElevenLabs (free account) and MiniMax (trial credits). Or, once a key is in the secrets file, I render them all with one script. Score them with the rubric; record the voices, the host names and the first lexicon entries | A pass or fail per language, recorded in docs/plan-archive.md Section 7.3 | A free Google AI Studio key (yours). Optional: ElevenLabs and MiniMax accounts |
 | **P1 Small fixes** | Extend the self-check to vocabulary. Review and merge the article-text fetch (it gives title-only stories real text, which the podcast needs too) | Tests; the next morning's `edition:report` | — |
 | **P2 = Step 12** | Unchanged, plus the JSON export (Section 6.4) | Step 12's own Verify list | Step 11 done; your Cloudflare dashboard setup |
 | **P3 = Step 13, revised** | The reading app in Section 6 | Step 13's device matrix, plus the first-screen check | P2 |
@@ -436,15 +436,15 @@ Meanwhile the existing gates run on their own track: tomorrow's second unattende
 
 ---
 
-**P1 update (2026-11-29):** the vocabulary check and the article-text fetch are built. The overhaul also moved summary writing and checking to Gemini Flash-Lite with the local model as fallback, superseding "the local model keeps writing the daily summaries" (Section 0 and Decision 9). Results: `plan.md` Section 0.7.
+**P1 update (2026-11-29):** the vocabulary check and the article-text fetch are built. The overhaul also moved summary writing and checking to Gemini Flash-Lite with the local model as fallback, superseding "the local model keeps writing the daily summaries" (Section 0 and Decision 9). Results: `docs/plan-archive.md` Section 0.7.
 
 ---
 
-**P3 update (2026-11-29):** the reading app in Section 6 is built. On a phone, four headlines (not five or six) fit below the Listen card, and the page is about 80 KB rather than 60 KB because both languages share one page. Results: `plan.md` Section 0.7.
+**P3 update (2026-11-29):** the reading app in Section 6 is built. On a phone, four headlines (not five or six) fit below the Listen card, and the page is about 80 KB rather than 60 KB because both languages share one page. Results: `docs/plan-archive.md` Section 0.7.
 
 ---
 
-**P4 update (2026-11-29):** the podcast pipeline in Sections 4–5 is built with the Gemini dialogue voice for both languages. No language is scheduled until the owner passes the listening audition. Results: `plan.md` Section 0.7.
+**P4 update (2026-11-29):** the podcast pipeline in Sections 4–5 is built with the Gemini dialogue voice for both languages. No language is scheduled until the owner passes the listening audition. Results: `docs/plan-archive.md` Section 0.7.
 
 ---
 
