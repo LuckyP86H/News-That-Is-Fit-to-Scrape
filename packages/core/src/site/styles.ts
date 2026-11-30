@@ -20,6 +20,9 @@ const topicNames = (language: 'en' | 'zh'): string =>
 /** Matches <html> when the reading theme is chosen, with or without JavaScript. */
 const PAPER = ':is(:root[data-theme=paper],:root:where(:not([data-theme]):has(#th-paper:checked)))';
 
+/** Matches <html> when both languages are asked for side by side. */
+const BOTH = ':is(:root[data-lang=both],:root:where(:not([data-lang]):has(#l-both:checked)))';
+
 /** Matches <html> when the Chinese tab is chosen, with or without JavaScript. */
 const ZH = ':is(:root[data-lang=zh],:root:where(:not([data-lang]):has(#l-zh:checked)))';
 
@@ -102,8 +105,8 @@ summary::-webkit-details-marker{display:none}
 .brand small{font-size:.72rem;font-weight:600;color:var(--muted);letter-spacing:.04em}
 .tabs{display:flex}
 .tabs input,.menu input,.chips input,.alt input{position:absolute;opacity:0;width:1px;height:1px}
-.tabs label{display:grid;place-items:center;min-height:3.5rem;min-width:3.25rem;padding:0 .6rem;font-size:.95rem;font-weight:600;color:var(--muted);border-bottom:3px solid transparent;border-top:3px solid transparent;cursor:pointer}
-:root:not([data-lang]) .tabs input:checked+label,:root[data-lang=en] label[for=l-en],:root[data-lang=zh] label[for=l-zh]{color:var(--ink);border-bottom-color:var(--accent)}
+.tabs label{display:grid;place-items:center;min-height:3.5rem;min-width:2.75rem;padding:0 .45rem;font-size:.95rem;font-weight:600;color:var(--muted);border-bottom:3px solid transparent;border-top:3px solid transparent;cursor:pointer}
+:root:not([data-lang]) .tabs input:checked+label,:root[data-lang=en] label[for=l-en],:root[data-lang=zh] label[for=l-zh],:root[data-lang=both] label[for=l-both]{color:var(--ink);border-bottom-color:var(--accent)}
 input:focus-visible+label{outline:3px solid var(--accent);outline-offset:-3px;border-radius:8px}
 .menu{position:relative}
 .menu>summary{display:grid;place-items:center;width:44px;height:44px;border-radius:50%}
@@ -117,7 +120,10 @@ input:focus-visible+label{outline:3px solid var(--accent);outline-offset:-3px;bo
 .eh{display:flex;align-items:center;gap:4px;padding-block:2px 4px}
 .eh h1{margin-right:auto;font-family:var(--serif);font-size:clamp(1.35rem,1rem + 1.8vw,2.5rem);line-height:1.15;letter-spacing:-.015em}
 .eh h1 small{display:block;font:600 .8rem/1.4 var(--sans);color:var(--muted);letter-spacing:.01em;font-variant-numeric:tabular-nums}
-.step{display:grid;flex:none;place-items:center;width:44px;height:44px;border-radius:50%;border:1px solid var(--line);text-decoration:none;font-size:1.25rem;color:var(--ink)}
+.strip{display:flex;gap:8px;padding:6px 0 8px}
+.strip a{display:grid;place-items:center;flex:1;max-width:9rem;min-height:44px;border:1px solid var(--line);border-radius:12px;font-size:.82rem;font-weight:600;color:var(--muted);text-decoration:none;font-variant-numeric:tabular-nums}
+.strip a[aria-current]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.solo{max-width:48rem}
 
 /* listen card */
 .lc{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;min-height:72px;padding:10px 12px;border-radius:16px;background:var(--deck);color:var(--deck-ink)}
@@ -130,7 +136,6 @@ input:focus-visible+label{outline:3px solid var(--accent);outline-offset:-3px;bo
 .play::before{content:"";margin-left:4px;border-block:9px solid transparent;border-left:15px solid}
 .play.on::before{margin:0;width:14px;height:17px;border:0;border-inline:5px solid}
 .script{min-height:44px;padding:0 12px;border:1px solid #ffffff40;border-radius:22px;font-size:.8rem;font-weight:600}
-.none{padding:12px 14px;border:1px dashed var(--line);border-radius:12px;color:var(--muted);font-size:.9rem}
 
 /* topic filter */
 .chips{position:relative;display:flex;gap:6px;overflow-x:auto;padding:8px 2px 2px;scrollbar-width:none}
@@ -298,6 +303,15 @@ ${PAPER}{
 & .tx:lang(zh-Hans),& .dek:lang(zh-Hans){font-family:var(--serif-zh);line-height:1.9}
 }
 
+/* both languages: English first, Chinese under it, nothing to open per story */
+${BOTH}{
+& h3>span,& .tx{display:block}
+& h3>.zh{font-size:.82em;color:var(--muted)}
+& .tx.zh{font-size:.97em}
+& .tx.zh .why{background:none;font-weight:400}
+& .b>.alt{display:none}
+}
+
 /* the Chinese tab: its words first, English underneath on request */
 ${ZH}{
 & .zh{display:revert}
@@ -342,7 +356,7 @@ ${topicNames('zh').replace(/^/gm, '& ')}
   .mini .rate{display:none}
 }
 @media (prefers-reduced-motion:no-preference){
-  .tabs label,.chips label,.sp,.days a{transition:background-color .15s,color .15s,border-color .15s}
+  .tabs label,.chips label,.sp,.days a,.strip a{transition:background-color .15s,color .15s,border-color .15s}
 }
 @media print{.mast,.mini,.chips,.lc{display:none}}
 @supports not selector(:has(a)){.zh{display:revert}}

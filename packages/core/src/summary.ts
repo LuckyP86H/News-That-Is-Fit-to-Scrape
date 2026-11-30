@@ -102,6 +102,12 @@ const SOURCE_MATERIAL_PATTERNS: readonly RegExp[] = [
   /\bexcerpts?\b/i,
   /\bbody text\b/i,
   /\btitle[- ]only\b/i,
+  /\bno (?:news )?content (?:is )?available to summari[sz]e\b/i,
+  /暂无可总结/,
+  /\binsufficient information for (?:a )?summary\b/i,
+  /不足以进行摘要/,
+  /\bno specific story details\b/i,
+  /无具体故事细节/,
   /\bprovided (?:source|sources|text|article)\b/i,
   /摘录/,
   /正文/,
@@ -115,6 +121,27 @@ const SOURCE_MATERIAL_PATTERNS: readonly RegExp[] = [
   /据(?:来源|该摘要|标题所示|文章标题)/,
   /来源(?:仅|称|文本|未|提供)/,
 ];
+
+/** Headlines that report only that there was nothing to report. */
+const EMPTY_HEADLINE_PATTERNS: readonly RegExp[] = [
+  /\bno (?:news )?content (?:is )?available to summari[sz]e\b/i,
+  /\btitle[- ]only (?:listing|post) lacks\b/i,
+  /暂无可总结/,
+  /仅包含标题的帖子缺少/,
+  /\binsufficient information for (?:a )?summary\b/i,
+  /不足以进行摘要/,
+  /^no specific story details\b/i,
+  /无具体故事细节/,
+];
+
+/**
+ * True for a stored summary that carries no news at all. New summaries like
+ * these are rejected by the self-check; this keeps older ones off the pages.
+ * Narrower than sourceMaterialProblems on purpose: a real story with a
+ * clumsy "according to the headline" stays.
+ */
+export const saysNothing = (summary: { headlineEn: string; headlineZh: string }): boolean =>
+  EMPTY_HEADLINE_PATTERNS.some((p) => p.test(summary.headlineEn) || p.test(summary.headlineZh));
 
 /**
  * Returns self-check problems (empty when clean) if any text field of the

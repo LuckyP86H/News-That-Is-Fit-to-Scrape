@@ -15,9 +15,9 @@ export const BOOT_JS_SOURCE = `
   function stored(key) {
     try { return localStorage.getItem(key); } catch (e) { return null; }
   }
-  var asked = /[?&]lang=(en|zh)(&|$)/.exec(location.search);
+  var asked = /[?&]lang=(en|zh|both)(&|$)/.exec(location.search);
   var lang = asked ? asked[1] : stored('lang');
-  if (lang !== 'en' && lang !== 'zh') {
+  if (lang !== 'en' && lang !== 'zh' && lang !== 'both') {
     var preferred = (navigator.languages && navigator.languages[0]) || navigator.language || '';
     lang = /^zh/i.test(preferred) ? 'zh' : 'en';
   }

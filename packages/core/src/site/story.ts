@@ -9,7 +9,9 @@ import { escapeHtml, isSafeLinkUrl } from './html.ts';
 /** Where a story sits on the page: one lead, a couple of featured stories, then the dense list. */
 export type Rank = 'lead' | 'feat' | 'row';
 
-export const rankOf = (index: number): Rank => (index === 0 ? 'lead' : index < 3 ? 'feat' : 'row');
+export const rankOf = (index: number, story: Pick<RenderedStory, 'basis'>): Rank =>
+  // A story known only by its headline is never given a large slot.
+  story.basis === 'headline' ? 'row' : index === 0 ? 'lead' : index < 3 ? 'feat' : 'row';
 
 /** The element ID of a story on its edition page: stable across re-exports when the story has an ID. */
 export const storyAnchor = (story: RenderedStory, index: number): string =>
@@ -80,7 +82,7 @@ export interface StoryChapters {
 }
 
 export function renderStory(story: RenderedStory, index: number, chapters: StoryChapters = {}): string {
-  const rank = rankOf(index);
+  const rank = rankOf(index, story);
   const id = storyAnchor(story, index);
   const attributes = [
     `class="s ${rank}"`,

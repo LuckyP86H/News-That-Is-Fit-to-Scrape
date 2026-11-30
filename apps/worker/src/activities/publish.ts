@@ -15,6 +15,7 @@ import {
   PODCAST_LANGUAGES,
   type PublishedIndexEntry,
   parseEditionDate,
+  readerStories,
   renderPublishedEditionHtml,
   renderPublishedEditionJson,
   renderPublishedIndexHtml,
@@ -180,7 +181,12 @@ export function publishActivities(deps: Pick<ActivityDeps, 'db' | 'exportUploade
         .where(eq(schema.editions.status, 'published'))
         .orderBy(asc(schema.editions.date))
         .all()
-        .map((row) => ({ ...row, stories: getEditionStories(db, row.date) }));
+        .map((row) => {
+          const stored = getEditionStories(db, row.date);
+          const stories = readerStories(stored);
+          // The count a reader sees leaves out any story that was dropped as empty.
+          return { ...row, stories, storyCount: row.storyCount - (stored.length - stories.length) };
+        });
       const position = published.findIndex((row) => row.date === editionDate);
 
       /** One date's page, its JSON and its ready episodes' JSON (which the page's player loads). */
@@ -195,6 +201,7 @@ export function publishActivities(deps: Pick<ActivityDeps, 'db' | 'exportUploade
           episodes,
           previousDate: published[index - 1]?.date,
           nextDate: published[index + 1]?.date,
+          days: published.slice(Math.max(0, index - 2), index + 2).map((e) => e.date),
         };
         const episodeFiles = PODCAST_LANGUAGES.flatMap((language) => {
           const meta = episodes[language];
@@ -231,7 +238,9 @@ export function publishActivities(deps: Pick<ActivityDeps, 'db' | 'exportUploade
         leadHeadlineZh: row.stories[0]?.headlineZh,
       }));
       const newest = published.at(-1);
-      const latest = newest ? { ...newest, episodes: getReadyEpisodes(db, newest.date) } : undefined;
+      const latest = newest
+        ? { ...newest, episodes: getReadyEpisodes(db, newest.date), days: published.slice(-4).map((e) => e.date) }
+        : undefined;
 
       const objects: SiteFile[] = [
         // The open static objects (robots.txt, manifest, icons), then the
@@ -242,6 +251,8 @@ export function publishActivities(deps: Pick<ActivityDeps, 'db' | 'exportUploade
         // The neighbours, so their previous / next links reach this edition.
         ...editionObjects(position - 1),
         ...editionObjects(position + 1),
+        // Two on: its row of days reaches back to this one.
+        ...editionObjects(position + 2),
         {
           key: READING_FEED_KEY,
           body: renderReadingFeed(published),

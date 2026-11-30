@@ -28,6 +28,10 @@ export interface DateLabels {
   shortEn: string;
   /** "11月27日 周五" */
   shortZh: string;
+  /** "Fri 27" */
+  dayEn: string;
+  /** "27日 周五" */
+  dayZh: string;
   year: string;
 }
 
@@ -39,7 +43,7 @@ export function dateLabels(date: string): DateLabels {
   const monthName = MONTHS_EN[month - 1];
   // Anything that is not a date prints as written rather than as "undefined".
   if (!match || !weekday || !monthName) {
-    return { longEn: date, longZh: date, shortEn: date, shortZh: date, year: '' };
+    return { longEn: date, longZh: date, shortEn: date, shortZh: date, dayEn: date, dayZh: date, year: '' };
   }
   const zhDay = `${month}月${day}日`;
   return {
@@ -47,6 +51,8 @@ export function dateLabels(date: string): DateLabels {
     longZh: `${zhDay} 星期${WEEKDAYS_ZH[weekdayIndex]}`,
     shortEn: `${weekday.slice(0, 3)}, ${monthName.slice(0, 3)} ${day}`,
     shortZh: `${zhDay} 周${WEEKDAYS_ZH[weekdayIndex]}`,
+    dayEn: `${weekday.slice(0, 3)} ${day}`,
+    dayZh: `${day}日 周${WEEKDAYS_ZH[weekdayIndex]}`,
     year: String(year),
   };
 }
