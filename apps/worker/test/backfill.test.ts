@@ -73,7 +73,7 @@ describe('which models a role may use', () => {
   test('the podcast exception opens only script writing and script checking', () => {
     expect(roleSpecs(models, { NEWSROOM_LOCAL_ONLY: '1', NEWSROOM_HOSTED_PODCAST: '1' })).toEqual({
       script: models.script,
-      scriptChecker: models.checker,
+      scriptChecker: models.scriptChecker ?? models.checker,
     });
   });
 });

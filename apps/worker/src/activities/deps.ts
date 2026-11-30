@@ -17,12 +17,12 @@ export type ModelRole = 'writer' | 'checker' | 'vocabulary' | 'script' | 'script
  * model call and always uses the voice's provider.
  */
 export function roleSpecs(
-  models: Record<'writer' | 'checker' | 'vocabulary' | 'script', string[]>,
+  models: Record<'writer' | 'checker' | 'vocabulary' | 'script', string[]> & { scriptChecker?: string[] },
   env: NodeJS.ProcessEnv,
 ): Partial<Record<ModelRole, string[]>> | undefined {
   if (env.NEWSROOM_LOCAL_ONLY !== '1') return models;
   if (env.NEWSROOM_HOSTED_PODCAST !== '1') return undefined;
-  return { script: models.script, scriptChecker: models.checker };
+  return { script: models.script, scriptChecker: models.scriptChecker ?? models.checker };
 }
 
 /** Everything activities touch in the outside world, injected so tests can replace it. */

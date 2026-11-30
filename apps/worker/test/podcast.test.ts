@@ -462,7 +462,8 @@ describe('pure rules', () => {
 
 test('the configured script checker is a model the checker chain actually contains', () => {
   const preferred = loadPodcastConfig().checkerModel;
-  expect(loadNewsroomConfig().models.checker).toContain(`google:${preferred}`);
+  const { checker, scriptChecker = checker } = loadNewsroomConfig().models;
+  expect(scriptChecker.some((spec) => spec.endsWith(`:${preferred}`))).toBe(true);
 });
 
 test('the word of the day counts when the host says either part of a bracketed term (2026-11-30 EN failure)', () => {

@@ -6,10 +6,17 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
-const ModelSpecs = z.array(z.string().regex(/^(ollama|google):.+/)).min(1);
+const ModelSpecs = z.array(z.string().regex(/^(ollama|google|deepseek):.+/)).min(1);
 
 export const NewsroomConfig = z.object({
-  models: z.object({ writer: ModelSpecs, checker: ModelSpecs, vocabulary: ModelSpecs, script: ModelSpecs }),
+  models: z.object({
+    writer: ModelSpecs,
+    checker: ModelSpecs,
+    vocabulary: ModelSpecs,
+    script: ModelSpecs,
+    /** Checks podcast scripts; the summary checker when absent. */
+    scriptChecker: ModelSpecs.optional(),
+  }),
 });
 export type NewsroomConfig = z.infer<typeof NewsroomConfig>;
 
