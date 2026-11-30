@@ -100,9 +100,7 @@ summary::-webkit-details-marker{display:none}
 .brand{display:flex;align-items:center;gap:8px;min-width:44px;min-height:44px;margin-right:auto;color:var(--ink);text-decoration:none;font-weight:800;letter-spacing:-.02em;white-space:nowrap}
 .brand svg{width:30px;height:30px;fill:var(--accent);flex:none}
 .brand svg g{fill:var(--ink)}
-.brand b,.brand small{display:block;line-height:1.1}
-.brand b{font:700 1.25rem/1.15 var(--serif-zh)}
-.brand small{font-size:.72rem;font-weight:600;color:var(--muted);letter-spacing:.04em}
+.brand span{font:700 1.3rem/1.2 var(--serif)}
 .tabs{display:flex}
 .tabs input,.menu input,.chips input,.alt input{position:absolute;opacity:0;width:1px;height:1px}
 .tabs label{display:grid;place-items:center;min-height:3.5rem;min-width:2.75rem;padding:0 .45rem;font-size:.95rem;font-weight:600;color:var(--muted);border-bottom:3px solid transparent;border-top:3px solid transparent;cursor:pointer}

@@ -1,6 +1,9 @@
+import type { PodcastLanguage } from '@newsroom/core';
 import type { Db } from '@newsroom/core/db';
 import type { LanguageModel } from 'ai';
 import type { ModelChoice } from '../models.ts';
+import type { PodcastConfig } from '../podcast/config.ts';
+import type { DialogueVoice } from '../voice/port.ts';
 import type { EditionUploader } from './publish.ts';
 
 /** Everything activities touch in the outside world, injected so tests can replace it. */
@@ -39,6 +42,16 @@ export interface ActivityDeps {
    * production bucket (the project's tests-never-touch-real-data rule).
    */
   exportUploader?: EditionUploader;
+  /** Podcast settings; config/podcast.json when absent. */
+  podcastConfig?: PodcastConfig;
+  /**
+   * The speech provider per language. Production leaves this unset and gets the
+   * configured adapter; tests MUST inject the fake voice, so no suite ever
+   * calls a real speech API.
+   */
+  voiceFor?: (language: PodcastLanguage) => DialogueVoice;
+  /** ffmpeg's path; found through NEWSROOM_FFMPEG, PATH or Homebrew when absent. */
+  ffmpegPath?: string;
 }
 
 /**

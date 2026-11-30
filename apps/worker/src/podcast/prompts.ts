@@ -1,0 +1,266 @@
+// The three prompts of an episode: the producer's plan, the dialogue, and the
+// strict check. Each opens with a fixed role marker that test mocks dispatch on.
+import {
+  type EpisodeMaterial,
+  type EpisodePlan,
+  type EpisodeScript,
+  type EpisodeStory,
+  type PodcastLanguage,
+  type ShowShape,
+  storyDepth,
+  UNITS_PER_MINUTE,
+} from '@newsroom/core';
+import type { LanguageConfig } from './config.ts';
+
+/** Bump when a prompt here changes: scripts are keyed on it and the show bible's version. */
+export const PODCAST_PROMPT_VERSION = 'p1';
+
+export const PRODUCER_MARKER = 'podcast producer';
+export const WRITER_MARKER = 'podcast scriptwriter';
+export const CHECKER_MARKER = 'podcast script checker';
+
+export interface ShowContext {
+  language: PodcastLanguage;
+  show: LanguageConfig;
+  bible: string;
+  material: EpisodeMaterial;
+  shape: ShowShape;
+}
+
+const WEEKDAYS: Record<PodcastLanguage, string[]> = {
+  en: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
+  zh: ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'],
+};
+const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+export function spokenDate(date: string, language: PodcastLanguage): string {
+  const [year = 0, month = 1, day = 1] = date.split('-').map(Number);
+  const weekday = WEEKDAYS[language][new Date(Date.UTC(year, month - 1, day)).getUTCDay()];
+  return language === 'en' ? `${weekday}, ${MONTHS[month - 1]} ${day}` : `${month} 月 ${day} 号，${weekday}`;
+}
+
+/** Outlet names as the English show says them. */
+const SPOKEN_OUTLETS: Record<string, string> = { 量子位: 'QbitAI' };
+
+/** One story as the models see it: everything that may be said about it. */
+export function storyBlock(story: EpisodeStory, language: PodcastLanguage, withText = true): string {
+  const depth = storyDepth(story);
+  const spoken = (name: string) => (language === 'en' ? (SPOKEN_OUTLETS[name] ?? name) : name);
+  const lines = [
+    `### story ${story.storyId} [${depth === 'full' ? 'enough material to discuss' : 'thin: a short mention at most'}${story.category ? `; ${story.category}` : ''}${story.importance ? `; importance ${story.importance}/5` : ''}]`,
+    `outlet: ${[...new Set(story.sources.map((s) => spoken(s.name)))].join(', ')}`,
+    `headline (en): ${story.headlineEn}`,
+    `summary (en): ${story.summaryEn}`,
+    `headline (zh): ${story.headlineZh}`,
+    `summary (zh): ${story.summaryZh}`,
+  ];
+  if (story.whyEn) lines.push(`why it matters (stored): ${story.whyEn}`);
+  if (withText) {
+    for (const source of story.sources) {
+      lines.push(`original title (${spoken(source.name)}): ${source.title}`);
+      if (source.excerpt.trim()) lines.push(`article text (${spoken(source.name)}): ${source.excerpt.trim()}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+const usable = (material: EpisodeMaterial) => material.stories.filter((s) => storyDepth(s) !== 'none');
+
+function dayFacts(context: ShowContext): string {
+  const { material, language } = context;
+  return [
+    `date: ${material.date} (say it as "${spokenDate(material.date, language)}")`,
+    `stories in today's edition: ${material.stories.length}; usable for the show: ${usable(material).length}`,
+    ...(material.recentEpisodes.length > 0
+      ? [
+          `earlier episodes (a callback is allowed only to these, and only by their title): ${material.recentEpisodes.map((e) => `${e.date} "${e.title}"`).join('; ')}`,
+        ]
+      : ['earlier episodes: none, so no callbacks to past shows']),
+    ...(material.firstEpisode
+      ? [
+          'This is the first episode: say once, lightly, in the opening, that both hosts are AI voices and the digest is AI-written.',
+        ]
+      : []),
+  ].join('\n');
+}
+
+export function producerPrompt(context: ShowContext): string {
+  const { show, bible, shape, material, language } = context;
+  const [a, b] = show.hosts;
+  return [
+    `Role: ${PRODUCER_MARKER} for a daily two-host AI-news podcast in ${language === 'en' ? 'English' : 'Mandarin Chinese'}. Hosts: ${a.name} and ${b.name}.`,
+    'Plan today’s show before anyone writes a line. Think like a producer who has to keep one tired, sharp engineer listening for the whole commute.',
+    '',
+    'The show bible:',
+    bible,
+    '',
+    'Your decisions:',
+    `1. Exactly ${shape.deepStories} deep stories, in running order, chosen only from stories marked "enough material to discuss". Pick for what two engineers could actually talk about: a real tension, a surprising mechanism, a decision someone now has to make. A press release with nothing in it is a poor choice even if its importance score is high.`,
+    `2. Up to ${shape.briefStories} brief mentions from the other usable stories. Leave out anything with nothing worth saying, and anything duplicated.`,
+    '3. For each deep story: the surprising way in, the questions a senior engineer would ask (say honestly which the material cannot answer), at most one term to explain (only if you are sure of its general meaning), and where the second host doubts or pushes back. Vary these: not every story needs an explanation or a disagreement.',
+    '4. A thread connecting stories, only if one really exists: a shared concrete subject or problem a listener would notice unprompted. A shared abstraction ("constraints", "efficiency", "control", everything being "about AI") is not a thread. Leave it empty otherwise, which is the usual case.',
+    '5. The closing strategy (thread, question or takeaway) that today’s material actually supports, with its recap and idea. No motivational lines, no predictions stated as fact.',
+    '',
+    'Use only what the material states. Do not add facts from your own knowledge about these events, companies or products.',
+    language === 'zh' ? '用中文填写计划里的文字内容。' : '',
+    '',
+    `The show is about ${shape.targetMinutes} minutes.`,
+    dayFacts(context),
+    '',
+    'Today’s material:',
+    ...usable(material).map((s) => storyBlock(s, language)),
+  ].join('\n');
+}
+
+function wordBlock(context: ShowContext): string {
+  const { material } = context;
+  if (material.words.length === 0) {
+    return 'Word of the day: none passed the check today. Do not include a "word" segment or any "word" turn.';
+  }
+  return [
+    'Word of the day: pick exactly one of these checked cards, the most useful one, and give it a short "word" segment before the close:',
+    ...material.words.slice(0, 8).map((w) => `- ${w.term} (story ${w.storyId}): ${w.definitionEn} / ${w.glossZh}`),
+  ].join('\n');
+}
+
+export function writerPrompt(
+  context: ShowContext,
+  plan: EpisodePlan,
+  revision?: { script: EpisodeScript; problems: string },
+): string {
+  const { show, bible, shape, material, language } = context;
+  const [a, b] = show.hosts;
+  const perMinute = UNITS_PER_MINUTE[language];
+  const unit = language === 'en' ? 'words' : '个汉字';
+  const total = Math.round(shape.targetMinutes * perMinute);
+  const briefCount = Math.max(plan.brief.length, 1);
+  const deepBudget = Math.round(
+    (total - 0.9 * perMinute - briefCount * 0.3 * perMinute) / Math.max(plan.deep.length, 1),
+  );
+  const chosen = new Set([...plan.deep.map((d) => d.storyId), ...plan.brief.map((d) => d.storyId)]);
+  const deep = new Set(plan.deep.map((d) => d.storyId));
+  const lines = [
+    `Role: ${WRITER_MARKER}. Write today's complete episode as a conversation between ${a.name} (opens the show) and ${b.name}, in ${language === 'en' ? 'spoken English' : 'spoken Mandarin Chinese (中文口语，直接用中文写，不要从英文翻译)'}.`,
+    '',
+    'The show bible (follow it closely):',
+    bible,
+    '',
+    "The producer's plan:",
+    JSON.stringify(plan, null, 1),
+    '',
+    'Length:',
+    `- About ${total} ${unit} spoken in all (${shape.targetMinutes} minutes). Aim within 15% of that; do not pad to reach it and do not stop short.`,
+    `- Opening about ${Math.round(0.4 * perMinute)}, each deep story about ${deepBudget}, each brief item about ${Math.round(0.3 * perMinute)}, the close about ${Math.round(0.5 * perMinute)}.`,
+    '- Length comes from real conversation (questions, doubts, unpacking one fact at a time), never from repeating a fact or from facts that are not in the material.',
+    '',
+    'Output rules:',
+    '- segments in order: one "open", one "story" per deep story (with its storyId), one "brief" if there are brief items, a "word" segment only if instructed below, one "close".',
+    `- speaker is exactly "${a.name}" or "${b.name}".`,
+    '- Every turn has a kind. Every "news" turn has a storyId; so does any turn in the "brief" or "close" segment that is about one story.',
+    '- The "close" segment has at least one "reflect" turn (recap plus the closing strategy), may have the other host answer it, and ends with a "signoff" turn.',
+    '- Segment titles are short chapter names a listener would recognize. The episode title names the lead stories concretely.',
+    '- Say only what the material states. When a host wonders about something the material does not cover, it must sound like their own question, not a fact, and not a claim that nobody has answered it.',
+    '- Do not read summaries aloud. Reshape every fact into something a person would say.',
+    language === 'en'
+      ? '- Write contractions everywhere a speaker would use them (it’s, that’s, I’m, we’re, don’t), with a plain apostrophe.'
+      : '- 全部用说话的方式写：短、直接、带语气词（啊、呢、吧、嘛、诶），但不要每句都带。',
+    '',
+    wordBlock(context),
+    '',
+    dayFacts(context),
+    '',
+    'Material for the stories in the plan:',
+    ...usable(material)
+      .filter((s) => chosen.has(s.storyId))
+      .map((s) => storyBlock(s, language, deep.has(s.storyId))),
+    '',
+    'Then check every plain declarative sentence about the world, in every kind of turn including the opening, reactions and jokes: does the material below state it, or is it a textbook definition? If neither, turn it into an honest question or an audible "if" or "my guess", or cut it. Sentences like "that is where everyone builds", "that will hit a lot of teams", "this usually means trouble", "that is exactly what regulators want" or an added "overnight" are all inventions.',
+    '',
+    'Before you answer, read the draft aloud in your head and fix it: any line a person would not say; two hosts taking neat equal turns; turns that start the same way; a host announcing what the other already knows; a reaction that is empty praise; an ending that moralizes.',
+  ];
+  if (revision) {
+    lines.push(
+      '',
+      'This is a rewrite, and the last chance: a script that fails again is not broadcast. Your previous script is below with the problems a checker found. Fix every problem — delete the offending sentence, or turn it into a plain question; never replace it with a different assertion — and check the rest of the script for the same kind of mistake. Change nothing else that already works. Return the complete script.',
+      '',
+      'Problems:',
+      revision.problems,
+      '',
+      'Previous script:',
+      JSON.stringify(revision.script),
+    );
+  }
+  return lines.join('\n');
+}
+
+export function checkerPrompt(context: ShowContext, script: EpisodeScript): string {
+  const { material, language } = context;
+  let n = 0;
+  const turns = script.segments.flatMap((segment) => [
+    `-- segment: ${segment.kind}${segment.storyId ? ` (story ${segment.storyId})` : ''}, chapter title: ${segment.title}`,
+    ...segment.turns.map((t) => {
+      n++;
+      const id = t.storyId ?? segment.storyId;
+      return `${n}. [${t.kind}${id ? ` story ${id}` : ''}] ${t.speaker}: ${t.text}`;
+    }),
+  ]);
+  const mentioned = new Set(script.segments.flatMap((s) => [s.storyId, ...s.turns.map((t) => t.storyId)]));
+  return [
+    `Role: ${CHECKER_MARKER}. You verify a ${language === 'en' ? 'English' : 'Mandarin'} two-host news podcast script against the only material it was allowed to use. Be strict about facts and fair about conversation.`,
+    '',
+    'Work turn by turn. In "claims", list every statement of fact each turn makes or takes for granted — also those tucked into a reaction, a joke, a rhetorical question or an aside — and give its basis:',
+    '- "material": the material below states it;',
+    '- "general-knowledge": only the plain textbook definition or mechanism of a general term, true regardless of today’s news — never how often, how hard, how long or how people feel about it;',
+    '- "opinion-or-question": it is audibly a question, a conditional ("if..., then I’d..."), a hedged guess ("could be", "my guess") or a judgement of taste ("that’s a neat idea");',
+    '- "unsupported": everything else.',
+    'The test for "opinion-or-question": could a listener come away believing something new about the world? A plain declarative sentence about how things are is a claim even when it sounds like chat or commentary. Facts about what a country, company, market or product is, who uses or buys what, where things are located, what something causes, what usually happens, what someone wants or intends, and when or how suddenly something happened are all "unsupported" unless the material says so.',
+    'Examples (invented topic): "That region is where everyone hosts" — unsupported. "That pulls the rug out from a lot of teams" — unsupported consequence. "They pushed it out overnight" when no timing is given — unsupported. "That’s exactly the loophole regulators want closed" — unsupported motive. "When experts say that, it usually means trouble" — unsupported generalization. "If I had servers there, I’d be nervous" — opinion. "Could just be a paperwork hold, no idea" — opinion.',
+    '',
+    'Report a violation when a turn:',
+    '- states or implies anything about an event, company, product or person that the material does not state (a new number, name, date, cause, motive, outcome, quote, comparison or capability), in any kind of turn, including reactions and questions that assume it;',
+    '- gets a stated fact wrong, swaps who did what, or makes it stronger than the material ("may" becoming "will", one benchmark becoming "all benchmarks");',
+    '- does arithmetic on the numbers or rounds them;',
+    '- links two stated facts with a cause or purpose the material does not state (because, in order to, so that, 因为, 为了, 配合): "happens as" or "时间上赶上" is not "because";',
+    '- offers a comparison point the material does not have ("normally you would get only...", "平时能提升…就不错了");',
+    '- in an "explain" turn, adds anything about this particular event, gives a general definition that is wrong, or guesses what a named thing is from its name;',
+    '- claims that someone, or the report, did not say, did not include, did not answer or declined something;',
+    '- adds precision the material lacks ("on a single query", "today", "overnight", "directly") or widens it ("one benchmark" becoming "every workload");',
+    '- invents a personal experience for a host;',
+    '- in the closing "reflect" turn, adds a fact, tells the listener to buy or adopt something, or states a prediction as fact;',
+    '- talks about "the source", "the summary" or missing text.',
+    'The episode title, description and chapter titles are checked by the same standard: report them as turn 0.',
+    '',
+    'These are allowed and must not be reported:',
+    '- questions, doubts, hypotheticals and opinions that are clearly the host’s own ("I wonder whether...", "if that holds up...", "what I would measure is...");',
+    '- correct general knowledge used to explain a term, with nothing added about the event;',
+    '- plain paraphrase, translation, or a casual restatement that keeps the meaning;',
+    '- naming the outlet, greetings, reactions, transitions, the date, the day of the week and the number of stories;',
+    '- the hosts saying that they are AI voices and that the digest is AI-written (this is true).',
+    '',
+    'Return every violation with its turn number, the offending words and one sentence saying why. Return an empty list when there is none. An opinion or question is not a violation; a general-knowledge assertion dressed up as one is.',
+    '',
+    `Date: ${material.date} (${spokenDate(material.date, language)}). Stories in the edition: ${material.stories.length}.`,
+    ...material.words.map((w) => `Checked vocabulary card: ${w.term}: ${w.definitionEn} / ${w.glossZh}`),
+    '',
+    'Material:',
+    ...material.stories.filter((s) => mentioned.has(s.storyId)).map((s) => storyBlock(s, language)),
+    '',
+    'Script:',
+    `Episode title: ${script.title}`,
+    `Episode description: ${script.description}`,
+    ...turns,
+  ].join('\n');
+}

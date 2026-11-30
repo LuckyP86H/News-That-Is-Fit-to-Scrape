@@ -79,7 +79,7 @@ function masthead(): string {
   return [
     `<a class="skip" href="#main">${bi('Skip to the news', '跳到新闻正文')}</a>`,
     '<header class="mast"><div class="w">',
-    `<a class="brand" href="/">${LOGO}<span><b lang="zh-Hans">${BRAND.zh}</b><small lang="en">${BRAND.en}</small></span></a>`,
+    `<a class="brand" href="/">${LOGO}<span>${BRAND}</span></a>`,
     '<fieldset class="tabs"><legend class="sr">Language · 语言</legend>',
     radio('lang', 'l-en', 'English', true),
     radio('lang', 'l-zh', '中文', false, ' lang="zh-Hans"'),
@@ -119,7 +119,7 @@ function htmlDocument(input: { title: string; date?: string; body: string[]; pla
     '<meta name="color-scheme" content="light dark">',
     '<meta name="theme-color" content="#f4f6fb" media="(prefers-color-scheme: light)">',
     '<meta name="theme-color" content="#0d1224" media="(prefers-color-scheme: dark)">',
-    `<meta name="apple-mobile-web-app-title" content="${BRAND.zh}">`,
+    `<meta name="apple-mobile-web-app-title" content="${BRAND}">`,
     `<title>${escapeHtml(input.title)}</title>`,
     script(SITE_ASSETS.boot.key, false),
     `<link rel="stylesheet" href="/${SITE_ASSETS.css.key}">`,
@@ -198,7 +198,7 @@ export function renderEditionPage(input: PublishedEditionInput): string {
     return `<a rel="${rel}" href="${editionPath(target)}">${bi(`${before}${d.shortEn}${after}`, `${before}${d.shortZh}${after}`)}</a>`;
   };
   return htmlDocument({
-    title: `${BRAND.full} — ${labels.shortEn}${labels.year ? `, ${labels.year}` : ''}`,
+    title: `${BRAND} — ${labels.shortEn}${labels.year ? `, ${labels.year}` : ''}`,
     date,
     player: hasEpisode(input.episodes, date),
     body: [
@@ -303,7 +303,7 @@ export function renderIndexPage(entries: PublishedIndexEntry[], latest?: LatestE
     }
     body.push(missingNote(hero.missingSources));
   } else {
-    body.push(`<div class="eh"><h1>${bi(BRAND.en, BRAND.zh)}</h1></div>`, '<div class="col">');
+    body.push(`<div class="eh"><h1>${BRAND}</h1></div>`, '<div class="col">');
     if (editions.length === 0) {
       body.push(`<p class="empty">${bi('No editions published yet.', '还没有发布任何一期。')}</p>`);
     }
@@ -325,7 +325,7 @@ export function renderIndexPage(entries: PublishedIndexEntry[], latest?: LatestE
   }
   body.push('</div>', '</main>');
   return htmlDocument({
-    title: BRAND.full,
+    title: BRAND,
     player: hero !== undefined && hasEpisode(hero.episodes, hero.date),
     body,
   });

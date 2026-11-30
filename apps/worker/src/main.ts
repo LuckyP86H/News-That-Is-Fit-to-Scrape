@@ -4,9 +4,9 @@ import { AiSdkPlugin } from '@temporalio/vercel-ai-sdk';
 import { NativeConnection, Worker } from '@temporalio/worker';
 import { ollama } from 'ollama-ai-provider-v2';
 import { createActivities, defaultDeps, describeModelChains } from './activities/index.ts';
-import { LLM_TASK_QUEUE, TASK_QUEUE } from './queues.ts';
+import { AUDIO_TASK_QUEUE, LLM_TASK_QUEUE, TASK_QUEUE } from './queues.ts';
 
-export { LLM_TASK_QUEUE, TASK_QUEUE } from './queues.ts';
+export { AUDIO_TASK_QUEUE, LLM_TASK_QUEUE, TASK_QUEUE } from './queues.ts';
 
 // The connection comes from Temporal's profile file, chosen by TEMPORAL_PROFILE (local or cloud).
 const config = loadClientConnectConfig();
@@ -20,6 +20,7 @@ try {
     discardSummary,
     checkHackerNewsArticle,
     checkVocabulary,
+    synthesizeEpisode,
     ...newsroomActivities
   } = createActivities(deps);
   // Step 10: the deep-dive agent's model calls become activities through
@@ -52,7 +53,15 @@ try {
     plugins: [aiSdkPlugin],
     maxConcurrentActivityTaskExecutions: 1,
   });
-  await Promise.all([newsroom.run(), llmWorker.run()]);
+  // Audio worker: podcast synthesis only, one episode at a time.
+  const audioWorker = await Worker.create({
+    connection,
+    namespace: config.namespace ?? 'default',
+    taskQueue: AUDIO_TASK_QUEUE,
+    activities: { synthesizeEpisode },
+    maxConcurrentActivityTaskExecutions: 1,
+  });
+  await Promise.all([newsroom.run(), llmWorker.run(), audioWorker.run()]);
 } finally {
   await connection.close();
 }

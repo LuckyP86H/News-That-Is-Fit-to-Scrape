@@ -140,7 +140,7 @@ You leaned toward two providers. I recommend starting with one and letting the a
 | Deep stories (top 3) | ~2 min each | One host brings the story (facts from the summary). The other asks the listener's question ("wait, why Southeast Asia?"). A short explainer if a term needs one, then a one-line observation, then a transition |
 | In brief | ~1.5 min | The rest of the top 6–8 stories, one or two lines each, alternating hosts |
 | Word of the day | ~30 s | One vocabulary item from the edition (in the Mandarin show, an English term explained in Mandarin) |
-| Closing thought | ~20 s | A brief, uplifting reflection anchored in one of the day's stories |
+| Closing | ~30 s | A one-breath recap, then a thread that connects stories, an open question, or a builder's takeaway |
 | Outro | ~5 s | A fixed sign-off |
 
 The number of deep stories and the target length are config (`PODCAST_DEEP_STORIES=3`, `PODCAST_TARGET_MINUTES=10`). If 10 minutes doesn't fit your commute, it's a one-line change.
@@ -173,10 +173,10 @@ This replaces the phase plan's rule that the script invents nothing. Every turn 
 | Turn type | Allowed | Checked by |
 |---|---|---|
 | `news` | Only facts in that story's stored summary or excerpt | The deterministic guards below, plus a model check against the sources |
-| `explain` | A general definition or background for a term or concept, at most two sentences. No claims about the specific event: no new numbers, dates, names, quotes or outcomes | Guards, plus a model check that it says nothing new about the event |
+| `explain` | A general definition or background for a term or concept, at most two sentences (the code guard allows three counted sentences). No claims about the specific event: no new numbers, dates, names, quotes or outcomes | Guards, plus a model check that it says nothing new about the event |
 | `observe` | An opinion framed as one ("What I like here is…"), with no new facts | Guards, plus the model check |
 | `react` / `transition` | Reactions, and phrases from the fixed library | The library and the guards |
-| `reflect` (closing) | An uplifting thought that names one of the day's stories, with no new facts, no advice and no predictions | Guards, plus the model check |
+| `reflect` (closing) | A one-breath recap, then whichever the day supports: a thread two stories really share, a sharp open question, or one thing a builder could check. No new facts, no adoption advice, no prediction stated as fact, no motivational line (revised 2026-11-29 at the owner's request; replaces the "uplifting thought") | Guards, plus the model check |
 
 **Rules for every turn:**
 - No invented personal experiences: no "I tried it yesterday".
@@ -184,7 +184,7 @@ This replaces the phase plan's rule that the script invents nothing. Every turn 
 - No claims about what a source didn't say ("no answer yet").
 
 **Deterministic guards** (cheap, in code, run before the model check):
-- Every number in a `news`, `explain`, `observe` or `reflect` turn, written as digits or as words, must appear in one of that day's stories, or be episode metadata from the edition record (the date, the story count).
+- Every number in any turn, written as digits or as words, must appear in one of that day's stories, or be episode metadata from the edition record (the date, the story count).
 - The Proposal 1 `sourceMaterialProblems` phrases are rejected.
 - Banned phrases, turn length, and the total length of the episode are checked.
 
@@ -199,7 +199,7 @@ This replaces the phase plan's rule that the script invents nothing. Every turn 
 
 ### 4.5 Pronunciation
 
-- **One lexicon file per language** (`content/podcast/lexicon.yaml`). It maps a term to a respelling for that language, with an optional per-provider override, for example:
+- **One lexicon file per language** (`content/podcast/lexicon.json`). It maps a term to a respelling for that language, with an optional per-provider override, for example:
   - `llama.cpp` → "llama dot C P P";
   - `Hy3D` → "H Y 3D";
   - `Quickwit` read as English inside Mandarin.
@@ -278,7 +278,7 @@ export interface DialogueVoice {
 Configuration lives in the repo, not in code:
 
 ```yaml
-# config/podcast.yaml — non-secret; API keys stay in the secrets file
+# Built as config/podcast.json (same shape). Non-secret; API keys stay in the secrets file
 languages:
   en:
     voice: { adapter: gemini-dialogue, model: gemini-3.8-flash-tts }
@@ -396,7 +396,7 @@ The goal is that a future script writer, or a future coding agent, starts from w
 | Practice | What it is | Here |
 |---|---|---|
 | **Curated "playbooks"** (ACE: Agentic Context Engineering, Stanford and SambaNova, 2025) | Lessons kept as itemized bullets, each added or updated by a reflect-then-curate step, never rewritten wholesale. The paper reports gains of +10.6% on agent tasks, and shows that repeated whole-document rewrites "collapse" accumulated knowledge (18,282 tokens shrank to 122 and accuracy fell) | `content/podcast/lessons.<lang>.md`: bullets with an evidence date and a helpful/harmful count. The script writer reads it daily |
-| **A show bible and a pronunciation lexicon** (standard in production audio) | The personas, register, structure, banned phrases and transitions; and term → pronunciation | `show-bible.<lang>.md` and `lexicon.yaml` (Section 4). Versioned in git; changing them bumps the script version |
+| **A show bible and a pronunciation lexicon** (standard in production audio) | The personas, register, structure, banned phrases and transitions; and term → pronunciation | `show-bible.<lang>.md` and `lexicon.json` (Section 4). Versioned in git; changing them bumps the script version |
 | **Agent Skills** (`SKILL.md`, an open standard donated to the Linux Foundation's Agentic AI Foundation; adopted by Claude Code, Codex, Gemini CLI, GitHub Copilot and others) | Packaged procedures that coding agents load when relevant | `.claude/skills/` in this repo, for example `podcast-audition`, `add-voice-provider` and `debug-episode`. These are for agents that *build* the system, not for the daily writer |
 | **Golden eval sets** | A few frozen inputs with a rubric, re-run before a change | `evals/podcast/`: 5 past editions, run on demand before a bible, prompt or provider change. The rubric is warmth, accuracy and turn length |
 | **Grounded episode memory** | The show remembers what it covered | The `episodes` table; callbacks only when the database confirms them |
@@ -441,6 +441,10 @@ Meanwhile the existing gates run on their own track: tomorrow's second unattende
 ---
 
 **P3 update (2026-11-29):** the reading app in Section 6 is built. On a phone, four headlines (not five or six) fit below the Listen card, and the page is about 80 KB rather than 60 KB because both languages share one page. Results: `plan.md` Section 0.7.
+
+---
+
+**P4 update (2026-11-29):** the podcast pipeline in Sections 4–5 is built with the Gemini dialogue voice for both languages. No language is scheduled until the owner passes the listening audition. Results: `plan.md` Section 0.7.
 
 ---
 

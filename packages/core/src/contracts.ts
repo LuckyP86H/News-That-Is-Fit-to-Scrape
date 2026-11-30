@@ -5,6 +5,7 @@
 // code imports it too, inside Temporal's deterministic sandbox.
 import { defineQuery, defineSignal, defineUpdate } from '@temporalio/workflow';
 import type { EditionStage } from './edition.ts';
+import { type EpisodeOutcome, PODCAST_LANGUAGES, type PodcastLanguage } from './episode.ts';
 import type { DroppedVocabulary } from './vocabulary.ts';
 
 /** How long one hosted model attempt may take before the chain moves to the next model. */
@@ -36,6 +37,12 @@ export interface DailyEditionInput {
   approval?: ApprovalMode;
   /** How long `awaiting-approval` lasts before the timeout rule applies. Default '2 hours'. */
   approvalTimeout?: string;
+  /**
+   * Languages that get a podcast episode after the export, one child workflow
+   * each. Absent or empty: no episodes. A language is listed only once the
+   * owner has passed it at the listening audition.
+   */
+  podcastLanguages?: PodcastLanguage[];
 }
 
 /**
@@ -155,6 +162,12 @@ export interface EditionProgress {
    * 'page-excerpts' patch, and until the fetches start.
    */
   pageExcerpts?: Record<string, number>;
+  /**
+   * One entry per requested podcast language, once the episode children have
+   * been started. 'started' says nothing about how the episode ends: that is in
+   * the child workflow and the `episodes` row. Absent when none were requested.
+   */
+  episodes?: EpisodeOutcome[];
   /** Set once an approve/reject update lands (or the timeout decides). */
   decision?: ApprovalDecision;
   /** The reason passed with a reject update, when one was given. */
@@ -251,6 +264,18 @@ export function validateDailyEditionInput(input: DailyEditionInput): void {
       );
     }
     parseApprovalTimeoutMs(input.approvalTimeout);
+  }
+  if (input.podcastLanguages !== undefined) {
+    const languages: unknown = input.podcastLanguages;
+    if (
+      !Array.isArray(languages) ||
+      languages.some((l) => !(PODCAST_LANGUAGES as readonly unknown[]).includes(l)) ||
+      new Set(languages).size !== languages.length
+    ) {
+      throw new Error(
+        `Invalid podcast languages ${JSON.stringify(languages)} (expected a list of ${PODCAST_LANGUAGES.join(', ')} without repeats)`,
+      );
+    }
   }
 }
 

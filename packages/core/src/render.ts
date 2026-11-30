@@ -82,7 +82,7 @@ export function renderEditionMarkdown(input: {
   stories: RenderedStory[];
   missingSources: string[];
 }): string {
-  const lines = [`# ${BRAND.full} — ${input.date}`, ''];
+  const lines = [`# ${BRAND} — ${input.date}`, ''];
   if (input.stories.length === 0) lines.push('_No stories today. 今天没有新闻。_', '');
   appendStorySections(lines, input.stories);
   appendMissingSources(lines, input.missingSources);
@@ -102,7 +102,7 @@ export function renderEditionMarkdownV2(input: {
   stories: RenderedStory[];
   missingSources: string[];
 }): string {
-  const lines = [`# ${BRAND.full} — ${input.date}`, ''];
+  const lines = [`# ${BRAND} — ${input.date}`, ''];
   if (input.stories.length === 0) {
     lines.push('_No stories today. 今天没有新闻。_', '');
   } else {

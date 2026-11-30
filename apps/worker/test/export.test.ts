@@ -402,6 +402,29 @@ describe('edition:report export line (Step 12 consumer tolerance)', () => {
   });
 });
 
+test('overlapping exports run one after the other, so the later one sees the newer state', async () => {
+  const deps = testDeps();
+  const acts = createActivities(deps);
+  await acts.listSources();
+  seedEdition(deps, 'published');
+  const order: string[] = [];
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const uploader = (name: string): EditionUploader => ({
+    async put({ key }) {
+      if (name === 'first' && key === 'index.html') await gate;
+      if (key === 'index.json') order.push(name);
+    },
+  });
+  const first = acts.exportEdition({ editionDate: '2026-11-22', uploader: uploader('first') });
+  const second = acts.exportEdition({ editionDate: '2026-11-22', uploader: uploader('second') });
+  setTimeout(release, 50);
+  await Promise.all([first, second]);
+  expect(order).toEqual(['first', 'second']);
+});
+
 describe('reading feed safety', () => {
   const story = (text: string) => ({
     storyId: 1,

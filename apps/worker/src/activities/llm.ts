@@ -286,6 +286,12 @@ export function llmActivities(deps: ActivityDeps) {
       const started = Date.now();
       let ok = false;
       let usage: { inputTokens?: number; outputTokens?: number } = {};
+      // The local model can take longer than the heartbeat timeout to load, and
+      // sends nothing until it has. Without this the call is cancelled mid-load,
+      // the next one starts the load again, and the edition stalls (seen on
+      // 2026-11-29: 29 calls in a row, 17 minutes).
+      let partials = 0;
+      const beat = setInterval(() => ctx.heartbeat({ partials }), 5_000);
       try {
         const result = streamText({
           model: deps.model,
@@ -293,7 +299,6 @@ export function llmActivities(deps: ActivityDeps) {
           providerOptions: { ollama: { think: false } },
           abortSignal: ctx.cancellationSignal,
         });
-        let partials = 0;
         for await (const _partial of result.textStream) {
           partials++;
           ctx.heartbeat({ partials });
@@ -319,6 +324,7 @@ export function llmActivities(deps: ActivityDeps) {
           .run();
         return { articleId, verdict, isAi };
       } finally {
+        clearInterval(beat);
         db.insert(schema.llmCalls)
           .values({
             storyId: null,

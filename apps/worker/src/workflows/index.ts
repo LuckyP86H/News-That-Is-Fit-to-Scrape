@@ -7,6 +7,7 @@ import {
   DEFAULT_APPROVAL_TIMEOUT,
   type DroppedVocabulary,
   type EditionProgress,
+  type EpisodeOutcome,
   LLM_ACTIVITY_TIMEOUT_MS,
   type NewsDeskInput,
   type NewsDeskState,
@@ -32,9 +33,12 @@ import {
   patched,
   proxyActivities,
   setHandler,
+  startChild,
+  WorkflowIdReusePolicy,
   workflowInfo,
 } from '@temporalio/workflow';
 import type { Activities } from '../activities/index.ts';
+import { episodeWorkflow } from './episode.ts';
 
 export type { DailyEditionInput, DailyEditionResult } from '@newsroom/core';
 
@@ -236,6 +240,10 @@ function scheduledStartTimeIso(): string | undefined {
  * The rejected path returns before publish, so it never exports and its
  * result carries no exportStatus.
  *
+ * Podcasts: when the input names `podcastLanguages`, one abandoned
+ * `episodeWorkflow` child per language starts after the export, behind
+ * patched('episode'); the result records which children started.
+ *
  * Step 8: two patch gates keep in-flight editions safe across deploys —
  * 'story-workflows' (per-story work moves into child workflows) and
  * 'render-v2' (the edition Markdown gains a contents block). Once no
@@ -279,6 +287,7 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
     droppedStories: [...state.droppedStories],
     ...(state.droppedVocabulary ? { droppedVocabulary: [...state.droppedVocabulary] } : {}),
     ...(state.pageExcerpts ? { pageExcerpts: { ...state.pageExcerpts } } : {}),
+    ...(state.episodes ? { episodes: [...state.episodes] } : {}),
   }));
   const refuseUnlessAwaiting = (action: string): void => {
     if (decision !== undefined) {
@@ -546,10 +555,40 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
     }
   }
 
+  // Podcasts (design Section 5.1): after the export, one child per requested
+  // language. Only runs whose input names languages reach the patch gate, so
+  // every earlier history replays unchanged. The parent waits only for each
+  // child to start: with ABANDON the edition completes while the audio carries
+  // on, and nothing about an episode can fail or delay the text edition.
+  if (input.podcastLanguages?.length && patched('episode')) {
+    const outcomes = await Promise.all(
+      input.podcastLanguages.map(async (language): Promise<EpisodeOutcome> => {
+        try {
+          await startChild(episodeWorkflow, {
+            workflowId: `episode-${editionDate}-${language}`,
+            args: [{ editionDate, language }],
+            parentClosePolicy: ParentClosePolicy.ABANDON,
+            workflowIdReusePolicy: WorkflowIdReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
+          });
+        } catch (err) {
+          if (isCancellation(err)) throw err;
+          // Already running or already made for this date: done.
+          // By name: the SDK's workflow package does not export this class.
+          if (!(err instanceof Error && err.name === 'WorkflowExecutionAlreadyStartedError')) {
+            return { language, status: 'start-failed' };
+          }
+        }
+        return { language, status: 'started' };
+      }),
+    );
+    state.episodes = outcomes;
+  }
+
   return { ...state, stage: 'published', storyCount: rendered.storyCount, exportStatus };
 }
 
 export { type DeepDiveResult, deepDiveWorkflow } from './deep-dive.ts';
+export { type EpisodeWorkflowInput, type EpisodeWorkflowResult, episodeWorkflow } from './episode.ts';
 
 // ---------------------------------------------------------------------------
 // Step 10: the news-desk entity workflow.

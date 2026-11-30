@@ -133,7 +133,7 @@ export function defaultUploader(): EditionUploader {
 
 export function publishActivities(deps: Pick<ActivityDeps, 'db' | 'exportUploader'>) {
   const { db } = deps;
-  return {
+  const activities = {
     /**
      * Exports one published edition to R2. Refuses — non-retryably, with
      * zero uploads — unless the edition row's status is exactly
@@ -270,6 +270,17 @@ export function publishActivities(deps: Pick<ActivityDeps, 'db' | 'exportUploade
         await upload.put(object);
       }
       return { editionDate, keys: objects.map((o) => o.key) };
+    },
+  };
+  // One export at a time in this worker. The two language episodes finish
+  // independently and each re-exports the day's page; run together, the one that
+  // read the database first could upload last and drop the other's player.
+  let last: Promise<unknown> = Promise.resolve();
+  return {
+    exportEdition(input: Parameters<typeof activities.exportEdition>[0]) {
+      const run = last.then(() => activities.exportEdition(input));
+      last = run.catch(() => {});
+      return run;
     },
   };
 }
