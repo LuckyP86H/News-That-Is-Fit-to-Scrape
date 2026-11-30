@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** Bump when the summarization prompt changes: summaries are keyed on (story, prompt version). */
-export const PROMPT_VERSION = 'v3';
+export const PROMPT_VERSION = 'v4';
 
 /** The one topic each story is filed under; readers filter by it. */
 export const STORY_CATEGORIES = [

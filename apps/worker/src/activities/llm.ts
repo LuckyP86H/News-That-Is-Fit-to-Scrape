@@ -12,6 +12,7 @@ import {
   VocabularyCheck,
   type VocabularyItem,
   vocabularyRuleProblem,
+  withNamesRestored,
 } from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
 import { Context } from '@temporalio/activity';
@@ -46,7 +47,7 @@ function limitToTitle(summary: StorySummary): StorySummary {
 
 const AUDIENCE_PATH = new URL('../../../../content/editorial/audience.md', import.meta.url);
 
-/** The summary writer's brief (prompt v3). Exported for the offline evaluation. */
+/** The summary writer's brief (prompt v4). Exported for the offline evaluation. */
 export function buildPrompt(articles: ArticleExcerpt[], audience: string, feedback?: string): string {
   const titleOnly = isTitleOnly(articles);
   const parts = [
@@ -65,7 +66,9 @@ export function buildPrompt(articles: ArticleExcerpt[], audience: string, feedba
     '- summary: 1 to 3 short sentences. Open with the news itself. Then give the most telling concrete detail the sources contain (a number, a mechanism, a limit, who is affected). Do not repeat the headline.',
     '- why: one sentence on the practical consequence, following from the stated facts. State the consequence itself: do not open with "Engineers", "Developers", "工程师" or "开发者", and do not tell the reader what they "can" do. Leave it empty rather than write something generic. Never "this highlights", "this underscores", "this could revolutionize" or the like.',
     '- Cut filler. No "according to the source", no mention of sources, excerpts or missing details. Name a publication only when the claim is its own reporting.',
-    '- The Chinese is written natively, the way a good Chinese tech editor would write it, not translated from your English. Keep brand and product names in English unless there is an established Chinese name (英伟达, 腾讯).',
+    '- The Chinese is written natively, the way a good Chinese tech editor would write it, not translated from your English.',
+    "- Names in the Chinese keep their original spelling: models, products, projects, benchmarks and people (Claude, never 克劳德; Gemini, never 杰米尼). Use a Chinese company name only when it is the company's own or the everyday one (腾讯, 英伟达, 谷歌).",
+    '- A technical term with no standard Chinese equivalent stays in English. If this reader needs help with it, add the Chinese meaning in parentheses after it, once: speculative decoding（推测解码）.',
     '- vocabulary: 0 to 3 terms this reader may NOT know and needs for this story. Define the term as used here, in at most 20 words. If a name is not explained by the sources, do not make a card for it. Zero cards is a good answer.',
     '- importance: 5 only for news most of the industry will talk about; most stories are 2 or 3.',
   ];
@@ -255,7 +258,7 @@ export function llmActivities(deps: ActivityDeps) {
         storyId,
       });
       const limited = isTitleOnly(articles) ? limitToTitle(object) : object;
-      const summary = { ...limited, vocabulary: limited.vocabulary.slice(0, MAX_VOCABULARY_CARDS) };
+      const summary = withNamesRestored({ ...limited, vocabulary: limited.vocabulary.slice(0, MAX_VOCABULARY_CARDS) });
       db.insert(schema.summaries)
         .values({ storyId, promptVersion, model: modelName, ...summary })
         .onConflictDoNothing()
