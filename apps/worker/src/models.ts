@@ -2,6 +2,7 @@
 // 'script'), not a vendor: each role is an ordered list of models from
 // config/newsroom.json, tried in turn. Adding or swapping a provider changes
 // this file and the config, never the activities.
+import { createDeepSeek } from '@ai-sdk/deepseek';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { HOSTED_MODEL_TIMEOUT_MS } from '@newsroom/core';
 import { type Db, schema } from '@newsroom/core/db';
@@ -12,9 +13,25 @@ import type { z } from 'zod';
 
 type ProviderOptions = NonNullable<Parameters<typeof streamText>[0]['providerOptions']>;
 
+/** How hard a hosted model thinks before answering; each provider maps it to its own option. */
+export type ThinkingLevel = 'minimal' | 'low' | 'medium' | 'high';
+
+/** The provider-specific options for one thinking level. Local models never think here. */
+export function thinkingOptions(provider: string, level: ThinkingLevel): ProviderOptions | undefined {
+  if (provider === 'google') return { google: { thinkingConfig: { thinkingLevel: level } } };
+  if (provider === 'deepseek') {
+    // DeepSeek has no "minimal" or "medium": off, low or high.
+    if (level === 'minimal') return { deepseek: { thinking: { type: 'disabled' } } };
+    return { deepseek: { thinking: { type: 'enabled' }, reasoningEffort: level === 'high' ? 'high' : 'low' } };
+  }
+  return undefined;
+}
+
 export interface ModelChoice {
   /** Recorded in `llm_calls` and on what the model wrote. */
   name: string;
+  /** The spec's provider (`google`, `deepseek`, `ollama`); unset for test models. */
+  provider?: string;
   model: LanguageModel;
   providerOptions?: ProviderOptions;
   /** Longest one attempt may run before the next model is tried. Unset: the activity's own timeout. */
@@ -24,8 +41,8 @@ export interface ModelChoice {
 const HEARTBEAT_EVERY_MS = 5_000;
 
 /**
- * Turns `provider:model` specs into model choices. A hosted spec whose key is
- * missing is left out, so a machine without the key runs on the local model.
+ * Turns `provider:model` specs into model choices. A hosted spec whose key
+ * (GOOGLE_GENERATIVE_AI_API_KEY or DEEPSEEK_API_KEY) is missing is left out, so a machine without the key runs on the local model.
  */
 export function modelChain(specs: readonly string[], env: NodeJS.ProcessEnv = process.env): ModelChoice[] {
   const chain: ModelChoice[] = [];
@@ -34,18 +51,19 @@ export function modelChain(specs: readonly string[], env: NodeJS.ProcessEnv = pr
     const provider = spec.slice(0, split);
     const id = spec.slice(split + 1);
     if (provider === 'ollama') {
-      chain.push({ name: id, model: ollama(id), providerOptions: { ollama: { think: false } } });
-    } else if (provider === 'google') {
-      const apiKey = env.GOOGLE_GENERATIVE_AI_API_KEY;
+      chain.push({ name: id, provider, model: ollama(id), providerOptions: { ollama: { think: false } } });
+    } else if (provider === 'google' || provider === 'deepseek') {
+      const apiKey = provider === 'google' ? env.GOOGLE_GENERATIVE_AI_API_KEY : env.DEEPSEEK_API_KEY;
       if (!apiKey) continue;
       chain.push({
         name: id,
-        model: createGoogleGenerativeAI({ apiKey })(id),
-        providerOptions: { google: { thinkingConfig: { thinkingLevel: 'low' } } },
+        provider,
+        model: provider === 'google' ? createGoogleGenerativeAI({ apiKey })(id) : createDeepSeek({ apiKey })(id),
+        providerOptions: thinkingOptions(provider, 'low'),
         timeoutMs: HOSTED_MODEL_TIMEOUT_MS,
       });
     } else {
-      throw new Error(`Unknown model provider in "${spec}" (expected ollama: or google:)`);
+      throw new Error(`Unknown model provider in "${spec}" (expected ollama:, google: or deepseek:)`);
     }
   }
   return chain;

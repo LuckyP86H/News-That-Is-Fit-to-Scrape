@@ -1,7 +1,7 @@
 {
   "show": { "targetMinutes": 9, "deepStories": 3, "briefStories": 4 },
   "scriptThinking": "medium",
-  "checkerModel": "gemini-3.8-flash",
+  "checkerModel": "deepseek-flash",
   "languages": {
     "en": {
       "enabled": true,

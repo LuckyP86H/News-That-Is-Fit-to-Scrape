@@ -15,7 +15,7 @@ import {
 } from '@newsroom/core';
 import type { Db } from '@newsroom/core/db';
 import { type ActivityDeps, chainFor } from '../activities/deps.ts';
-import { generateStructured, type ModelChoice } from '../models.ts';
+import { generateStructured, type ModelChoice, thinkingOptions } from '../models.ts';
 import { loadShowBible, type PodcastConfig } from './config.ts';
 import { loadEpisodeMaterial } from './material.ts';
 import { checkerPrompt, PODCAST_PROMPT_VERSION, producerPrompt, type ShowContext, writerPrompt } from './prompts.ts';
@@ -59,15 +59,12 @@ export function showContext(db: Db, config: PodcastConfig, date: string, languag
 
 /** The script chain with a longer limit and the configured thinking level. */
 function scriptChain(deps: ActivityDeps, config: PodcastConfig): ModelChoice[] {
-  return chainFor(deps, 'script').map((choice) =>
-    choice.providerOptions?.google
-      ? {
-          ...choice,
-          timeoutMs: SCRIPT_TIMEOUT_MS,
-          providerOptions: { google: { thinkingConfig: { thinkingLevel: config.scriptThinking } } },
-        }
-      : { ...choice, ...(choice.timeoutMs ? { timeoutMs: SCRIPT_TIMEOUT_MS } : {}) },
-  );
+  return chainFor(deps, 'script').map((choice) => {
+    const thinking = choice.provider ? thinkingOptions(choice.provider, config.scriptThinking) : undefined;
+    return thinking
+      ? { ...choice, timeoutMs: SCRIPT_TIMEOUT_MS, providerOptions: thinking }
+      : { ...choice, ...(choice.timeoutMs ? { timeoutMs: SCRIPT_TIMEOUT_MS } : {}) };
+  });
 }
 
 /** The checker chain, the preferred model first, each hosted attempt given time for a whole script. */

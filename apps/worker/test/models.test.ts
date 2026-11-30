@@ -6,7 +6,7 @@ import { describe, expect, test } from 'vitest';
 import { z } from 'zod';
 import { chainFor, describeModelChains } from '../src/activities/deps.ts';
 import { loadNewsroomConfig } from '../src/config.ts';
-import { generateStructured, type ModelChoice, modelChain } from '../src/models.ts';
+import { generateStructured, type ModelChoice, modelChain, thinkingOptions } from '../src/models.ts';
 import { mockModel, testDeps } from './helpers.ts';
 
 const Answer = z.object({ answer: z.string() });
@@ -108,6 +108,28 @@ describe('the model chain', () => {
     expect(chainFor(deps, 'script').map((c) => c.name)).toEqual([deps.modelName]);
   });
 
+  test('a deepseek spec joins the chain only with its own key, and thinking maps per provider', () => {
+    const specs = ['deepseek:deepseek-flash', 'google:gemini-3.8-flash', 'ollama:local-model'];
+    expect(modelChain(specs, { GOOGLE_GENERATIVE_AI_API_KEY: 'g' }).map((c) => c.name)).toEqual([
+      'gemini-3.8-flash',
+      'local-model',
+    ]);
+    const chain = modelChain(specs, { DEEPSEEK_API_KEY: 'd' });
+    expect(chain.map((c) => [c.name, c.provider])).toEqual([
+      ['deepseek-flash', 'deepseek'],
+      ['local-model', 'ollama'],
+    ]);
+    expect(chain[0]?.timeoutMs).toBe(HOSTED_MODEL_TIMEOUT_MS);
+
+    expect(thinkingOptions('deepseek', 'minimal')).toEqual({ deepseek: { thinking: { type: 'disabled' } } });
+    expect(thinkingOptions('deepseek', 'medium')).toEqual({
+      deepseek: { thinking: { type: 'enabled' }, reasoningEffort: 'low' },
+    });
+    expect(thinkingOptions('google', 'medium')).toEqual({ google: { thinkingConfig: { thinkingLevel: 'medium' } } });
+    expect(thinkingOptions('ollama', 'high')).toBeUndefined();
+    expect(() => modelChain(['openai:gpt'], {})).toThrow(/deepseek:/);
+  });
+
   test('the startup line names models and never a key', () => {
     const env = { GOOGLE_GENERATIVE_AI_API_KEY: 'not-a-real-key' };
     const deps = testDeps({ models: { writer: modelChain(['google:hosted-model', 'ollama:local-model'], env) } });
@@ -121,7 +143,7 @@ describe('the model chain', () => {
 
   test('every configured chain fits inside one activity attempt', () => {
     for (const [role, specs] of Object.entries(loadNewsroomConfig().models)) {
-      const hosted = specs.filter((s) => s.startsWith('google:')).length;
+      const hosted = specs.filter((s) => !s.startsWith('ollama:')).length;
       // A hosted-only chain still ends on the local model when it has no key,
       // but then none of the hosted timeouts are spent.
       const worst = hosted * HOSTED_MODEL_TIMEOUT_MS + LOCAL_MODEL_BUDGET_MS;

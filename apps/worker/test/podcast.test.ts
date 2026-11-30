@@ -461,7 +461,8 @@ describe('pure rules', () => {
 
 test('the configured script checker is a model the checker chain actually contains', () => {
   const preferred = loadPodcastConfig().checkerModel;
-  expect(loadNewsroomConfig().models.checker).toContain(`google:${preferred}`);
+  const { checker, scriptChecker = checker } = loadNewsroomConfig().models;
+  expect(scriptChecker.some((spec) => spec.endsWith(`:${preferred}`))).toBe(true);
 });
 
 describe('Mandarin guards', () => {
