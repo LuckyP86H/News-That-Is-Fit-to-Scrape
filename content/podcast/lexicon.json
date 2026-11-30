@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "en": {
+    "llama.cpp": "llama dot C P P",
+    "Hy3D": "H Y 3D",
+    "ClickBench": "Click Bench",
+    "QbitAI": "Q-bit A I",
+    "LingBot-Map": "Ling Bot Map"
+  },
+  "zh": {
+    "llama.cpp": "llama C P P",
+    "Hy3D": "H Y 3D"
+  }
+}

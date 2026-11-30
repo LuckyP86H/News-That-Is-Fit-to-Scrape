@@ -90,6 +90,8 @@ export interface EpisodeMeta {
   publishedAt: string;
   chapters: EpisodeChapter[];
   transcript: TranscriptLine[];
+  /** How transcript line starts were found: apportioned inside each chapter by text length. */
+  transcriptTiming?: 'estimated';
 }
 
 export const episodeJsonKey = (date: string, language: PodcastLanguage): string => `episodes/${date}-${language}.json`;

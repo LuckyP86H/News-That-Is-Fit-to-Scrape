@@ -1,0 +1,157 @@
+// The script side of an episode: plan, write, check. The model calls go through
+// the configured chains; everything decided in code is decided here.
+import { createHash } from 'node:crypto';
+import {
+  EpisodePlan,
+  type EpisodeScript,
+  type PodcastLanguage,
+  ScriptDraft,
+  ScriptVerdict,
+  scriptFromDraft,
+  scriptProblems,
+  showShape,
+  storyDepth,
+  verdictProblems,
+} from '@newsroom/core';
+import type { Db } from '@newsroom/core/db';
+import { type ActivityDeps, chainFor } from '../activities/deps.ts';
+import { generateStructured, type ModelChoice } from '../models.ts';
+import { loadShowBible, type PodcastConfig } from './config.ts';
+import { loadEpisodeMaterial } from './material.ts';
+import { checkerPrompt, PODCAST_PROMPT_VERSION, producerPrompt, type ShowContext, writerPrompt } from './prompts.ts';
+
+/** A whole script takes a hosted model well over the usual per-attempt limit. */
+const SCRIPT_TIMEOUT_MS = 4 * 60_000;
+
+/**
+ * Names a stored script by what it was written from: the prompts, the show
+ * bible, the day's stories and words, and the settings that shape the writing
+ * and its check. A change to any of them gets a new script instead of reusing
+ * one that no longer matches. Which earlier episodes exist is left out, so that
+ * publishing an older day does not rewrite a newer one.
+ */
+export function scriptVersionFor(config: PodcastConfig, context: ShowContext, bibleVersion: string): string {
+  const inputs = {
+    date: context.material.date,
+    stories: context.material.stories,
+    words: context.material.words,
+    shape: context.shape,
+    show: config.show,
+    hosts: context.show.hosts.map((h) => h.name),
+    scriptThinking: config.scriptThinking,
+    checkerModel: config.checkerModel ?? null,
+  };
+  const digest = createHash('sha256').update(JSON.stringify(inputs)).digest('hex').slice(0, 12);
+  return `${PODCAST_PROMPT_VERSION}-b${bibleVersion}-${digest}`;
+}
+
+export function showContext(db: Db, config: PodcastConfig, date: string, language: PodcastLanguage): ShowContext {
+  const bible = loadShowBible(language);
+  const material = loadEpisodeMaterial(db, date, language);
+  return {
+    language,
+    show: config.languages[language],
+    bible: bible.text,
+    material,
+    shape: showShape(material.stories, config.show),
+  };
+}
+
+/** The script chain with a longer limit and the configured thinking level. */
+function scriptChain(deps: ActivityDeps, config: PodcastConfig): ModelChoice[] {
+  return chainFor(deps, 'script').map((choice) =>
+    choice.providerOptions?.google
+      ? {
+          ...choice,
+          timeoutMs: SCRIPT_TIMEOUT_MS,
+          providerOptions: { google: { thinkingConfig: { thinkingLevel: config.scriptThinking } } },
+        }
+      : { ...choice, ...(choice.timeoutMs ? { timeoutMs: SCRIPT_TIMEOUT_MS } : {}) },
+  );
+}
+
+/** The checker chain, the preferred model first, each hosted attempt given time for a whole script. */
+function checkChain(deps: ActivityDeps, config: PodcastConfig): ModelChoice[] {
+  const rank = (choice: ModelChoice) => (choice.name === config.checkerModel ? 0 : 1);
+  return [...chainFor(deps, 'checker')]
+    .sort((a, b) => rank(a) - rank(b))
+    .map((choice) => (choice.timeoutMs ? { ...choice, timeoutMs: SCRIPT_TIMEOUT_MS } : choice));
+}
+
+/**
+ * Keeps the plan inside what today's material allows: only usable stories, deep
+ * ones only with article text, no repeats, no more than the day's shape.
+ */
+export function tidyPlan(plan: EpisodePlan, context: ShowContext): EpisodePlan {
+  const depth = new Map(context.material.stories.map((s) => [s.storyId, storyDepth(s)] as const));
+  const used = new Set<number>();
+  const take = <T extends { storyId: number }>(items: T[], max: number, ok: (id: number) => boolean): T[] =>
+    items
+      .filter((item) => {
+        if (used.has(item.storyId) || !ok(item.storyId)) return false;
+        used.add(item.storyId);
+        return true;
+      })
+      .slice(0, max);
+  const deep = take(plan.deep, context.shape.deepStories, (id) => depth.get(id) === 'full');
+  const brief = take(plan.brief, context.shape.briefStories, (id) => (depth.get(id) ?? 'none') !== 'none');
+  return { ...plan, deep, brief };
+}
+
+export async function planEpisode(deps: ActivityDeps, config: PodcastConfig, context: ShowContext) {
+  const { object, modelName } = await generateStructured({
+    db: deps.db,
+    chain: scriptChain(deps, config),
+    schema: EpisodePlan,
+    prompt: producerPrompt(context),
+    purpose: 'episode-plan',
+  });
+  return { plan: tidyPlan(object, context), modelName };
+}
+
+export async function writeScript(
+  deps: ActivityDeps,
+  config: PodcastConfig,
+  context: ShowContext,
+  plan: EpisodePlan,
+  revision?: { script: EpisodeScript; problems: string },
+) {
+  const { object, modelName } = await generateStructured({
+    db: deps.db,
+    chain: scriptChain(deps, config),
+    schema: ScriptDraft,
+    prompt: writerPrompt(context, plan, revision),
+    purpose: revision ? 'episode-rewrite' : 'episode-script',
+  });
+  return { script: scriptFromDraft(object, context.language, context.material.date), modelName };
+}
+
+/**
+ * The check: the deterministic guards and the strict model check against the
+ * sources. Both always run, so the one rewrite gets every finding at once.
+ */
+export async function checkScript(
+  deps: ActivityDeps,
+  config: PodcastConfig,
+  context: ShowContext,
+  script: EpisodeScript,
+  plannedDeep: readonly number[],
+): Promise<string[]> {
+  const problems = scriptProblems(script, {
+    language: context.language,
+    date: context.material.date,
+    hosts: context.show.hosts.map((h) => h.name),
+    material: context.material,
+    shape: context.shape,
+    plannedDeep,
+  });
+  const { object } = await generateStructured({
+    db: deps.db,
+    chain: checkChain(deps, config),
+    schema: ScriptVerdict,
+    prompt: checkerPrompt(context, script),
+    purpose: 'episode-check',
+    temperature: 0,
+  });
+  return [...problems, ...verdictProblems(object)];
+}
