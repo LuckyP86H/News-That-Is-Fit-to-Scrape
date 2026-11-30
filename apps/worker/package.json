@@ -9,6 +9,7 @@
     "edition:report": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/edition-report.ts",
     "export:edition": "node src/export-edition.ts",
     "eval:news": "node scripts/eval-news.ts",
+    "podcast:backfill": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/podcast-backfill.ts",
     "podcast:make": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/podcast-make.ts",
     "kill-test": "node scripts/kill-test.ts",
     "typecheck": "tsc --noEmit"

@@ -2,7 +2,7 @@ import { DATA_DIR, openDb } from '@newsroom/core/db';
 import { ollama } from 'ollama-ai-provider-v2';
 import { loadNewsroomConfig, loadSecrets } from '../config.ts';
 import { modelChain } from '../models.ts';
-import type { ActivityDeps } from './deps.ts';
+import { type ActivityDeps, roleSpecs } from './deps.ts';
 import { editionActivities } from './editions.ts';
 import { feedActivities } from './feeds.ts';
 import { llmActivities } from './llm.ts';
@@ -36,23 +36,13 @@ export type Activities = ReturnType<typeof createActivities>;
 export function defaultDeps(overrides: Partial<ActivityDeps> = {}): ActivityDeps {
   const modelName = process.env.NEWSROOM_MODEL ?? 'newsroom-qwen';
   loadSecrets();
-  // NEWSROOM_LOCAL_ONLY=1 keeps every model call on this machine.
-  const localOnly = process.env.NEWSROOM_LOCAL_ONLY === '1';
-  const { models } = loadNewsroomConfig();
-  const chain = (specs: string[]) => modelChain(localOnly ? specs.filter((s) => s.startsWith('ollama:')) : specs);
+  const specs = roleSpecs(loadNewsroomConfig().models, process.env);
   return {
     // Only open the real database when the caller didn't supply one (tests always do).
     db: overrides.db ?? openDb(),
     model: overrides.model ?? ollama(modelName),
     modelName,
-    models: localOnly
-      ? undefined
-      : {
-          writer: chain(models.writer),
-          checker: chain(models.checker),
-          vocabulary: chain(models.vocabulary),
-          script: chain(models.script),
-        },
+    models: specs && Object.fromEntries(Object.entries(specs).map(([role, list]) => [role, modelChain(list)] as const)),
     fetch: globalThis.fetch,
     now: () => new Date(),
     dataDir: DATA_DIR,

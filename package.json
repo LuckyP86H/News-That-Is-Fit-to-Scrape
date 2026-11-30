@@ -18,6 +18,7 @@
     "export:edition": "pnpm --filter @newsroom/worker export:edition",
     "eval:news": "pnpm --filter @newsroom/worker eval:news",
     "preview:site": "node apps/site/scripts/preview.ts",
+    "podcast:backfill": "pnpm --filter @newsroom/worker podcast:backfill",
     "podcast:make": "pnpm --filter @newsroom/worker podcast:make",
     "site:smoke": "pnpm --filter @newsroom/site smoke",
     "gifs": "sh scripts/gifs/record.sh",

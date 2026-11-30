@@ -228,6 +228,17 @@ describe.skipIf(!hasFfmpeg)('synthesis and export (fake voice)', () => {
     expect(feed).toContain(`__SITE_ORIGIN__/pub/__LISTENER_TOKEN__/${audioKey}`);
     expect(feed).toMatch(/<itunes:block>\s*[Yy]es\s*<\/itunes:block>/);
 
+    // The same audio made for an edition several days old is dated by the edition.
+    const publishedAt = async (editionPublishedAt: string) => {
+      deps.db.delete(schema.episodes).run();
+      deps.db.update(schema.editions).set({ publishedAt: editionPublishedAt }).run();
+      await new MockActivityEnvironment().run(acts.exportEpisode, ref);
+      return deps.db.select().from(schema.episodes).get()?.meta?.publishedAt;
+    };
+    const hoursBefore = (hours: number) => new Date(NOW.getTime() - hours * 3_600_000).toISOString();
+    expect(await publishedAt(hoursBefore(2))).toBe(NOW.toISOString());
+    expect(await publishedAt(hoursBefore(72))).toBe(hoursBefore(72));
+
     await acts.exportEdition({ editionDate: DATE });
     const page = uploader.puts.findLast((p) => p.key === `editions/${DATE}/index.html`)?.body ?? '';
     expect(page).toContain(audioKey);
@@ -404,6 +415,13 @@ describe('feed and word safety carried from the reading app', () => {
     const words = () => loadEpisodeMaterial(deps.db, DATE, 'en').words;
 
     expect(words()).toEqual([{ storyId: story.id, ...card }]);
+    // A summary that says there was nothing to summarize is not a story of the show.
+    const stories = () => loadEpisodeMaterial(deps.db, DATE, 'en').stories.length;
+    const before = stories();
+    const headlineEn = deps.db.select().from(schema.summaries).get()?.headlineEn ?? '';
+    deps.db.update(schema.summaries).set({ headlineEn: 'No news content available to summarize.' }).run();
+    expect(stories()).toBe(before - 1);
+    deps.db.update(schema.summaries).set({ headlineEn }).run();
     // A summary from before the check shows its cards but offers no word.
     deps.db.update(schema.summaries).set({ vocabularyState: 'legacy' }).run();
     expect(words()).toEqual([]);

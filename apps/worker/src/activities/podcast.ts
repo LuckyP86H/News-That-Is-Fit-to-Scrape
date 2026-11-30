@@ -92,6 +92,8 @@ export interface SynthesisProgress {
 }
 
 const HEARTBEAT_EVERY_MS = 10_000;
+/** An episode made this long after its edition is a backfill. */
+const LATE_AFTER_MS = 24 * 60 * 60_000;
 /** Rate limits shorter than this are waited out inside the attempt. */
 const INLINE_WAIT_MAX_MS = 90_000;
 const INLINE_WAITS_PER_SEGMENT = 3;
@@ -200,6 +202,18 @@ export function podcastActivities(deps: ActivityDeps) {
         `Edition ${editionDate} is not published (status: ${edition?.status ?? 'no edition row'}); no episode is made`,
       );
     }
+  };
+
+  /**
+   * When a new episode counts as published: now, or for an edition more than a
+   * day old (a backfill) the edition's own publication time, so podcast apps
+   * list it with its day and not as today's news.
+   */
+  const publicationTime = (editionDate: string): string => {
+    const now = deps.now();
+    const edition = db.select().from(schema.editions).where(eq(schema.editions.date, editionDate)).get();
+    const published = edition?.publishedAt;
+    return published && now.getTime() - Date.parse(published) > LATE_AFTER_MS ? published : now.toISOString();
   };
 
   const scriptKey = ({ editionDate, language, scriptVersion }: ScriptRef) =>
@@ -559,7 +573,7 @@ export function podcastActivities(deps: ActivityDeps) {
         bytes: mp3.length,
         durationSeconds: manifest.durationSeconds,
         // Unchanged audio keeps its publication time, so podcast apps see no change.
-        publishedAt: held?.audioKey === audioKey ? held.publishedAt : deps.now().toISOString(),
+        publishedAt: held?.audioKey === audioKey ? held.publishedAt : publicationTime(editionDate),
         chapters: manifest.chapters,
         transcript: manifest.transcript,
         transcriptTiming: 'estimated',

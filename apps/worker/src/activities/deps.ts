@@ -6,6 +6,25 @@ import type { PodcastConfig } from '../podcast/config.ts';
 import type { DialogueVoice } from '../voice/port.ts';
 import type { EditionUploader } from './publish.ts';
 
+/** `scriptChecker` is set only when podcast scripts are checked by other models than summaries. */
+export type ModelRole = 'writer' | 'checker' | 'vocabulary' | 'script' | 'scriptChecker';
+
+/**
+ * Which model specs each role gets. NEWSROOM_LOCAL_ONLY=1 keeps every language
+ * model call on this machine, so no role is set and all use the local model;
+ * adding NEWSROOM_HOSTED_PODCAST=1 lets only podcast scripts be written and
+ * checked by the configured hosted models. Speech synthesis is not a language
+ * model call and always uses the voice's provider.
+ */
+export function roleSpecs(
+  models: Record<'writer' | 'checker' | 'vocabulary' | 'script', string[]>,
+  env: NodeJS.ProcessEnv,
+): Partial<Record<ModelRole, string[]>> | undefined {
+  if (env.NEWSROOM_LOCAL_ONLY !== '1') return models;
+  if (env.NEWSROOM_HOSTED_PODCAST !== '1') return undefined;
+  return { script: models.script, scriptChecker: models.checker };
+}
+
 /** Everything activities touch in the outside world, injected so tests can replace it. */
 export interface ActivityDeps {
   db: Db;
@@ -16,7 +35,7 @@ export interface ActivityDeps {
    * Model chains by role (config/newsroom.json in production). A role left
    * unset uses `model` alone, which is how tests supply one mock for all.
    */
-  models?: Partial<Record<'writer' | 'checker' | 'vocabulary' | 'script', ModelChoice[]>>;
+  models?: Partial<Record<ModelRole, ModelChoice[]>>;
   fetch: typeof fetch;
   now: () => Date;
   /** Root for generated files: <dataDir>/editions and <dataDir>/published. */
@@ -58,7 +77,7 @@ export interface ActivityDeps {
  * The model chain for one role. A role with no usable model, whether unset or
  * emptied because its hosted models have no API key, uses the local model.
  */
-export function chainFor(deps: ActivityDeps, role: keyof NonNullable<ActivityDeps['models']>): ModelChoice[] {
+export function chainFor(deps: ActivityDeps, role: ModelRole): ModelChoice[] {
   const chain = deps.models?.[role];
   if (chain && chain.length > 0) return chain;
   return [{ name: deps.modelName, model: deps.model, providerOptions: { ollama: { think: false } } }];
@@ -66,7 +85,8 @@ export function chainFor(deps: ActivityDeps, role: keyof NonNullable<ActivityDep
 
 /** One line naming each role's models in the order tried. Names only, never keys. */
 export function describeModelChains(deps: ActivityDeps): string {
-  return (['writer', 'checker', 'vocabulary', 'script'] as const)
+  return (['writer', 'checker', 'vocabulary', 'script', 'scriptChecker'] as const)
+    .filter((role) => role !== 'scriptChecker' || deps.models?.scriptChecker)
     .map(
       (role) =>
         `${role}=${chainFor(deps, role)

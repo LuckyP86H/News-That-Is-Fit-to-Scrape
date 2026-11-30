@@ -105,6 +105,20 @@ node apps/worker/scripts/podcast-listen.ts <episode.mp3> <episodes/date-lang.jso
 
 Mandarin is switched off (`languages.zh.enabled` in `config/podcast.json`), so no episode is made in it, scheduled or by hand. To audition it, point the worker at a copy of that file with `enabled` set to `true` (`NEWSROOM_PODCAST_CONFIG=<copy>`). `apps/worker/scripts/podcast-script.ts` writes a Mandarin script as text without that.
 
+Backfill the editions that have no episode (a dry run unless `--make` is given; it stops at the first failure):
+
+```sh
+pnpm podcast:backfill --language en             # what is missing, and the estimated speech cost
+pnpm podcast:backfill --language en --limit 1 --make
+```
+
+An episode made more than a day after its edition is dated by the edition in the podcast feed.
+
+Model and cost settings, in the secrets file:
+
+- `NEWSROOM_LOCAL_ONLY=1` keeps language-model calls on the Mac. Add `NEWSROOM_HOSTED_PODCAST=1` to let only podcast scripts be written and checked by the hosted models. Speech always goes to its provider.
+- `config/podcast.json` holds list prices (Google's, as announced from 2027-01-01, which are higher than today's), so the monthly cap counts them even on a free-tier key, which is not actually charged. Script writing is not counted.
+
 After you have listened and approve a language, switch it on in `config/podcast.json` and schedule it:
 
 ```sh
