@@ -49,12 +49,14 @@ function options() {
 }
 
 const { language, from, to, limit, make } = options();
+if (from && to && from > to) fail('--from must not be after --to');
 const config = loadPodcastConfig();
 const enabled = PODCAST_LANGUAGES.filter((l) => config.languages[l].enabled);
 if (language !== undefined && !(enabled as string[]).includes(language)) {
   fail(`--language must be a switched-on language (${enabled.join(', ') || 'none'}; config/podcast.json)`);
 }
 const languages = language === undefined ? enabled : [language as PodcastLanguage];
+if (languages.length === 0) fail('No podcast language is switched on (config/podcast.json)');
 
 const db = openDb();
 const missing = missingEpisodes({
