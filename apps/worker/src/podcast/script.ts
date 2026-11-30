@@ -73,7 +73,7 @@ function scriptChain(deps: ActivityDeps, config: PodcastConfig): ModelChoice[] {
 /** The checker chain, the preferred model first, each hosted attempt given time for a whole script. */
 function checkChain(deps: ActivityDeps, config: PodcastConfig): ModelChoice[] {
   const rank = (choice: ModelChoice) => (choice.name === config.checkerModel ? 0 : 1);
-  return [...chainFor(deps, 'checker')]
+  return [...chainFor(deps, deps.models?.scriptChecker ? 'scriptChecker' : 'checker')]
     .sort((a, b) => rank(a) - rank(b))
     .map((choice) => (choice.timeoutMs ? { ...choice, timeoutMs: SCRIPT_TIMEOUT_MS } : choice));
 }

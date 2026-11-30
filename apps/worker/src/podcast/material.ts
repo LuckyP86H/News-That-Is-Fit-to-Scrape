@@ -1,5 +1,11 @@
 // What one day's episode is made from, read from the database.
-import type { EpisodeMaterial, EpisodeStory, EpisodeWord, PodcastLanguage } from '@newsroom/core';
+import {
+  type EpisodeMaterial,
+  type EpisodeStory,
+  type EpisodeWord,
+  type PodcastLanguage,
+  saysNothing,
+} from '@newsroom/core';
 import { type Db, editionSummaries, getEditionStories, schema } from '@newsroom/core/db';
 import { and, asc, desc, eq, lt } from 'drizzle-orm';
 
@@ -8,8 +14,9 @@ const MAX_EXCERPT_CHARS = 3000;
 const MAX_ARTICLES = 6;
 
 export function loadEpisodeMaterial(db: Db, date: string, language: PodcastLanguage): EpisodeMaterial {
+  // A story that says there was nothing to summarize is not discussed, as the pages leave it out.
   const rows = getEditionStories(db, date).flatMap((s) =>
-    s.storyId === undefined ? [] : [{ ...s, storyId: s.storyId }],
+    s.storyId === undefined || saysNothing(s) ? [] : [{ ...s, storyId: s.storyId }],
   );
   const stories: EpisodeStory[] = rows.map((story) => ({
     storyId: story.storyId,

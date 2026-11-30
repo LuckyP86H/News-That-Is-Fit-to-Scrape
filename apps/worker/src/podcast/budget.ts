@@ -1,6 +1,7 @@
 // The monthly speech budget (design Section 5.4): every provider call is a row
 // in `tts_calls`, and a paid call is refused before it is made when it would
-// take the month past the cap. Free-tier models are priced 0.
+// take the month past the cap. Configured list prices are counted even when a
+// free-tier key is not actually charged.
 import { type Db, schema } from '@newsroom/core/db';
 import { like, sql } from 'drizzle-orm';
 import type { Usage } from '../voice/port.ts';
