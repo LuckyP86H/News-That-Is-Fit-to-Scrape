@@ -17,28 +17,32 @@ const TOPIC_FILTERS = STORY_CATEGORIES.map(
 const topicNames = (language: 'en' | 'zh'): string =>
   STORY_CATEGORIES.map((c) => `[data-c=${c}] .k b::before{content:"${CATEGORY_LABELS[c][language]}"}`).join('\n');
 
+/** Matches <html> when the reading theme is chosen, with or without JavaScript. */
+const PAPER = ':is(:root[data-theme=paper],:root:where(:not([data-theme]):has(#th-paper:checked)))';
+
 /** Matches <html> when the Chinese tab is chosen, with or without JavaScript. */
 const ZH = ':is(:root[data-lang=zh],:root:where(:not([data-lang]):has(#l-zh:checked)))';
 
 export const SITE_CSS_SOURCE = `
 :root{
   color-scheme:light dark;
-  --bg:light-dark(#f3f5f0,#0c100f);
-  --surface:light-dark(#fff,#151b19);
-  --ink:light-dark(#111614,#e9efeb);
-  --text:light-dark(#303a35,#c5d0ca);
-  --muted:light-dark(#55605a,#98a69f);
-  --line:light-dark(#d6dcd3,#26302c);
-  --accent:light-dark(#086650,#69d9b3);
-  --on-accent:light-dark(#fff,#06251b);
-  --wash:light-dark(#e2eee7,#132921);
+  --bg:light-dark(#f4f6fb,#0d1224);
+  --surface:light-dark(#fff,#171e36);
+  --ink:light-dark(#131a2e,#eef1fa);
+  --text:light-dark(#2f3852,#c6cde2);
+  --muted:light-dark(#515b75,#a3adca);
+  --line:light-dark(#d8ddea,#2a3356);
+  --accent:light-dark(#8f4400,#ffb866);
+  --on-accent:light-dark(#fff,#1b1204);
+  --wash:light-dark(#fbebd9,#2a2237);
   --warn:light-dark(#854a00,#efb765);
-  --deck:light-dark(#0f2a21,#17322a);
-  --deck-ink:#f0f8f4;
-  --deck-muted:#accabd;
-  --mint:#7fe3be;
+  --deck:light-dark(#1b2444,#222b4d);
+  --deck-ink:#f4f6fb;
+  --deck-muted:#b9c2df;
+  --glow:#ffb866;
   --cat:var(--muted);
   --serif:ui-serif,"New York",Charter,"Iowan Old Style",Georgia,serif;
+  --serif-zh:"Songti SC","Noto Serif CJK SC","Noto Serif SC",SimSun,serif;
   --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Noto Sans SC",sans-serif;
   -webkit-text-size-adjust:100%;
   text-size-adjust:100%;
@@ -46,6 +50,13 @@ export const SITE_CSS_SOURCE = `
 :root:where(:has(#th-light:checked)),:root[data-theme=light]{color-scheme:light}
 :root:where(:has(#th-dark:checked)),:root[data-theme=dark]{color-scheme:dark}
 :root[data-theme=auto]{color-scheme:light dark}
+/* the reading theme: warm paper, a light scheme, so topic colours take their light values */
+${PAPER}{
+  color-scheme:light;
+  --bg:#f2e8d3;--surface:#faf3e3;--ink:#2b2116;--text:#3f3324;--muted:#66553d;--line:#d9c8a5;
+  --accent:#7c3a12;--on-accent:#fff8ea;--wash:#e8d6b0;--warn:#7a4300;
+  --deck:#3a2c1b;--deck-ink:#fff8ea;--deck-muted:#dcc9a6;
+}
 [data-c=models]{--cat:light-dark(#5a3db5,#bba9ff)}
 [data-c=agents]{--cat:light-dark(#086a72,#6ed3db)}
 [data-c=infrastructure]{--cat:light-dark(#8a4a06,#f0b46c)}
@@ -84,7 +95,11 @@ summary::-webkit-details-marker{display:none}
 .mast{padding-top:env(safe-area-inset-top);border-bottom:1px solid var(--line)}
 .mast>div{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;min-height:3.5rem}
 .brand{display:flex;align-items:center;gap:8px;min-width:44px;min-height:44px;margin-right:auto;color:var(--ink);text-decoration:none;font-weight:800;letter-spacing:-.02em;white-space:nowrap}
-.brand svg{width:22px;height:22px;fill:var(--accent);flex:none}
+.brand svg{width:30px;height:30px;fill:var(--accent);flex:none}
+.brand svg g{fill:var(--ink)}
+.brand b,.brand small{display:block;line-height:1.1}
+.brand b{font:700 1.25rem/1.15 var(--serif-zh)}
+.brand small{font-size:.72rem;font-weight:600;color:var(--muted);letter-spacing:.04em}
 .tabs{display:flex}
 .tabs input,.menu input,.chips input,.alt input{position:absolute;opacity:0;width:1px;height:1px}
 .tabs label{display:grid;place-items:center;min-height:3.5rem;min-width:3.25rem;padding:0 .6rem;font-size:.95rem;font-weight:600;color:var(--muted);border-bottom:3px solid transparent;border-top:3px solid transparent;cursor:pointer}
@@ -110,8 +125,8 @@ input:focus-visible+label{outline:3px solid var(--accent);outline-offset:-3px;bo
 .lc b{display:block;font-size:1rem}
 .lc p>span{display:block;font-size:.8rem;color:var(--deck-muted)}
 .lc audio{width:100%;margin-top:8px}
-.lc :focus-visible,.mini :focus-visible,.pp header :focus-visible,.ctl :focus-visible{outline-color:var(--mint)}
-.play{display:grid;place-items:center;flex:none;width:48px;height:48px;border-radius:50%;background:var(--mint);color:#06251b}
+.lc :focus-visible,.mini :focus-visible,.pp header :focus-visible,.ctl :focus-visible{outline-color:var(--glow)}
+.play{display:grid;place-items:center;flex:none;width:48px;height:48px;border-radius:50%;background:var(--glow);color:#1b1204}
 .play::before{content:"";margin-left:4px;border-block:9px solid transparent;border-left:15px solid}
 .play.on::before{margin:0;width:14px;height:17px;border:0;border-inline:5px solid}
 .script{min-height:44px;padding:0 12px;border:1px solid #ffffff40;border-radius:22px;font-size:.8rem;font-weight:600}
@@ -240,8 +255,8 @@ footer>div>*{max-width:40rem;margin-bottom:8px}
 .mini>progress{position:absolute;top:0;left:16px;width:calc(100% - 32px);height:3px}
 progress{appearance:none;border:0;background:#ffffff26}
 progress::-webkit-progress-bar{background:#ffffff26}
-progress::-webkit-progress-value{background:var(--mint)}
-progress::-moz-progress-bar{background:var(--mint)}
+progress::-webkit-progress-value{background:var(--glow)}
+progress::-moz-progress-bar{background:var(--glow)}
 .mini>div{display:flex;align-items:center;gap:2px;min-height:72px}
 .now{flex:1;min-width:0;min-height:48px;padding:0 6px;text-align:left;line-height:1.3}
 .now b,.now small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -261,7 +276,7 @@ progress::-moz-progress-bar{background:var(--mint)}
 .pp h2{flex:1;font-size:1.05rem;line-height:1.35;padding-top:8px}
 .x{width:44px;height:44px;border-radius:50%;font-size:1.5rem;flex:none}
 .pp header p{font-size:.78rem;color:var(--deck-muted)}
-.pp input[type=range]{width:100%;height:44px;accent-color:var(--mint)}
+.pp input[type=range]{width:100%;height:44px;accent-color:var(--glow)}
 .times{display:flex;justify-content:space-between;margin-top:-8px;font-size:.75rem;font-variant-numeric:tabular-nums;color:var(--deck-muted)}
 .ctl{display:flex;justify-content:center;align-items:center;gap:20px}
 .ctl .play{width:60px;height:60px}
@@ -275,6 +290,13 @@ progress::-moz-progress-bar{background:var(--mint)}
 .scroll small{display:block;font-size:.72rem;font-weight:800;color:var(--accent)}
 .scroll h3{padding:16px 10px 4px;font-size:.75rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
 .state{padding:28px 12px;text-align:center;color:var(--muted)}
+
+/* the reading theme sets story text like a page: serif, larger, more air */
+${PAPER}{
+& .tx{font-family:var(--serif);font-size:1.15rem;line-height:1.75}
+& .dek{font-family:var(--serif);font-size:1.05rem;line-height:1.65}
+& .tx:lang(zh-Hans),& .dek:lang(zh-Hans){font-family:var(--serif-zh);line-height:1.9}
+}
 
 /* the Chinese tab: its words first, English underneath on request */
 ${ZH}{

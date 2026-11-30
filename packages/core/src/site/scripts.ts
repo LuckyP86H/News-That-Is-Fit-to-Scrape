@@ -22,13 +22,13 @@ export const BOOT_JS_SOURCE = `
     lang = /^zh/i.test(preferred) ? 'zh' : 'en';
   }
   var theme = stored('theme');
-  if (theme !== 'light' && theme !== 'dark') theme = 'auto';
+  if (theme !== 'light' && theme !== 'paper' && theme !== 'dark') theme = 'auto';
   root.setAttribute('data-lang', lang);
   root.setAttribute('data-theme', theme);
   root.className = 'js';
   if (theme !== 'auto') {
     var metas = document.querySelectorAll('meta[name=theme-color]');
-    for (var i = 0; i < metas.length; i++) metas[i].content = theme === 'dark' ? '#0c100f' : '#f3f5f0';
+    for (var i = 0; i < metas.length; i++) metas[i].content = theme === 'dark' ? '#0d1224' : theme === 'paper' ? '#f2e8d3' : '#f4f6fb';
   }
 })();
 `;
@@ -60,8 +60,8 @@ export const APP_JS_SOURCE = `
       store('theme', theme);
       var metas = document.querySelectorAll('meta[name=theme-color]');
       for (var i = 0; i < metas.length; i++) {
-        var dark = theme === 'auto' ? /dark/.test(metas[i].media) : theme === 'dark';
-        metas[i].content = dark ? '#0c100f' : '#f3f5f0';
+        var shown = theme !== 'auto' ? theme : /dark/.test(metas[i].media) ? 'dark' : 'light';
+        metas[i].content = shown === 'dark' ? '#0d1224' : shown === 'paper' ? '#f2e8d3' : '#f4f6fb';
       }
     }
   });

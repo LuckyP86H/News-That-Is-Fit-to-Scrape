@@ -39,7 +39,7 @@ export default async function EditionPage({ params }: { params: Promise<{ date: 
         </Link>
       </p>
       <h1 className="mt-3 text-2xl font-bold tracking-tight">
-        AI News · AI 新闻 — {row.date}{' '}
+        知了 · Cicada — {row.date}{' '}
         <span className="ml-2 align-middle">
           <EditionStatusBadge status={row.status} />
         </span>

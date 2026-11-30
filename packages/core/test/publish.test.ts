@@ -117,7 +117,8 @@ describe('published archive index', () => {
   test('lists each published date exactly once, descending, in HTML and JSON', () => {
     const withDupe = [...entries, { date: '2026-11-22', storyCount: 99, missingSources: [] }];
     const html = renderPublishedIndexHtml(withDupe);
-    expect(html).not.toContain('99');
+    // The duplicate row's count, as a reader would see it (a bare "99" also occurs in asset hashes).
+    expect(html).not.toMatch(/99 (stories|条)/);
     for (const date of ['2026-11-21', '2026-11-22', '2026-11-23']) {
       expect(html.match(new RegExp(`/editions/${date}/`, 'g'))).toHaveLength(1);
     }

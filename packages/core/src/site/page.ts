@@ -1,5 +1,7 @@
 // The two pages of the site: one edition, and the archive front page. Pure and
 // deterministic: the same inputs give the same bytes, with no wall clock.
+
+import { BRAND } from '../brand.ts';
 import type { RenderedStory } from '../render.ts';
 import { SOURCES } from '../sources.ts';
 import { STORY_CATEGORIES } from '../summary.ts';
@@ -63,7 +65,9 @@ const missingNote = (ids: string[]): string =>
     ? ''
     : `<p class="warn">${bi(`Unavailable today: ${sourceNames(ids)}`, `本期缺少来源：${sourceNames(ids)}`)}</p>`;
 
-const LOGO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4v6H3zM10 3h4v18h-4zM17 7h4v10h-4z"/></svg>';
+/** A cicada: two wings in the accent colour, head and body in ink. */
+const LOGO =
+  '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M12 11C4 13 3 22 8 29c4-3 5-10 4-18zM20 11c8 2 9 11 4 18-4-3-5-10-4-18z"/><g><circle cx="16" cy="7" r="3.5"/><ellipse cx="16" cy="19" rx="3" ry="8"/></g></svg>';
 
 function radio(group: string, id: string, label: string, checked: boolean, attributes = ''): string {
   return `<input type="radio" name="${group}" id="${id}"${checked ? ' checked' : ''}><label for="${id}"${attributes}>${label}</label>`;
@@ -73,7 +77,7 @@ function masthead(): string {
   return [
     `<a class="skip" href="#main">${bi('Skip to the news', '跳到新闻正文')}</a>`,
     '<header class="mast"><div class="w">',
-    `<a class="brand" href="/">${LOGO}<span>${bi('AI News', 'AI 新闻')}</span></a>`,
+    `<a class="brand" href="/">${LOGO}<span><b lang="zh-Hans">${BRAND.zh}</b><small lang="en">${BRAND.en}</small></span></a>`,
     '<fieldset class="tabs"><legend class="sr">Language · 语言</legend>',
     radio('lang', 'l-en', 'English', true),
     radio('lang', 'l-zh', '中文', false, ' lang="zh-Hans"'),
@@ -81,6 +85,7 @@ function masthead(): string {
     '<details class="menu"><summary aria-label="Theme · 主题"></summary><fieldset><legend class="sr">Theme · 主题</legend>',
     radio('theme', 'th-auto', bi('Auto', '自动'), true),
     radio('theme', 'th-light', bi('Light', '浅色'), false),
+    radio('theme', 'th-paper', bi('Reading', '阅读'), false),
     radio('theme', 'th-dark', bi('Dark', '深色'), false),
     '</fieldset></details></div></header>',
   ].join('');
@@ -109,9 +114,9 @@ function htmlDocument(input: { title: string; date?: string; body: string[]; pla
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
     '<meta name="color-scheme" content="light dark">',
-    '<meta name="theme-color" content="#f3f5f0" media="(prefers-color-scheme: light)">',
-    '<meta name="theme-color" content="#0c100f" media="(prefers-color-scheme: dark)">',
-    '<meta name="apple-mobile-web-app-title" content="AI News">',
+    '<meta name="theme-color" content="#f4f6fb" media="(prefers-color-scheme: light)">',
+    '<meta name="theme-color" content="#0d1224" media="(prefers-color-scheme: dark)">',
+    `<meta name="apple-mobile-web-app-title" content="${BRAND.zh}">`,
     `<title>${escapeHtml(input.title)}</title>`,
     script(SITE_ASSETS.boot.key, false),
     `<link rel="stylesheet" href="/${SITE_ASSETS.css.key}">`,
@@ -170,7 +175,7 @@ export function renderEditionPage(input: PublishedEditionInput): string {
     return `<a rel="${rel}" href="${editionPath(target)}">${bi(`${before}${d.shortEn}${after}`, `${before}${d.shortZh}${after}`)}</a>`;
   };
   return htmlDocument({
-    title: `AI News · AI 新闻 — ${labels.shortEn}${labels.year ? `, ${labels.year}` : ''}`,
+    title: `${BRAND.full} — ${labels.shortEn}${labels.year ? `, ${labels.year}` : ''}`,
     date,
     player: hasEpisode(input.episodes, date),
     body: [
@@ -269,7 +274,7 @@ export function renderIndexPage(entries: PublishedIndexEntry[], latest?: LatestE
     }
     body.push(missingNote(hero.missingSources));
   } else {
-    body.push(`<div class="eh"><h1>${bi('AI News', 'AI 新闻')}</h1></div>`, '<div class="col">');
+    body.push(`<div class="eh"><h1>${bi(BRAND.en, BRAND.zh)}</h1></div>`, '<div class="col">');
     if (editions.length === 0) {
       body.push(`<p class="empty">${bi('No editions published yet.', '还没有发布任何一期。')}</p>`);
     }
@@ -291,7 +296,7 @@ export function renderIndexPage(entries: PublishedIndexEntry[], latest?: LatestE
   }
   body.push('</div>', '</main>');
   return htmlDocument({
-    title: 'AI News · AI 新闻',
+    title: BRAND.full,
     player: hero !== undefined && hasEpisode(hero.episodes, hero.date),
     body,
   });
