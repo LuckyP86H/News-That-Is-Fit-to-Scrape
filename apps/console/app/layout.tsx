@@ -1,3 +1,4 @@
+import { BRAND } from '@newsroom/core';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
@@ -17,7 +18,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             <Link href="/" className="font-bold tracking-tight">
               Newsroom Console
             </Link>
-            <span className="text-sm text-zinc-500">AI News · AI 新闻</span>
+            <span className="text-sm text-zinc-500">{BRAND}</span>
           </div>
         </header>
         {children}

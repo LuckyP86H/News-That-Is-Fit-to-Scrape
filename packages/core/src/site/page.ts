@@ -1,5 +1,7 @@
 // The two pages of the site: one edition, and the archive front page. Pure and
 // deterministic: the same inputs give the same bytes, with no wall clock.
+
+import { BRAND } from '../brand.ts';
 import type { RenderedStory } from '../render.ts';
 import { SOURCES } from '../sources.ts';
 import { STORY_CATEGORIES } from '../summary.ts';
@@ -28,6 +30,8 @@ export interface PublishedEditionInput {
   /** The published editions before and after this one. */
   previousDate?: string;
   nextDate?: string;
+  /** The row of days, oldest first; by default the neighbours and this date. */
+  days?: string[];
 }
 
 /** One published date in the archive index. */
@@ -40,7 +44,7 @@ export interface PublishedIndexEntry {
 }
 
 /** The newest edition, shown at the top of the front page. */
-export type LatestEdition = Pick<PublishedEditionInput, 'date' | 'stories' | 'missingSources' | 'episodes'>;
+export type LatestEdition = Pick<PublishedEditionInput, 'date' | 'stories' | 'missingSources' | 'episodes' | 'days'>;
 
 /** How many headlines the front page shows from the newest edition. */
 const FRONT_HEADLINES = 5;
@@ -63,7 +67,9 @@ const missingNote = (ids: string[]): string =>
     ? ''
     : `<p class="warn">${bi(`Unavailable today: ${sourceNames(ids)}`, `本期缺少来源：${sourceNames(ids)}`)}</p>`;
 
-const LOGO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4v6H3zM10 3h4v18h-4zM17 7h4v10h-4z"/></svg>';
+/** A cicada: two wings in the accent colour, head and body in ink. */
+const LOGO =
+  '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M12 11C4 13 3 22 8 29c4-3 5-10 4-18zM20 11c8 2 9 11 4 18-4-3-5-10-4-18z"/><g><circle cx="16" cy="7" r="3.5"/><ellipse cx="16" cy="19" rx="3" ry="8"/></g></svg>';
 
 function radio(group: string, id: string, label: string, checked: boolean, attributes = ''): string {
   return `<input type="radio" name="${group}" id="${id}"${checked ? ' checked' : ''}><label for="${id}"${attributes}>${label}</label>`;
@@ -73,14 +79,16 @@ function masthead(): string {
   return [
     `<a class="skip" href="#main">${bi('Skip to the news', '跳到新闻正文')}</a>`,
     '<header class="mast"><div class="w">',
-    `<a class="brand" href="/">${LOGO}<span>${bi('AI News', 'AI 新闻')}</span></a>`,
+    `<a class="brand" href="/">${LOGO}<span>${BRAND}</span></a>`,
     '<fieldset class="tabs"><legend class="sr">Language · 语言</legend>',
     radio('lang', 'l-en', 'English', true),
     radio('lang', 'l-zh', '中文', false, ' lang="zh-Hans"'),
+    radio('lang', 'l-both', '对照', false, ' lang="zh-Hans" title="Both languages · 中英对照"'),
     '</fieldset>',
     '<details class="menu"><summary aria-label="Theme · 主题"></summary><fieldset><legend class="sr">Theme · 主题</legend>',
     radio('theme', 'th-auto', bi('Auto', '自动'), true),
     radio('theme', 'th-light', bi('Light', '浅色'), false),
+    radio('theme', 'th-paper', bi('Reading', '阅读'), false),
     radio('theme', 'th-dark', bi('Dark', '深色'), false),
     '</fieldset></details></div></header>',
   ].join('');
@@ -109,15 +117,15 @@ function htmlDocument(input: { title: string; date?: string; body: string[]; pla
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
     '<meta name="color-scheme" content="light dark">',
-    '<meta name="theme-color" content="#f3f5f0" media="(prefers-color-scheme: light)">',
-    '<meta name="theme-color" content="#0c100f" media="(prefers-color-scheme: dark)">',
-    '<meta name="apple-mobile-web-app-title" content="AI News">',
+    '<meta name="theme-color" content="#f4f6fb" media="(prefers-color-scheme: light)">',
+    '<meta name="theme-color" content="#0d1224" media="(prefers-color-scheme: dark)">',
+    `<meta name="apple-mobile-web-app-title" content="${BRAND}">`,
     `<title>${escapeHtml(input.title)}</title>`,
     script(SITE_ASSETS.boot.key, false),
     `<link rel="stylesheet" href="/${SITE_ASSETS.css.key}">`,
     '<link rel="manifest" href="/pub/static/manifest.webmanifest">',
     '<link rel="apple-touch-icon" href="/pub/static/apple-touch-icon.png">',
-    '<link rel="icon" type="image/png" href="/pub/static/icon-192.png">',
+    '<link rel="icon" type="image/png" href="/pub/static/tab-light.png">',
     script(SITE_ASSETS.app.key),
     ...(input.player ? [script(SITE_ASSETS.player.key)] : []),
     '</head>',
@@ -129,6 +137,25 @@ function htmlDocument(input: { title: string; date?: string; body: string[]; pla
     '</body>',
     '</html>',
   ].join('\n')}\n`;
+}
+
+/** The Listen column, only when there is something to play. */
+const listenAside = (date: string, episodes: Episodes | undefined): string =>
+  hasEpisode(episodes, date) ? `<aside aria-label="Listen · 收听">${listenSection(date, episodes)}</aside>` : '';
+
+/** A row of nearby days, the shown one marked: only when there is another to go to. */
+function dayStrip(days: string[], current: string, previous?: string, next?: string): string {
+  if (days.length < 2) return '';
+  const links = days.map((day) => {
+    const d = dateLabels(day);
+    const marks = [
+      day === current ? ' aria-current="page"' : '',
+      day === previous ? ' rel="prev"' : '',
+      day === next ? ' rel="next"' : '',
+    ].join('');
+    return `<a href="${editionPath(day)}"${marks}>${bi(d.dayEn, d.dayZh)}</a>`;
+  });
+  return `<nav class="strip" aria-label="Days · 日期">${links.join('')}</nav>`;
 }
 
 /** The topic filter: only when the edition has at least two topics to choose between. */
@@ -154,47 +181,54 @@ export function renderEditionPage(input: PublishedEditionInput): string {
     en: chapterStarts(playableEpisode(input.episodes, date, 'en')),
     zh: chapterStarts(playableEpisode(input.episodes, date, 'zh')),
   };
-  const articles = stories.map((story, i) =>
+  // Full stories first; those known only by a headline form their own group.
+  const full = stories.filter((s) => s.basis !== 'headline');
+  const brief = stories.filter((s) => s.basis === 'headline');
+  const top = Math.min(3, full.length);
+  const articles = [...full, ...brief].map((story, i) =>
     renderStory(story, i, {
       en: story.storyId === undefined ? undefined : starts.en.get(story.storyId),
       zh: story.storyId === undefined ? undefined : starts.zh.get(story.storyId),
     }),
   );
-  const step = (target: string | undefined, arrow: string, rel: string, en: string, zh: string) =>
-    target
-      ? `<a class="step" rel="${rel}" href="${editionPath(target)}"><span aria-hidden="true">${arrow}</span><span class="sr">${bi(`${en}: ${dateLabels(target).shortEn}`, `${zh}：${dateLabels(target).shortZh}`)}</span></a>`
-      : '';
+  const days = input.days ?? [input.previousDate, date, input.nextDate].filter((d) => d !== undefined);
   const dayLink = (target: string | undefined, rel: string, before: string, after: string) => {
     if (!target) return '';
     const d = dateLabels(target);
     return `<a rel="${rel}" href="${editionPath(target)}">${bi(`${before}${d.shortEn}${after}`, `${before}${d.shortZh}${after}`)}</a>`;
   };
   return htmlDocument({
-    title: `AI News · AI 新闻 — ${labels.shortEn}${labels.year ? `, ${labels.year}` : ''}`,
+    title: `${BRAND} — ${labels.shortEn}${labels.year ? `, ${labels.year}` : ''}`,
     date,
     player: hasEpisode(input.episodes, date),
     body: [
-      '<main id="main" class="w grid">',
+      `<main id="main" class="w ${hasEpisode(input.episodes, date) ? 'grid' : 'solo'}">`,
       `<div class="eh"><h1><time datetime="${escapeHtml(date)}">${dateText(date)}</time><small>${storyCount(stories.length)}<span data-read><span class="en"></span><span class="zh" lang="zh-Hans"></span></span></small></h1>`,
-      step(input.previousDate, '‹', 'prev', 'Previous edition', '上一期'),
-      step(input.nextDate, '›', 'next', 'Next edition', '下一期'),
       '</div>',
-      '<aside aria-label="Listen · 收听">',
-      listenSection(date, input.episodes),
-      '</aside>',
+      listenAside(date, input.episodes),
       '<div class="col">',
+      dayStrip(days, date, input.previousDate, input.nextDate),
       ...(stories.length === 0 ? [`<p class="empty">${bi('No stories today.', '今天没有新闻。')}</p>`] : []),
-      ...(stories.length > 0
+      ...(top > 0
         ? [
             `<section class="top-stories"><h2 class="sr">${bi('Top stories', '头条')}</h2>`,
-            ...articles.slice(0, 3),
+            ...articles.slice(0, top),
             '</section>',
           ]
         : []),
-      ...(stories.length > 3
+      ...(full.length > 3
         ? // The topic filter sits with the list it mostly narrows, below the top
           // stories, so a phone's first screen is headlines rather than controls.
-          [sectionBar('More stories', '更多新闻'), topicChips(stories), '<section>', ...articles.slice(3), '</section>']
+          [
+            sectionBar('More stories', '更多新闻'),
+            topicChips(stories),
+            '<section>',
+            ...articles.slice(top, full.length),
+            '</section>',
+          ]
+        : []),
+      ...(brief.length > 0
+        ? [sectionBar('Headlines only', '仅有标题'), '<section>', ...articles.slice(full.length), '</section>']
         : []),
       missingNote(input.missingSources),
       `<nav class="days" aria-label="Other days · 其他日期">${dayLink(input.previousDate, 'prev', '← ', '')}${dayLink(input.nextDate, 'next', '', ' →')}</nav>`,
@@ -214,7 +248,7 @@ export function indexEntriesDescending(entries: PublishedIndexEntry[]): Publishe
 }
 
 function frontStory(story: RenderedStory, index: number, date: string): string {
-  const rank = rankOf(index);
+  const rank = rankOf(index, story);
   const number = rank === 'row' ? `<span class="n">${index + 1}</span>` : '';
   const dek = rank === 'lead' ? storyDek(story) : '';
   return `<article class="s ${rank}"${story.category ? ` data-c="${escapeHtml(story.category)}"` : ''}><a class="hit" href="${editionPath(date)}#${storyAnchor(story, index)}">${number}${storyKicker(story)}${storyHeadline(story)}${dek}</a></article>`;
@@ -241,14 +275,14 @@ export function renderIndexPage(entries: PublishedIndexEntry[], latest?: LatestE
   const hero = latest && newest && latest.date === newest.date ? latest : undefined;
   const past = hero ? editions.slice(1) : editions;
   const older = past.slice(PAST_WITH_HEADLINES);
-  const body: string[] = ['<main id="main" class="w grid front">'];
+  const listening = hero !== undefined && hasEpisode(hero.episodes, hero.date);
+  const body: string[] = [`<main id="main" class="w ${listening ? 'grid' : 'solo'} front">`];
   if (hero) {
     body.push(
       `<div class="eh"><h1><time datetime="${escapeHtml(hero.date)}">${dateText(hero.date)}</time><small>${bi('Latest edition', '最新一期')} · ${storyCount(hero.stories.length)}</small></h1></div>`,
-      '<aside aria-label="Listen · 收听">',
-      listenSection(hero.date, hero.episodes),
-      '</aside>',
+      listenAside(hero.date, hero.episodes),
       '<div class="col">',
+      dayStrip(hero.days ?? [], hero.date),
     );
     if (hero.stories.length === 0) {
       body.push(`<p class="empty">${bi('No stories today.', '今天没有新闻。')}</p>`);
@@ -269,7 +303,7 @@ export function renderIndexPage(entries: PublishedIndexEntry[], latest?: LatestE
     }
     body.push(missingNote(hero.missingSources));
   } else {
-    body.push(`<div class="eh"><h1>${bi('AI News', 'AI 新闻')}</h1></div>`, '<div class="col">');
+    body.push(`<div class="eh"><h1>${BRAND}</h1></div>`, '<div class="col">');
     if (editions.length === 0) {
       body.push(`<p class="empty">${bi('No editions published yet.', '还没有发布任何一期。')}</p>`);
     }
@@ -291,7 +325,7 @@ export function renderIndexPage(entries: PublishedIndexEntry[], latest?: LatestE
   }
   body.push('</div>', '</main>');
   return htmlDocument({
-    title: 'AI News · AI 新闻',
+    title: BRAND,
     player: hero !== undefined && hasEpisode(hero.episodes, hero.date),
     body,
   });

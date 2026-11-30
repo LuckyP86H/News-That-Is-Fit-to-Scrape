@@ -1,6 +1,7 @@
 // The open files under pub/static/ (outside Access, because browsers fetch a
 // manifest without cookies and the operating system fetches icons on its own):
 // robots.txt, the web app manifest and the install icons. Pure.
+import { BRAND } from '../brand.ts';
 import type { SiteFile } from './assets.ts';
 import { ICON_PNG_BASE64 } from './icons.ts';
 
@@ -21,15 +22,15 @@ const icon = (name: string, size: number, purpose: 'any' | 'maskable' = 'any') =
 
 const WEB_MANIFEST = `${JSON.stringify(
   {
-    name: 'AI News · AI 新闻',
-    short_name: 'AI News',
+    name: BRAND,
+    short_name: BRAND,
     description: 'A private daily AI news digest in English and Chinese.',
     id: '/',
     start_url: '/',
     scope: '/',
     display: 'standalone',
-    background_color: '#0f2a21',
-    theme_color: '#0f2a21',
+    background_color: '#0d1224',
+    theme_color: '#0d1224',
     icons: [icon('icon-192.png', 192), icon('icon-512.png', 512), icon('icon-maskable-512.png', 512, 'maskable')],
   },
   null,

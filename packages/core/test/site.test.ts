@@ -114,12 +114,14 @@ describe('edition page', () => {
     expect(html).not.toMatch(/\/pub\/(?!static\/)/);
   });
 
-  test('a language with no episode says so, and a page with none loads no player', () => {
+  test('a language with no episode shows no box, and a page with none has no column or player', () => {
     const onlyEn = renderPublishedEditionHtml({ ...edition, episodes: { en: episodes.en } });
-    expect(onlyEn).toContain('这一期没有中文播客。');
+    expect(onlyEn).not.toContain('这一期没有中文播客');
+    expect(onlyEn).toContain('<aside');
     expect(onlyEn).toContain(SITE_ASSETS.player.key);
     const none = renderPublishedEditionHtml({ ...edition, episodes: undefined });
-    expect(none).toContain('No English podcast for this edition.');
+    expect(none).not.toContain('<aside');
+    expect(none).toContain('class="w solo"');
     expect(none).not.toContain(SITE_ASSETS.player.key);
     expect(none).not.toContain('<audio');
     expect(none).not.toContain('<dialog');

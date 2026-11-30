@@ -43,9 +43,8 @@ const UI_LANG: Record<PodcastLanguage, string> = { en: 'en', zh: 'zh-Hans' };
 function card(language: PodcastLanguage, date: string, episode: EpisodeMeta | undefined): string {
   const lang = UI_LANG[language];
   const zh = language === 'zh';
-  if (!episode) {
-    return `<p class="none ${language}" lang="${lang}">${zh ? '这一期没有中文播客。' : 'No English podcast for this edition.'}</p>`;
-  }
+  // A language with no episode shows nothing.
+  if (!episode) return '';
   const src = `/${escapeHtml(episode.audioKey)}`;
   const length = minutes(episode.durationSeconds);
   const hosts = escapeHtml(episode.hosts.join(zh ? '、' : ' & '));

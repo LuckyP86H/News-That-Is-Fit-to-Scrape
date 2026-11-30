@@ -1,6 +1,7 @@
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  BRAND,
   renderEditionMarkdown,
   renderEditionMarkdownV2,
   resolveEditionDate as resolveEditionDatePure,
@@ -74,7 +75,7 @@ export function editionActivities(deps: ActivityDeps) {
       writeFileSync(
         join(editionsDir, `${editionDate}.xml`),
         generateRssFeed({
-          title: `AI News · AI 新闻 — ${editionDate}`,
+          title: `${BRAND} — ${editionDate}`,
           link: 'https://github.com/LuckyP86H/News-That-Is-Fit-to-Scrape',
           description: 'A daily AI news digest in English and Chinese.',
           items: stories.map((s) => ({

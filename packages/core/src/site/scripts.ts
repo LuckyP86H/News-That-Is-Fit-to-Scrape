@@ -15,20 +15,20 @@ export const BOOT_JS_SOURCE = `
   function stored(key) {
     try { return localStorage.getItem(key); } catch (e) { return null; }
   }
-  var asked = /[?&]lang=(en|zh)(&|$)/.exec(location.search);
+  var asked = /[?&]lang=(en|zh|both)(&|$)/.exec(location.search);
   var lang = asked ? asked[1] : stored('lang');
-  if (lang !== 'en' && lang !== 'zh') {
+  if (lang !== 'en' && lang !== 'zh' && lang !== 'both') {
     var preferred = (navigator.languages && navigator.languages[0]) || navigator.language || '';
     lang = /^zh/i.test(preferred) ? 'zh' : 'en';
   }
   var theme = stored('theme');
-  if (theme !== 'light' && theme !== 'dark') theme = 'auto';
+  if (theme !== 'light' && theme !== 'paper' && theme !== 'dark') theme = 'auto';
   root.setAttribute('data-lang', lang);
   root.setAttribute('data-theme', theme);
   root.className = 'js';
   if (theme !== 'auto') {
     var metas = document.querySelectorAll('meta[name=theme-color]');
-    for (var i = 0; i < metas.length; i++) metas[i].content = theme === 'dark' ? '#0c100f' : '#f3f5f0';
+    for (var i = 0; i < metas.length; i++) metas[i].content = theme === 'dark' ? '#0d1224' : theme === 'paper' ? '#f2e8d3' : '#f4f6fb';
   }
 })();
 `;
@@ -47,6 +47,20 @@ export const APP_JS_SOURCE = `
   check('l-' + root.getAttribute('data-lang'));
   check('th-' + root.getAttribute('data-theme'));
 
+  // The tab icon sits on the shown theme's background. An installed home-screen
+  // icon is fixed by the operating system and does not follow.
+  var icon = document.querySelector('link[rel=icon]');
+  var prefersDark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  function tabIcon() {
+    var theme = root.getAttribute('data-theme');
+    if (theme !== 'light' && theme !== 'paper' && theme !== 'dark') {
+      theme = prefersDark && prefersDark.matches ? 'dark' : 'light';
+    }
+    if (icon) icon.setAttribute('href', '/pub/static/tab-' + theme + '.png');
+  }
+  tabIcon();
+  if (prefersDark && prefersDark.addEventListener) prefersDark.addEventListener('change', tabIcon);
+
   document.addEventListener('change', function (event) {
     var input = event.target;
     if (input.name === 'lang') {
@@ -58,10 +72,11 @@ export const APP_JS_SOURCE = `
       var theme = input.id.slice(3);
       root.setAttribute('data-theme', theme);
       store('theme', theme);
+      tabIcon();
       var metas = document.querySelectorAll('meta[name=theme-color]');
       for (var i = 0; i < metas.length; i++) {
-        var dark = theme === 'auto' ? /dark/.test(metas[i].media) : theme === 'dark';
-        metas[i].content = dark ? '#0c100f' : '#f3f5f0';
+        var shown = theme !== 'auto' ? theme : /dark/.test(metas[i].media) ? 'dark' : 'light';
+        metas[i].content = shown === 'dark' ? '#0d1224' : shown === 'paper' ? '#f2e8d3' : '#f4f6fb';
       }
     }
   });

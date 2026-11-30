@@ -117,7 +117,7 @@ describe('exportEdition (Step 12)', () => {
     seedEdition(deps, 'published');
     const before: RecordedPut[] = [];
     await acts.exportEdition({ editionDate: '2026-11-22', uploader: fakeUploader(before) });
-    expect(body(before, 'editions/2026-11-22/index.html')).toContain('No English podcast for this edition.');
+    expect(body(before, 'editions/2026-11-22/index.html')).not.toContain('<aside');
 
     // The podcast workflow stores its episode, then runs the same export again.
     const meta = fixtureEpisode('2026-11-22', 'en', fixtureStories(1));
@@ -133,7 +133,9 @@ describe('exportEdition (Step 12)', () => {
     for (const key of ['editions/2026-11-22/index.html', 'index.html']) {
       expect(body(puts, key)).toContain(`<audio controls preload="none" src="/${meta.audioKey}">`);
     }
-    expect(body(puts, 'editions/2026-11-22/index.html')).toContain('这一期没有中文播客。');
+    expect(body(puts, 'editions/2026-11-22/index.html')).not.toContain(
+      '<audio controls preload="none" src="/audio/2026-11-22-zh',
+    );
   });
 
   test('neighbouring editions are re-rendered so previous and next links reach the new one', async () => {
@@ -151,8 +153,11 @@ describe('exportEdition (Step 12)', () => {
       ...editionKeys('2026-11-22'),
       ...editionKeys('2026-11-21'),
       ...editionKeys('2026-11-23'),
+      // Two on, because its row of days reaches back to the exported date.
+      ...editionKeys('2026-11-25'),
       ...ARCHIVE_KEYS,
     ]);
+    expect(body(puts, 'editions/2026-11-25/index.html')).toContain('href="/editions/2026-11-22/"');
     expect(body(puts, 'editions/2026-11-21/index.html')).toContain('rel="next" href="/editions/2026-11-22/"');
     expect(body(puts, 'editions/2026-11-23/index.html')).toContain('rel="prev" href="/editions/2026-11-22/"');
     expect(body(puts, 'editions/2026-11-22/index.html')).toContain('rel="next" href="/editions/2026-11-23/"');

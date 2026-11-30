@@ -20,7 +20,7 @@ import {
   renderEditionPage,
   renderIndexPage,
 } from './site/page.ts';
-import type { StoryCategory } from './summary.ts';
+import { type StoryCategory, saysNothing } from './summary.ts';
 
 export type { RenderedStory } from './render.ts';
 export { SITE_ASSETS, type SiteFile } from './site/assets.ts';
@@ -28,6 +28,15 @@ export { dateLabels } from './site/dates.ts';
 export { escapeHtml, isSafeLinkUrl } from './site/html.ts';
 export type { LatestEdition, PublishedEditionInput, PublishedIndexEntry } from './site/page.ts';
 export { PUBLISHED_ROBOTS_TXT, siteStaticFiles } from './site/static.ts';
+
+/**
+ * An edition's stories as a reader gets them: empty ones dropped, and those
+ * known only by their headline after the rest, each group in its given order.
+ */
+export function readerStories<T extends RenderedStory>(stories: T[]): T[] {
+  const kept = stories.filter((s) => !saysNothing(s));
+  return [...kept.filter((s) => s.basis !== 'headline'), ...kept.filter((s) => s.basis === 'headline')];
+}
 
 /** Bump when a field of editions/<date>.json changes meaning; adding fields does not need it. */
 export const PUBLISHED_EDITION_SCHEMA_VERSION = 2;
