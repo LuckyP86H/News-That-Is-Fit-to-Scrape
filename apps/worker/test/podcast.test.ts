@@ -7,6 +7,7 @@ import {
   type EpisodeScript,
   estimatedSeconds,
   PROMPT_VERSION,
+  saysTerm,
   scriptProblems,
   unsupportedNumbers,
 } from '@newsroom/core';
@@ -462,6 +463,22 @@ describe('pure rules', () => {
 test('the configured script checker is a model the checker chain actually contains', () => {
   const preferred = loadPodcastConfig().checkerModel;
   expect(loadNewsroomConfig().models.checker).toContain(`google:${preferred}`);
+});
+
+test('the word of the day counts when the host says either part of a bracketed term (2026-11-30 EN failure)', () => {
+  expect(
+    saysTerm("Today's term is Crypto Irregularity Review Group, or CIRG.", 'Crypto Irregularity Review Group (CIRG)'),
+  ).toBe(true);
+  expect(saysTerm('Our word is MoE, short for mixture of experts.', 'MoE（Mixture of Experts）')).toBe(true);
+  expect(saysTerm('今天的词是私有化部署。', 'private deployment（私有化部署）')).toBe(true);
+  expect(saysTerm('Today: text-to-speech (TTS).', 'text-to-speech (TTS)')).toBe(true);
+  expect(saysTerm('We talk about caches and models today.', 'cache')).toBe(true);
+  expect(saysTerm('Crypto  Irregularity   Review Group', 'Crypto Irregularity Review Group (CIRG)')).toBe(true);
+  expect(saysTerm("Today's term is Newton's method.", 'Newton’s method')).toBe(true);
+  expect(saysTerm('Today: gamma.', 'alpha (beta) (gamma)')).toBe(true);
+  expect(saysTerm('Today: R.', 'R')).toBe(true);
+  expect(saysTerm('The Moenia project shipped.', 'MoE（Mixture of Experts）')).toBe(false);
+  expect(saysTerm('Today we talk about caching.', 'Crypto Irregularity Review Group (CIRG)')).toBe(false);
 });
 
 describe('Mandarin guards', () => {
