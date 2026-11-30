@@ -11,6 +11,7 @@
 // source link is emitted only for http:/https: URLs — any other scheme
 // (today's canonicalizeUrl passes javascript:/data: through unchanged)
 // renders as plain text with no anchor.
+import { withNamesRestored } from './names.ts';
 import type { RenderedStory } from './render.ts';
 import {
   indexEntriesDescending,
@@ -34,7 +35,8 @@ export { PUBLISHED_ROBOTS_TXT, siteStaticFiles } from './site/static.ts';
  * known only by their headline after the rest, each group in its given order.
  */
 export function readerStories<T extends RenderedStory>(stories: T[]): T[] {
-  const kept = stories.filter((s) => !saysNothing(s));
+  // Names are restored here too, for summaries stored before the writer did it.
+  const kept = stories.filter((s) => !saysNothing(s)).map((s) => withNamesRestored(s));
   return [...kept.filter((s) => s.basis !== 'headline'), ...kept.filter((s) => s.basis === 'headline')];
 }
 

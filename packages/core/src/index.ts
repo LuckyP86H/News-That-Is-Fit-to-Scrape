@@ -6,6 +6,7 @@ export * from './brand.ts';
 export * from './contracts.ts';
 export * from './edition.ts';
 export * from './episode.ts';
+export * from './names.ts';
 export * from './news.ts';
 export * from './podcast-guards.ts';
 export * from './podcast-material.ts';
