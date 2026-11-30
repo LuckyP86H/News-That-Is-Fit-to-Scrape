@@ -47,6 +47,20 @@ export const APP_JS_SOURCE = `
   check('l-' + root.getAttribute('data-lang'));
   check('th-' + root.getAttribute('data-theme'));
 
+  // The tab icon sits on the shown theme's background. An installed home-screen
+  // icon is fixed by the operating system and does not follow.
+  var icon = document.querySelector('link[rel=icon]');
+  var prefersDark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  function tabIcon() {
+    var theme = root.getAttribute('data-theme');
+    if (theme !== 'light' && theme !== 'paper' && theme !== 'dark') {
+      theme = prefersDark && prefersDark.matches ? 'dark' : 'light';
+    }
+    if (icon) icon.setAttribute('href', '/pub/static/tab-' + theme + '.png');
+  }
+  tabIcon();
+  if (prefersDark && prefersDark.addEventListener) prefersDark.addEventListener('change', tabIcon);
+
   document.addEventListener('change', function (event) {
     var input = event.target;
     if (input.name === 'lang') {
@@ -58,6 +72,7 @@ export const APP_JS_SOURCE = `
       var theme = input.id.slice(3);
       root.setAttribute('data-theme', theme);
       store('theme', theme);
+      tabIcon();
       var metas = document.querySelectorAll('meta[name=theme-color]');
       for (var i = 0; i < metas.length; i++) {
         var shown = theme !== 'auto' ? theme : /dark/.test(metas[i].media) ? 'dark' : 'light';

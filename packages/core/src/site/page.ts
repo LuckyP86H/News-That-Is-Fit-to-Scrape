@@ -122,7 +122,7 @@ function htmlDocument(input: { title: string; date?: string; body: string[]; pla
     `<link rel="stylesheet" href="/${SITE_ASSETS.css.key}">`,
     '<link rel="manifest" href="/pub/static/manifest.webmanifest">',
     '<link rel="apple-touch-icon" href="/pub/static/apple-touch-icon.png">',
-    '<link rel="icon" type="image/png" href="/pub/static/icon-192.png">',
+    '<link rel="icon" type="image/png" href="/pub/static/tab-light.png">',
     script(SITE_ASSETS.app.key),
     ...(input.player ? [script(SITE_ASSETS.player.key)] : []),
     '</head>',
