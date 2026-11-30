@@ -92,6 +92,15 @@ const BANNED: Record<PodcastLanguage, readonly Banned[]> = {
       why: '评论报道没说什么；改成你自己的问题',
     },
     { pattern: /别脑补|咱们不脑补|别猜动机|按材料|根据材料/, why: '节目里不谈写作规则' },
+    {
+      // "材料" alone is an ordinary word (materials science); these forms mean the writer's source material.
+      pattern: /材料(?:里|中|上|只|也?没|并没|显示|提到|写)|(?:手头|今天)的材料|稿子里|报道里/,
+      why: '在谈论资料本身；直接说发生了什么，或说成你自己的疑问',
+    },
+    {
+      pattern: /马甲|滑跪|脑抽|摆烂|下绊子|内鬼|下黑手|炸毛|招谁惹谁|吊打|硬刚|绝绝子|干翻|缺肉/,
+      why: '网络流行语或夸张说法，换成平常的说法',
+    },
   ],
 };
 
@@ -99,6 +108,9 @@ const BANNED: Record<PodcastLanguage, readonly Banned[]> = {
 const UNCONTRACTED =
   /\b(?:it is|that is|there is|what is|here is|I am|we are|you are|they are|do not|does not|is not|are not|cannot|I would|we will)\b/gi;
 const MAX_UNCONTRACTED = 4;
+
+/** Most percentages one Mandarin turn may say. */
+const MAX_ZH_PERCENTAGES = 2;
 
 const MAX_TURN_UNITS: Record<PodcastLanguage, number> = { en: 75, zh: 140 };
 const SHORT_TURN_UNITS: Record<PodcastLanguage, number> = { en: 10, zh: 16 };
@@ -226,6 +238,15 @@ export function scriptProblems(script: EpisodeScript, context: GuardContext): st
     }
 
     const plain = turn.text.replace(/<[^<>]*>/g, ' ').replaceAll('|', ' ');
+    // The recap carries no figures (show bible). In a live Mandarin episode the
+    // voice read a recap's "83 倍" as 83 percent.
+    if (language === 'zh' && turn.kind === 'reflect' && /\d\s*(?:倍|[%％])|百分之/.test(plain)) {
+      problems.push(`${at}: 结尾回顾不带数字（倍数、百分比都不说），用话说清发生了什么。`);
+    }
+    // Percentages read out in a row are noise in the ear (owner's feedback on the Mandarin show).
+    if (language === 'zh' && (plain.match(/[%％]|百分之/g)?.length ?? 0) > MAX_ZH_PERCENTAGES) {
+      problems.push(`${at}: 一次发言最多 ${MAX_ZH_PERCENTAGES} 个百分比；只说最相关的，或拆成两个人的对话。`);
+    }
     for (const { pattern, why } of [...COMMON_BANNED, ...BANNED[language]]) {
       const hit = pattern.exec(plain);
       if (hit) problems.push(`${at}: "${hit[0].trim()}" is banned (${why}).`);

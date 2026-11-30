@@ -352,6 +352,8 @@ export function numberMentions(text: string): NumberMention[] {
   const mentions: NumberMention[] = [];
   // Voice markup is never spoken; full-width digits are normalized.
   let rest = text.normalize('NFKC').replace(/<[^<>]{1,40}>/g, ' ');
+  // Doubled numerals are words, not quantities: 两两互素 "pairwise coprime", 一一 "one by one".
+  rest = rest.replace(/两两|一一/g, (idiom) => ' '.repeat(idiom.length));
   rest = rest.replace(DIGITS, (whole: string, digits: string, word?: string, letter?: string, zh?: string) => {
     const scale = DIGIT_SCALE[word ?? letter ?? zh ?? ''] ?? 1;
     const value = Number(digits.replaceAll(',', '')) * scale;
