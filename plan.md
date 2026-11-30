@@ -11,7 +11,7 @@ Updated 2026-11-30. Earlier plans, decisions and the numbered Steps that code co
 | Podcast pipeline | Two hosts per language, DeepSeek scripts with Gemini as fallback, Gemini voices, private feeds, `podcast:make` and `podcast:backfill`. English is on, Mandarin off |
 | Temporal practice | Workflows, schedules, retries, heartbeats, child workflows, safe code changes, replay tests |
 
-**Now (2026-11-30):** the edition published 13 of 19 stories. The first real Mandarin episode (8 min 19 s) awaits a listen. The English one failed on a word-of-the-day matching fault, since fixed; it was not remade, to save cost. Google's monthly spend cap interrupted speech for about two hours. Nothing is scheduled for podcasts yet. The checker date fix and DeepSeek scripts are merged and installed, not yet seen in a real run.
+**Now (2026-11-30):** the edition published 13 of 19 stories. The first real Mandarin episode (8 min 19 s) awaits a listen. The English one failed on a word-of-the-day matching fault, since fixed; it was not remade, to save cost. Google's monthly spend cap interrupted speech for about two hours. Nothing is scheduled for podcasts yet. The checker date fix is not yet seen in a real edition. DeepSeek now writes scripts first; it has had one trial, not a real episode.
 
 ## Next
 
@@ -51,7 +51,7 @@ One English show a week from the week's editions, to keep speech cost low. Desig
 | Make the episode | `weeklyEpisodeWorkflow` reusing the plan, script, check, speech and export activities; one feed item per week (`episode-week-YYYY-Www-en`) | Temporal, `apps/worker/src/workflows/` |
 | Schedule it | `weekly-episode`, Saturday 08:00 America/Toronto, English only; the daily schedule starts no episodes | `pnpm schedule:upsert` |
 | Mandarin on demand | A command for a chosen week or day, with `zh.enabled` still false for schedules | `pnpm podcast:make --week` or `podcast:backfill` |
-| Cap the spend | Lower `budget.monthlyCapUsd` from 15 to 5; about $0.4–0.5 an episode, near $2 a month (estimate). Keep the Google project's spend cap above that | `config/podcast.json`, AI Studio |
+| Cap the spend | The cap guards speech only: lower `budget.monthlyCapUsd` from 15 to 5, and add text spend (recorded in `llm_calls`) to the cost report. About $0.4–0.5 an episode, speech about $0.24 of it; text for a week of material is unmeasured (estimates). Keep the Google project's spend cap above the speech cap | `config/podcast.json`, AI Studio |
 | Try cheaper speech | Compare `gemini-3.8-flash-lite-tts` by ear before switching | `config/podcast.json` |
 
 Then subscribe in a podcast app with your private feed address.
