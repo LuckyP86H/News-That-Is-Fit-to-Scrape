@@ -63,6 +63,13 @@ function droppedVocabularyLine(payload: EditionProgress | DailyEditionResult): s
   return `Dropped vocabulary: ${formatDroppedVocabulary(payload.droppedVocabulary)}`;
 }
 
+/** One line naming the podcast children, only for runs that requested any. */
+function episodeLines(result: DailyEditionResult): string[] {
+  if (!result.episodes?.length) return [];
+  const list = result.episodes.map((e) => `${e.language} ${e.status === 'started' ? 'started' : 'failed to start'}`);
+  return [`Podcast: ${list.join(', ')}`];
+}
+
 /**
  * The page-excerpts line. A run before the 'page-excerpts' patch (or one
  * still before its fetch step) has no counts; an empty count object means
@@ -110,6 +117,7 @@ export function formatEditionReport(input: {
           : `Web export: ${data.result.exportStatus}`,
       );
     }
+    lines.push(...episodeLines(data.result));
   } else {
     lines.push(`Status: ${data.statusName.toLowerCase().replaceAll('_', ' ')}`);
     if (data.failureMessage) {

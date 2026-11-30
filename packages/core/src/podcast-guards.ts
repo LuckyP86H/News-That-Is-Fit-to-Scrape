@@ -1,0 +1,331 @@
+// The deterministic half of the script check (design Section 4.4): cheap rules
+// run in code before the model check. Every problem names its turn and says what
+// to do, because the list is the rewrite's feedback. Pure.
+import type { EpisodeScript, PodcastLanguage, ScriptTurn } from './episode.ts';
+import { describesItsSources, type EpisodeMaterial, type ShowShape, storyDepth } from './podcast-material.ts';
+import { numberMentions, unsupportedNumbers } from './podcast-numbers.ts';
+import { backchannelsIn, scriptMinutes, speechUnits, VOICE_TAGS } from './podcast-text.ts';
+
+export interface GuardContext {
+  language: PodcastLanguage;
+  date: string;
+  hosts: readonly string[];
+  material: EpisodeMaterial;
+  shape: ShowShape;
+  /** Story IDs the producer chose to discuss in depth; each needs its own segment. */
+  plannedDeep?: readonly number[];
+}
+
+interface Banned {
+  pattern: RegExp;
+  why: string;
+}
+
+const COMMON_BANNED: readonly Banned[] = [
+  { pattern: /\bexcerpts?\b|\bbody text\b|\btitle[- ]only\b|摘录|正文/i, why: 'talks about the source material' },
+];
+
+const BANNED: Record<PodcastLanguage, readonly Banned[]> = {
+  en: [
+    {
+      pattern: /\b(?:the|our|this|these|my) (?:source|sources|summary|article says)\b(?![- ]code)/i,
+      why: 'talks about the source material; name the outlet or just say what happened',
+    },
+    {
+      pattern: /\baccording to (?:the|our) (?:source|article|report summary)/i,
+      why: 'talks about the source material',
+    },
+    {
+      pattern: /\b(?:great|good|excellent|fantastic|awesome) question\b|\bthat's a great point\b/i,
+      why: 'AI-podcast cliché; just answer',
+    },
+    {
+      pattern:
+        /\b(?:delve|deep dive|dive (?:right )?in(?:to)?|buckle up|game[- ]changer|without further ado|stay tuned|only time will tell|in today's (?:fast-paced )?world|the possibilities are endless|mind[- ]blow(?:n|ing)|it's worth noting|let's unpack|in a world where)\b/i,
+      why: 'AI-podcast cliché; say it plainly',
+    },
+    {
+      pattern: /\b(?:breaking news|in other news|our listeners|ladies and gentlemen|this just in|welcome back to)\b/i,
+      why: 'announcer register',
+    },
+    { pattern: /\bas an AI\b|\blanguage model like me\b/i, why: 'the hosts never talk about being a model mid-show' },
+    {
+      pattern:
+        /\b(?:the )?report (?:only|doesn't|does not|didn't|did not)\b|\bno word (?:on|yet)\b|\b(?:hasn't|haven't|didn't|has not|did not) (?:said|say|specified|specify|disclosed|disclose|commented|comment)\b|\bwe (?:have )?(?:got )?(?:zero|no) (?:numbers|details|information)\b/i,
+      why: 'claims about what the reporting leaves out; ask it as your own question instead',
+    },
+    {
+      pattern: /\bnotorious(?:ly)?\b|\bfamously\b|\beveryone knows\b/i,
+      why: 'a sweeping claim the material does not make',
+    },
+    {
+      pattern:
+        /\bI(?:'ve| have)? (?:just )?(?:tried|tested|used|installed|benchmarked|played (?:around )?with|ran) (?:it|this|that|them|one)\b|\bI(?:'ve| have) been (?:using|testing|running)\b|\b(?:yesterday|last night|last week),? I\b|\bin my (?:last|old|previous) job\b/i,
+      why: 'invented personal experience',
+    },
+  ],
+  zh: [
+    {
+      pattern: /来源(?:称|显示|提到|指出|里|中)|消息来源|原文|该摘要|摘要(?:里|中|指出|显示)|据来源/,
+      why: '在谈论资料本身',
+    },
+    {
+      pattern: /(?:好|这)个?问题问得(?:很)?好|问得(?:很)?好|好问题|你说得太对了|说得太好了/,
+      why: 'AI 播客套话，直接回答',
+    },
+    {
+      pattern:
+        /值得一提的是|让我们拭目以待|拭目以待|不得不说|综上所述|总而言之|话不多说|让我们一起|让我们深入|深入探讨|在(?:当今|这个)(?:快节奏|日新月异)的|未来可期|赋能|保驾护航|重磅(?:消息|来袭)|干货满满/,
+      why: '套话或书面腔，换成口语',
+    },
+    { pattern: /各位听众|听众朋友|欢迎收听|本台|下面播报|据悉|(?:^|[。！？])据报道/, why: '播音腔' },
+    { pattern: /作为(?:一个)?(?:AI|人工智能)/, why: '节目里不以模型身份说话' },
+    { pattern: /我(?:自己)?(?:试(?:了|过)|用过|亲测|测过|装过|跑过)|我(?:昨天|上周|前几天)/, why: '虚构个人经历' },
+    {
+      pattern: /(?:报道|消息|官方|他们|公司)(?:里|中)?(?:并)?(?:没有?|未)(?:提|说|透露|公布|说明|回应|给出)/,
+      why: '评论报道没说什么；改成你自己的问题',
+    },
+    { pattern: /众所周知|大家都知道|向来如此/, why: '材料里没有的泛泛断言' },
+    {
+      pattern:
+        /(?:完全|全都|压根|一概)没(?:有)?(?:提|说|给|讲)|(?:规格|数字|数据|细节|型号|时间表)(?:上)?(?:也|都)(?:没|未)(?:有)?(?:给|提|说|公布)|没(?:有)?(?:给出?)?具体(?:的)?(?:数字|数据|细节)/,
+      why: '评论报道没说什么；改成你自己的问题',
+    },
+    { pattern: /别脑补|咱们不脑补|别猜动机|按材料|根据材料/, why: '节目里不谈写作规则' },
+  ],
+};
+
+/** Full forms a person talking would contract; a few are emphasis, many sound read aloud. */
+const UNCONTRACTED =
+  /\b(?:it is|that is|there is|what is|here is|I am|we are|you are|they are|do not|does not|is not|are not|cannot|I would|we will)\b/gi;
+const MAX_UNCONTRACTED = 4;
+
+const MAX_TURN_UNITS: Record<PodcastLanguage, number> = { en: 75, zh: 140 };
+const SHORT_TURN_UNITS: Record<PodcastLanguage, number> = { en: 10, zh: 16 };
+const LENGTH_RANGE = { min: 0.7, max: 1.35 };
+
+/** Every number the day's stories state, plus the edition's own metadata. */
+export function allowedNumbers(context: Pick<GuardContext, 'material' | 'shape' | 'date'>): number[] {
+  const { material, shape, date } = context;
+  const texts: string[] = [];
+  for (const s of material.stories) {
+    texts.push(s.headlineEn, s.summaryEn, s.whyEn, s.headlineZh, s.summaryZh, s.whyZh);
+    for (const source of s.sources) texts.push(source.name, source.title, source.excerpt);
+  }
+  for (const w of material.words) texts.push(w.term, w.definitionEn, w.glossZh);
+  for (const e of material.recentEpisodes) texts.push(e.title, ...e.date.split('-'));
+  const values = texts.flatMap((t) => numberMentions(t).map((m) => m.value));
+  const [year = 0, month = 0, day = 0] = date.split('-').map(Number);
+  const speakable = material.stories.filter((s) => storyDepth(s) !== 'none').length;
+  return [
+    ...values,
+    year,
+    month,
+    day,
+    material.stories.length,
+    speakable,
+    shape.deepStories,
+    shape.briefStories,
+    shape.deepStories + shape.briefStories,
+    Math.round(shape.targetMinutes),
+  ];
+}
+
+const sentences = (text: string, language: PodcastLanguage): number =>
+  text.split(/[.!?。！？]+(?:\s|$|(?=\p{Script=Han}))/u).filter((s) => speechUnits(s, language) >= 6).length;
+
+/** The first word (or two Chinese characters) of a turn, to catch repeated openers. */
+function opener(text: string, language: PodcastLanguage): string {
+  const clean = text.replace(/<[^<>]*>|\|[^|]*\|/g, ' ').trim();
+  if (language === 'en') return /^[A-Za-z']+/.exec(clean)?.[0].toLowerCase() ?? '';
+  return /^\p{Script=Han}{2}/u.exec(clean)?.[0] ?? '';
+}
+
+/** Openers so ordinary that only heavy repetition is a problem. */
+const PLAIN_OPENERS = new Set(['the', 'a', 'and', 'it', 'i', 'this', '我们', '这个', '一个']);
+
+export function scriptProblems(script: EpisodeScript, context: GuardContext): string[] {
+  const { language, hosts, material, shape } = context;
+  const problems: string[] = [];
+  if (script.language !== language) problems.push(`The script language is ${script.language}, expected ${language}.`);
+
+  const eligible = new Map(
+    material.stories.filter((s) => storyDepth(s) !== 'none').map((s) => [s.storyId, s] as const),
+  );
+  const flat = script.segments.flatMap((segment) => segment.turns.map((turn) => ({ segment, turn })));
+  const allowed = allowedNumbers(context);
+  const label = (i: number, turn: ScriptTurn) => `Turn ${i + 1} (${turn.speaker}, ${turn.kind})`;
+
+  // ---- Structure ------------------------------------------------------------
+  const kinds = script.segments.map((s) => s.kind);
+  if (kinds[0] !== 'open' || kinds.filter((k) => k === 'open').length !== 1) {
+    problems.push('The show must start with exactly one "open" segment.');
+  }
+  if (kinds.at(-1) !== 'close' || kinds.filter((k) => k === 'close').length !== 1) {
+    problems.push('The show must end with exactly one "close" segment.');
+  }
+  const deepSegments = script.segments.filter((s) => s.kind === 'story');
+  for (const segment of deepSegments) {
+    if (segment.storyId === undefined || !eligible.has(segment.storyId)) {
+      problems.push(`Story segment "${segment.title}" needs the storyId of one of today's usable stories.`);
+    }
+  }
+  const ids = deepSegments.map((s) => s.storyId);
+  if (new Set(ids).size !== ids.length) problems.push('Two story segments are about the same story.');
+  for (const id of context.plannedDeep ?? []) {
+    if (!ids.includes(id)) problems.push(`The plan gives story ${id} its own segment, but there is none.`);
+  }
+  const closing = script.segments.find((s) => s.kind === 'close');
+  if (closing && !closing.turns.some((t) => t.kind === 'reflect')) {
+    problems.push('The "close" segment needs a "reflect" turn: the one-breath recap and the closing thought.');
+  }
+  if (flat.at(-1)?.turn.kind !== 'signoff') problems.push('The last turn must be the sign-off.');
+
+  const wordTurns = flat.filter(({ segment, turn }) => segment.kind === 'word' || turn.kind === 'word');
+  if (material.words.length === 0 && wordTurns.length > 0) {
+    problems.push('No vocabulary card passed the check today: remove the word of the day entirely.');
+  } else if (wordTurns.length > 0) {
+    const said = wordTurns.map(({ turn }) => turn.text.toLowerCase()).join(' ');
+    if (!material.words.some((w) => said.includes(w.term.toLowerCase()))) {
+      problems.push(`The word of the day must be one of: ${material.words.map((w) => w.term).join(', ')}.`);
+    }
+  }
+
+  // ---- Turn by turn ---------------------------------------------------------
+  const share = new Map<string, number>(hosts.map((h) => [h, 0]));
+  let run = 0;
+  let backchannels = 0;
+  flat.forEach(({ segment, turn }, i) => {
+    const at = label(i, turn);
+    if (!hosts.includes(turn.speaker)) problems.push(`${at}: the only speakers are ${hosts.join(' and ')}.`);
+    share.set(turn.speaker, (share.get(turn.speaker) ?? 0) + speechUnits(turn.text, language));
+    run = flat[i - 1]?.turn.speaker === turn.speaker ? run + 1 : 1;
+    if (run === 4) problems.push(`${at}: one host has four turns in a row; let the other in, or merge turns.`);
+
+    const storyId = turn.storyId ?? segment.storyId;
+    if (storyId !== undefined && !eligible.has(storyId)) {
+      problems.push(`${at}: story ${storyId} is not one of today's usable stories.`);
+    }
+    if (turn.kind === 'news' && storyId === undefined) problems.push(`${at}: a news turn needs a storyId.`);
+
+    const units = speechUnits(turn.text, language);
+    if (units > MAX_TURN_UNITS[language]) {
+      problems.push(
+        `${at}: too long to say in one breath (${units} ${language === 'en' ? 'words' : '字'}, limit ${MAX_TURN_UNITS[language]}); split it with a reaction or question from the other host.`,
+      );
+    }
+    if (turn.kind === 'explain' && sentences(turn.text, language) > 3) {
+      problems.push(`${at}: an explanation is at most two sentences.`);
+    }
+
+    const numbers = unsupportedNumbers(turn.text.replaceAll('|', ' '), allowed);
+    if (numbers.length > 0) {
+      problems.push(
+        `${at}: ${numbers.map((n) => `"${n}"`).join(', ')} is not a number any of today's stories states; use only stated numbers, with no arithmetic or rounding, or drop it.`,
+      );
+    }
+
+    const plain = turn.text.replace(/<[^<>]*>/g, ' ').replaceAll('|', ' ');
+    for (const { pattern, why } of [...COMMON_BANNED, ...BANNED[language]]) {
+      const hit = pattern.exec(plain);
+      if (hit) problems.push(`${at}: "${hit[0].trim()}" is banned (${why}).`);
+    }
+
+    for (const tag of turn.text.match(/<[^<>]*>/g) ?? []) {
+      if (!(VOICE_TAGS as readonly string[]).includes(tag)) {
+        problems.push(`${at}: ${tag} is not an allowed voice tag (${VOICE_TAGS.join(' ')}).`);
+      }
+    }
+    if ((turn.text.match(/\|/g)?.length ?? 0) % 2 !== 0) problems.push(`${at}: unbalanced | around a backchannel.`);
+    const inside = backchannelsIn(turn.text);
+    backchannels += inside.length;
+    if (inside.length > 1) problems.push(`${at}: at most one backchannel in a turn.`);
+    if (inside.some((b) => speechUnits(b, language) > 4)) {
+      problems.push(`${at}: a |backchannel| is a short listener sound, not a sentence.`);
+    }
+    if (/\*[^*]+\*|https?:\/\/|[#`[\]]|[(（](?:laughs?|pause|chuckles?|笑|停顿)/i.test(turn.text)) {
+      problems.push(`${at}: contains stage directions, markdown or a link; write only spoken words and voice tags.`);
+    }
+    if (describesAsSource(turn.text)) problems.push(`${at}: talks about the sources instead of the news.`);
+  });
+
+  // Titles and the description are read by listeners too.
+  for (const text of [script.title, script.description, ...script.segments.map((s) => s.title)]) {
+    const numbers = unsupportedNumbers(text, allowed);
+    if (numbers.length > 0) {
+      problems.push(`Title or description "${text}": ${numbers.join(', ')} is not a number today's stories state.`);
+    }
+    const hit = [...COMMON_BANNED, ...BANNED[language]].map((b) => b.pattern.exec(text)?.[0]).find(Boolean);
+    if (hit) problems.push(`Title or description "${text}": "${hit}" is banned.`);
+  }
+
+  // ---- The show as a whole --------------------------------------------------
+  const total = [...share.values()].reduce((a, b) => a + b, 0);
+  for (const host of hosts) {
+    if (total > 0 && (share.get(host) ?? 0) / total < 0.25) {
+      problems.push(`${host} says less than a quarter of the show; make it a conversation between two people.`);
+    }
+  }
+  if (backchannels > Math.ceil(flat.length * 0.4)) {
+    problems.push(
+      `${backchannels} backchannels in ${flat.length} turns is too many; keep about one every three turns.`,
+    );
+  }
+  if (language === 'en') {
+    const formal = flat.flatMap(({ turn }) => turn.text.replaceAll('\u2019', "'").match(UNCONTRACTED) ?? []);
+    if (formal.length > MAX_UNCONTRACTED) {
+      problems.push(
+        `${formal.length} uncontracted phrases ("${[...new Set(formal.map((f) => f.toLowerCase()))].slice(0, 4).join('", "')}") sound read aloud; contract them (it's, that's, I'm, don't).`,
+      );
+    }
+  }
+  const openers = new Map<string, number>();
+  for (const { turn } of flat) {
+    if (turn.kind === 'greeting' || turn.kind === 'signoff') continue;
+    const first = opener(turn.text, language);
+    if (first) openers.set(first, (openers.get(first) ?? 0) + 1);
+  }
+  const limit = Math.max(3, Math.ceil(flat.length * 0.13));
+  for (const [first, count] of openers) {
+    if (count > (PLAIN_OPENERS.has(first) ? limit * 2 : limit)) {
+      problems.push(`${count} turns open with "${first}" (limit ${limit}); vary how turns begin.`);
+    }
+  }
+  const lengths = flat.map(({ turn }) => speechUnits(turn.text, language));
+  if (lengths.length >= 12) {
+    const short = lengths.filter((n) => n <= SHORT_TURN_UNITS[language]).length;
+    if (short / lengths.length < 0.15) {
+      problems.push(
+        `Only ${short} of ${lengths.length} turns are short (${SHORT_TURN_UNITS[language]} ${language === 'en' ? 'words' : '字'} or fewer); real talk has many quick reactions and short questions, about one turn in four.`,
+      );
+    }
+    const mean = lengths.reduce((a, b) => a + b, 0) / lengths.length;
+    const spread = Math.sqrt(lengths.reduce((a, b) => a + (b - mean) ** 2, 0) / lengths.length) / mean;
+    if (spread < 0.35) {
+      problems.push('The turns are all about the same length; mix very short reactions with longer explanations.');
+    }
+  }
+  const minutes = scriptMinutes(script);
+  if (minutes < shape.targetMinutes * LENGTH_RANGE.min || minutes > shape.targetMinutes * LENGTH_RANGE.max) {
+    const wanted = Math.round(shape.targetMinutes * (language === 'en' ? 165 : 260));
+    const have = Math.round(minutes * (language === 'en' ? 165 : 260));
+    problems.push(
+      `The show runs about ${minutes.toFixed(1)} minutes (${have} ${language === 'en' ? 'words' : '字'}); aim for ${shape.targetMinutes} minutes (about ${wanted}).`,
+    );
+  }
+  return problems;
+}
+
+/** A turn that says the material is missing, in the words older meta-summaries used. */
+function describesAsSource(text: string): boolean {
+  return describesItsSources({
+    storyId: 0,
+    headlineEn: text,
+    summaryEn: '',
+    whyEn: '',
+    headlineZh: '',
+    summaryZh: '',
+    whyZh: '',
+    sources: [],
+  });
+}

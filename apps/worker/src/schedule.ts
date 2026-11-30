@@ -2,7 +2,7 @@
 // 06:30 America/Toronto, start `dailyEditionWorkflow` with no edition date —
 // the workflow dates itself from the schedule's scheduled start time, so a
 // run the Mac slept through still editions the morning it was scheduled for.
-import { DAILY_EDITION_SCHEDULE_ID } from '@newsroom/core';
+import { DAILY_EDITION_SCHEDULE_ID, PODCAST_LANGUAGES, type PodcastLanguage } from '@newsroom/core';
 import {
   ScheduleAlreadyRunning,
   type ScheduleClient,
@@ -37,7 +37,7 @@ export const EDITION_TIME_ZONE = 'America/Toronto';
  * `TemporalScheduledById` / `TemporalScheduledStartTime` search attributes
  * (PR #17 review fix; see `editionWorkflowId` in @newsroom/core).
  */
-export function dailyEditionScheduleOptions(): ScheduleOptions {
+export function dailyEditionScheduleOptions(podcastLanguages: readonly PodcastLanguage[] = []): ScheduleOptions {
   return {
     scheduleId: DAILY_SCHEDULE_ID,
     spec: {
@@ -48,7 +48,7 @@ export function dailyEditionScheduleOptions(): ScheduleOptions {
       type: 'startWorkflow',
       workflowType: 'dailyEditionWorkflow',
       taskQueue: TASK_QUEUE,
-      args: [{ approval: 'auto' }],
+      args: [{ approval: 'auto', ...(podcastLanguages.length > 0 ? { podcastLanguages: [...podcastLanguages] } : {}) }],
     },
     policies: {
       overlap: ScheduleOverlapPolicy.SKIP,
@@ -58,13 +58,36 @@ export function dailyEditionScheduleOptions(): ScheduleOptions {
 }
 
 /**
+ * The podcast languages asked for in NEWSROOM_PODCAST_LANGUAGES ("en", "zh" or
+ * "en,zh"). None unless asked: a language is enabled only after the owner has
+ * passed it at the listening audition.
+ */
+export function podcastLanguagesFromEnv(value: string | undefined): PodcastLanguage[] {
+  const asked = (value ?? '')
+    .split(',')
+    .map((v) => v.trim())
+    .filter(Boolean);
+  for (const language of asked) {
+    if (!(PODCAST_LANGUAGES as readonly string[]).includes(language)) {
+      throw new Error(
+        `NEWSROOM_PODCAST_LANGUAGES: unknown language "${language}" (expected ${PODCAST_LANGUAGES.join(', ')})`,
+      );
+    }
+  }
+  return PODCAST_LANGUAGES.filter((l) => asked.includes(l));
+}
+
+/**
  * Creates the daily schedule, or updates it in place when it already exists —
  * re-running the setup is the normal way to change the spec, never an error.
  * An update also unpauses, so this doubles as the "unpause the local
  * schedule" step when returning from Temporal Cloud (plan Step 9, Option A).
  */
-export async function upsertDailyEditionSchedule(schedule: ScheduleClient): Promise<'created' | 'updated'> {
-  const options = dailyEditionScheduleOptions();
+export async function upsertDailyEditionSchedule(
+  schedule: ScheduleClient,
+  podcastLanguages: readonly PodcastLanguage[] = [],
+): Promise<'created' | 'updated'> {
+  const options = dailyEditionScheduleOptions(podcastLanguages);
   try {
     await schedule.create(options);
     return 'created';

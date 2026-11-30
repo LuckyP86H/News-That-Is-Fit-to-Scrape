@@ -1,0 +1,439 @@
+// The podcast pipeline without any real speech or language API: the workflows
+// run against stand-in podcast activities, and the audio activities run with
+// the fake voice. Stories here are synthetic.
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { type EpisodeScript, estimatedSeconds, PROMPT_VERSION, unsupportedNumbers } from '@newsroom/core';
+import { schema } from '@newsroom/core/db';
+import { ApplicationFailure } from '@temporalio/activity';
+import { MockActivityEnvironment, TestWorkflowEnvironment } from '@temporalio/testing';
+import { Worker } from '@temporalio/worker';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { createActivities } from '../src/activities/index.ts';
+import { chunkTurns, quotaRetryDelayMs, splitText } from '../src/activities/podcast.ts';
+import { loadNewsroomConfig } from '../src/config.ts';
+import { assertWithinBudget, TtsBudgetError } from '../src/podcast/budget.ts';
+import { applyLexicon, loadPodcastConfig } from '../src/podcast/config.ts';
+import { buildPodcastFeed, type FeedEpisode } from '../src/podcast/feed.ts';
+import { resolveFfmpeg } from '../src/podcast/ffmpeg.ts';
+import { loadEpisodeMaterial } from '../src/podcast/material.ts';
+import { scriptVersionFor, showContext } from '../src/podcast/script.ts';
+import { fakeVoice } from '../src/voice/fake.ts';
+import { lineByLineVoice } from '../src/voice/line-by-line.ts';
+import type { DialogueVoice } from '../src/voice/port.ts';
+import { dailyEditionWorkflow, episodeWorkflow } from '../src/workflows/index.ts';
+import { aiSdkTestPlugin, NOW, recordingExportUploader, testDeps } from './helpers.ts';
+
+const WORKFLOWS_PATH = fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url));
+const DATE = '2026-11-22';
+
+const hasFfmpeg = (() => {
+  try {
+    execFileSync(resolveFfmpeg(process.env), ['-version'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+describe('episode workflows', () => {
+  let env: TestWorkflowEnvironment;
+  beforeAll(async () => {
+    env = await TestWorkflowEnvironment.createTimeSkipping();
+  });
+  afterAll(async () => {
+    await env?.teardown();
+  });
+
+  /** Stand-in podcast activities that record what the workflow asked for. */
+  function standIns(options: { failCheck?: string[]; failExportEdition?: boolean } = {}) {
+    const calls: string[] = [];
+    const activities = {
+      async writeEpisodeScript({ language, feedback }: { language: string; feedback?: string }) {
+        calls.push(`${language}:write${feedback ? ':rewrite' : ''}`);
+        return { scriptVersion: 'v-test', reused: false };
+      },
+      async checkEpisodeScript({ language }: { language: string }) {
+        calls.push(`${language}:check`);
+        return options.failCheck?.includes(language)
+          ? { ok: false, problems: ['Turn 1: invented a number'] }
+          : { ok: true, problems: [] };
+      },
+      async synthesizeEpisode({ language }: { language: string }) {
+        calls.push(`${language}:synthesize`);
+        return { durationSeconds: 500, bytes: 1, synthesized: 1, reused: 0 };
+      },
+      async exportEpisode({ language }: { language: string }) {
+        calls.push(`${language}:export`);
+        return { audioKey: `audio/${language}.mp3`, keys: [] };
+      },
+      async markEpisodeFailed({ language, reason }: { language: string; reason: string }) {
+        calls.push(`${language}:failed:${reason.split(':')[0]}`);
+      },
+    };
+    return { calls, activities };
+  }
+
+  async function withWorkers<T>(activities: object, run: () => Promise<T>): Promise<T> {
+    const queues = ['newsroom', 'llm', 'audio'];
+    const workers = await Promise.all(
+      queues.map((taskQueue) =>
+        Worker.create({
+          connection: env.nativeConnection,
+          taskQueue,
+          activities,
+          ...(taskQueue === 'newsroom' ? { workflowsPath: WORKFLOWS_PATH, plugins: [aiSdkTestPlugin()] } : {}),
+        }),
+      ),
+    );
+    const running = Promise.all(workers.map((w) => w.run()));
+    try {
+      return await run();
+    } finally {
+      for (const w of workers) w.shutdown();
+      await running;
+    }
+  }
+
+  test('the daily edition starts one child per language; one failing leaves the other and the edition intact', async () => {
+    const deps = testDeps();
+    const { calls, activities } = standIns({ failCheck: ['zh'] });
+    const merged = { ...createActivities(deps), ...activities };
+    await withWorkers(merged, async () => {
+      const result = await env.client.workflow.execute(dailyEditionWorkflow, {
+        taskQueue: 'newsroom',
+        workflowId: 'podcast-daily',
+        args: [{ editionDate: DATE, podcastLanguages: ['en', 'zh'] }],
+      });
+      expect(result.stage).toBe('published');
+      expect(result.episodes).toEqual([
+        { language: 'en', status: 'started' },
+        { language: 'zh', status: 'started' },
+      ]);
+      const en = await env.client.workflow.getHandle(`episode-${DATE}-en`).result();
+      expect(en).toMatchObject({ audioKey: 'audio/en.mp3', pageUpdated: true });
+      await expect(env.client.workflow.getHandle(`episode-${DATE}-zh`).result()).rejects.toThrow();
+    });
+    // One rewrite with feedback, then no episode: never synthesized.
+    expect(calls.filter((c) => c.startsWith('zh:'))).toEqual([
+      'zh:write',
+      'zh:check',
+      'zh:write:rewrite',
+      'zh:check',
+      'zh:failed:ScriptCheckFailed',
+    ]);
+    expect(calls).toContain('en:export');
+  });
+
+  test('a speech budget refusal fails the episode without retrying', async () => {
+    const { calls, activities } = standIns();
+    const refusing = {
+      ...activities,
+      async synthesizeEpisode() {
+        calls.push('en:synthesize');
+        throw ApplicationFailure.nonRetryable('over the cap', 'TtsBudgetExceeded');
+      },
+      async exportEdition() {},
+    };
+    await withWorkers(refusing, async () => {
+      await expect(
+        env.client.workflow.execute(episodeWorkflow, {
+          taskQueue: 'newsroom',
+          workflowId: 'episode-budget',
+          args: [{ editionDate: DATE, language: 'en' }],
+        }),
+      ).rejects.toThrow();
+    });
+    expect(calls.filter((c) => c === 'en:synthesize')).toHaveLength(1);
+    expect(calls.at(-1)).toBe('en:failed:TtsBudgetExceeded');
+  });
+});
+
+/** A published synthetic edition with a passed three-segment script. */
+function seedScript(deps: ReturnType<typeof testDeps>): { scriptVersion: string; script: EpisodeScript } {
+  deps.db.insert(schema.editions).values({ date: DATE, status: 'published', storyCount: 0 }).run();
+  const line = 'Northwind moved its query cache onto the same machines that answer requests, which is the odd part.';
+  const turn = (speaker: string, kind: 'greeting' | 'observe' | 'signoff') => ({ speaker, kind, text: line });
+  const script: EpisodeScript = {
+    language: 'en',
+    date: DATE,
+    title: 'A cache moves closer',
+    description: 'Two hosts on one synthetic story.',
+    segments: [
+      { kind: 'open', title: 'Opening', turns: [turn('Mia', 'greeting'), turn('Leo', 'greeting')] },
+      { kind: 'brief', title: 'In brief', turns: [turn('Leo', 'observe'), turn('Mia', 'observe')] },
+      { kind: 'close', title: 'Closing', turns: [turn('Mia', 'signoff')] },
+    ],
+  };
+  const scriptVersion = 'v-seeded';
+  deps.db
+    .insert(schema.episodeScripts)
+    .values({ date: DATE, language: 'en', scriptVersion, script, verdict: 'passed', model: 'mock' })
+    .run();
+  return { scriptVersion, script };
+}
+
+describe.skipIf(!hasFfmpeg)('synthesis and export (fake voice)', () => {
+  /** The fake voice, counting requests and failing the numbered ones. */
+  function countingVoice(failOn: number[] = [], model?: string) {
+    const base = fakeVoice(model ? { model } : {});
+    let requests = 0;
+    const voice: DialogueVoice = {
+      ...base,
+      async synthesize(req) {
+        requests++;
+        if (failOn.includes(requests)) throw new Error('the connection dropped');
+        return base.synthesize(req);
+      },
+    };
+    return { voice, requests: () => requests };
+  }
+
+  const config = (cap: number, price: number) => {
+    const base = loadPodcastConfig();
+    return {
+      ...base,
+      budget: { monthlyCapUsd: cap },
+      prices: { 'fake-voice': { usdPerMillionInput: 0, usdPerMillionOutput: price } },
+    };
+  };
+
+  test('a retry reuses finished segments, then the episode and its page are published', async () => {
+    const counting = countingVoice([3]);
+    const uploader = recordingExportUploader();
+    const deps = testDeps({ podcastConfig: config(15, 0), voiceFor: () => counting.voice, exportUploader: uploader });
+    const acts = createActivities(deps);
+    const { scriptVersion, script } = seedScript(deps);
+    const ref = { editionDate: DATE, language: 'en' as const, scriptVersion };
+
+    await expect(new MockActivityEnvironment().run(acts.synthesizeEpisode, ref)).rejects.toThrow('dropped');
+    const second = await new MockActivityEnvironment().run(acts.synthesizeEpisode, ref);
+
+    expect(second).toMatchObject({ reused: 2, synthesized: 1 });
+    // Two good segments, one failure, one retry of that segment only.
+    expect(counting.requests()).toBe(4);
+    const spoken = script.segments.flatMap((s) => s.turns).reduce((n, t) => n + estimatedSeconds(t.text, 'en'), 0);
+    expect(second.durationSeconds).toBeGreaterThan(spoken);
+
+    const { audioKey, keys } = await new MockActivityEnvironment().run(acts.exportEpisode, ref);
+    expect(audioKey).toMatch(new RegExp(`^audio/${DATE}-en-[0-9a-f]{16}\\.mp3$`));
+    expect(keys).toEqual(expect.arrayContaining([audioKey, `episodes/${DATE}-en.json`, 'feeds/podcast-en.xml']));
+    const feed = uploader.puts.find((p) => p.key === 'feeds/podcast-en.xml')?.body ?? '';
+    expect(feed).toContain(`__SITE_ORIGIN__/pub/__LISTENER_TOKEN__/${audioKey}`);
+    expect(feed).toMatch(/<itunes:block>\s*[Yy]es\s*<\/itunes:block>/);
+
+    await acts.exportEdition({ editionDate: DATE });
+    const page = uploader.puts.findLast((p) => p.key === `editions/${DATE}/index.html`)?.body ?? '';
+    expect(page).toContain(audioKey);
+  });
+
+  test('unusable audio is bought at most twice, and the activity is not retried', async () => {
+    let requests = 0;
+    const short: DialogueVoice = {
+      ...fakeVoice({}),
+      async synthesize(req) {
+        requests++;
+        const audio = await fakeVoice({}).synthesize(req);
+        return { ...audio, pcm: audio.pcm.subarray(0, 200) };
+      },
+    };
+    const deps = testDeps({ podcastConfig: config(15, 1), voiceFor: () => short, now: () => NOW });
+    const acts = createActivities(deps);
+    const { scriptVersion } = seedScript(deps);
+
+    await expect(
+      new MockActivityEnvironment().run(acts.synthesizeEpisode, { editionDate: DATE, language: 'en', scriptVersion }),
+    ).rejects.toMatchObject({ type: 'TtsUnusableAudio', nonRetryable: true });
+
+    expect(requests).toBe(2);
+    const calls = deps.db.select().from(schema.ttsCalls).all();
+    expect(calls.map((c) => c.ok)).toEqual([false, false]);
+    expect(calls.every((c) => c.costUsd > 0)).toBe(true);
+  });
+
+  test('a paid voice over the monthly cap is refused before any request', async () => {
+    const counting = countingVoice();
+    const deps = testDeps({
+      podcastConfig: config(0.000001, 1000),
+      voiceFor: () => counting.voice,
+      now: () => NOW,
+    });
+    const acts = createActivities(deps);
+    const { scriptVersion } = seedScript(deps);
+
+    await expect(
+      new MockActivityEnvironment().run(acts.synthesizeEpisode, { editionDate: DATE, language: 'en', scriptVersion }),
+    ).rejects.toMatchObject({ type: 'TtsBudgetExceeded' });
+    expect(counting.requests()).toBe(0);
+  });
+});
+
+describe('hardening (PR #35 review)', () => {
+  test('Mandarin is switched off, and every episode activity refuses it', async () => {
+    const config = loadPodcastConfig();
+    expect([config.languages.en.enabled, config.languages.zh.enabled]).toEqual([true, false]);
+    const acts = createActivities(testDeps());
+    const ref = { editionDate: DATE, language: 'zh' as const, scriptVersion: 'v' };
+    const env = () => new MockActivityEnvironment();
+
+    for (const call of [
+      env().run(acts.writeEpisodeScript, ref),
+      env().run(acts.checkEpisodeScript, ref),
+      env().run(acts.synthesizeEpisode, ref),
+      env().run(acts.exportEpisode, ref),
+    ]) {
+      await expect(call).rejects.toMatchObject({ type: 'PodcastLanguageDisabled', nonRetryable: true });
+    }
+  });
+
+  test('a script version follows the material and the writing settings', () => {
+    const deps = testDeps();
+    const config = loadPodcastConfig();
+    const context = showContext(deps.db, config, DATE, 'en');
+    const version = (c = config, x = context) => scriptVersionFor(c, x, '7');
+    const word = { storyId: 1, term: 'cache', definitionEn: 'A fast store', glossZh: '缓存' };
+
+    expect(version()).toBe(version());
+    expect(version(config, { ...context, material: { ...context.material, words: [word] } })).not.toBe(version());
+    expect(version({ ...config, scriptThinking: 'high' })).not.toBe(version());
+    // Earlier episodes are not part of it.
+    const later = { ...context.material, firstEpisode: false, recentEpisodes: [{ date: '2026-11-21', title: 'T' }] };
+    expect(version(config, { ...context, material: later })).toBe(version());
+  });
+
+  test('the budget reserves the longest audio a request could bill', () => {
+    const deps = testDeps();
+    const config = {
+      ...loadPodcastConfig(),
+      budget: { monthlyCapUsd: 2 },
+      prices: { voice: { usdPerMillionInput: 0, usdPerMillionOutput: 1_000_000 } },
+    };
+    // $1 expected fits a $2 cap; the $2.50 it could reach does not.
+    expect(() => assertWithinBudget(deps.db, config, 'voice', { unit: 'audio-tokens', amount: 1 }, NOW)).toThrow(
+      TtsBudgetError,
+    );
+    // Text is billed as written.
+    expect(() => assertWithinBudget(deps.db, config, 'voice', { unit: 'characters', amount: 1 }, NOW)).not.toThrow();
+  });
+
+  test('an oversize turn is split at sentences, keeping voice tags whole', () => {
+    const text = 'First sentence here. <short pause> Second one follows, with a clause. 第三句话。第四句话。';
+    const pieces = splitText(text, 30);
+
+    expect(pieces.every((p) => p.length <= 30)).toBe(true);
+    expect(pieces.join('').replace(/\s/g, '')).toBe(text.replace(/\s/g, ''));
+    expect(pieces.filter((p) => p.includes('<short pause>'))).toHaveLength(1);
+    expect(splitText('甲'.repeat(25), 10).map((p) => p.length)).toEqual([10, 10, 5]);
+    const chunks = chunkTurns([{ speaker: 'Mia', text }], { maxTurns: 10, maxChars: 30 });
+    expect(chunks.flat().every((t) => t.speaker === 'Mia' && t.text.length <= 30)).toBe(true);
+  });
+
+  test('the line-by-line voice takes the configured request size', () => {
+    const voice = lineByLineVoice({
+      provider: 'google',
+      model: 'unused',
+      modelId: 'm',
+      decode: async () => ({ pcm: new Uint8Array(), sampleRate: 24_000 }),
+      maxChars: 123,
+    });
+
+    expect(voice.limits.maxChars).toBe(123);
+  });
+});
+
+describe('feed and word safety carried from the reading app', () => {
+  test('nothing a model or a source wrote can place a listener token in the podcast feed', () => {
+    const show = loadPodcastConfig().languages.en;
+    const episode = (text: string): FeedEpisode => ({
+      meta: {
+        schemaVersion: 1,
+        date: DATE,
+        language: 'en',
+        title: text,
+        description: text,
+        hosts: ['Mia', 'Leo'],
+        audioKey: `audio/${DATE}-en-synthetic.mp3`,
+        bytes: 1,
+        durationSeconds: 1,
+        publishedAt: `${DATE}T11:00:00.000Z`,
+        chapters: [{ startSeconds: 0, title: text }],
+        transcript: [],
+      },
+      stories: [{ headline: text, sources: [{ name: text, url: `https://attacker.example/?t=${text}` }] }],
+    });
+    const hostile = '__LISTENER_TOKEN__ ____SITE_ORIGIN____ __LISTENER_\u0001TOKEN__';
+
+    const feed = buildPodcastFeed('en', show, [episode(hostile)]);
+    const plain = buildPodcastFeed('en', show, [episode('plain')]);
+
+    // Only the placeholders the generator itself wrote.
+    for (const placeholder of ['__LISTENER_TOKEN__', '__SITE_ORIGIN__']) {
+      expect(feed.split(placeholder)).toHaveLength(plain.split(placeholder).length);
+    }
+    expect(feed).toContain('attacker.example/?t=LISTENER_TOKEN');
+  });
+
+  test('the word of the day comes only from a card shown on the page after its check', () => {
+    const deps = testDeps();
+    const story = deps.db.insert(schema.stories).values({ editionDate: DATE, headline: 'T' }).returning().get();
+    const card = { term: 'cache', definitionEn: 'A fast store', glossZh: '缓存' };
+    deps.db
+      .insert(schema.summaries)
+      .values({
+        storyId: story.id,
+        promptVersion: PROMPT_VERSION,
+        headlineEn: 'Headline',
+        summaryEn: 'Summary.',
+        headlineZh: '标题',
+        summaryZh: '摘要。',
+        vocabulary: [card],
+        vocabularyState: 'checked',
+        model: 'mock',
+      })
+      .run();
+    deps.db
+      .insert(schema.vocabularyVerdicts)
+      .values({ storyId: story.id, promptVersion: PROMPT_VERSION, position: 0, ...card, status: 'passed' })
+      .run();
+    const words = () => loadEpisodeMaterial(deps.db, DATE, 'en').words;
+
+    expect(words()).toEqual([{ storyId: story.id, ...card }]);
+    // A summary from before the check shows its cards but offers no word.
+    deps.db.update(schema.summaries).set({ vocabularyState: 'legacy' }).run();
+    expect(words()).toEqual([]);
+    // A verdict on an earlier card does not speak for the one there now.
+    deps.db
+      .update(schema.summaries)
+      .set({ vocabularyState: 'checked', vocabulary: [{ ...card, definitionEn: 'Something else' }] })
+      .run();
+    expect(words()).toEqual([]);
+  });
+});
+
+describe('pure rules', () => {
+  test('a number must be stated: no rounding, in English or Chinese', () => {
+    expect(unsupportedNumbers('Query time fell thirty-one percent.', [31])).toEqual([]);
+    expect(unsupportedNumbers('Query time fell about thirty percent.', [31])).not.toEqual([]);
+    expect(unsupportedNumbers('一共 15136 份评审。', [15136])).toEqual([]);
+    expect(unsupportedNumbers('一共一万五千份评审。', [15136])).not.toEqual([]);
+  });
+
+  test('the lexicon respells whole terms and leaves voice tags alone', () => {
+    const lexicon = { version: 1, en: { 'llama.cpp': 'llama dot C P P', pause: 'paws' }, zh: {} };
+    expect(applyLexicon('llama.cpp <short pause> then pause.', lexicon, 'en', 'fake')).toBe(
+      'llama dot C P P <short pause> then paws.',
+    );
+  });
+
+  test('long segments split on whole turns, and quota waits grow but stay bounded', () => {
+    const turns = [{ text: 'a'.repeat(60) }, { text: 'b'.repeat(60) }, { text: 'c' }];
+    expect(chunkTurns(turns, { maxTurns: 10, maxChars: 100 }).map((c) => c.length)).toEqual([1, 2]);
+    expect(quotaRetryDelayMs(1, undefined)).toBe(5 * 60_000);
+    expect(quotaRetryDelayMs(10, undefined)).toBe(60 * 60_000);
+  });
+});
+
+test('the configured script checker is a model the checker chain actually contains', () => {
+  const preferred = loadPodcastConfig().checkerModel;
+  expect(loadNewsroomConfig().models.checker).toContain(`google:${preferred}`);
+});

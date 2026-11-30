@@ -27,7 +27,7 @@ export interface ReadingFeedEdition {
  * even inside CDATA; placeholders are removed after them, because stripping a
  * character can join one together.
  */
-const feedText = (text: string): string =>
+export const feedText = (text: string): string =>
   withoutFeedPlaceholders(text.replace(/[^\t\n\r\x20-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu, ''));
 
 /** The publish time, or (for a row without one) noon UTC of the edition's own date. */
