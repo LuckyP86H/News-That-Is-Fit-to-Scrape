@@ -156,6 +156,27 @@ function opener(text: string, language: PodcastLanguage): string {
 /** Openers so ordinary that only heavy repetition is a problem. */
 const PLAIN_OPENERS = new Set(['the', 'a', 'and', 'it', 'i', 'this', '我们', '这个', '一个']);
 
+/**
+ * Whether spoken text names a vocabulary term. Terms often carry a gloss or an
+ * abbreviation in brackets, "Crypto Irregularity Review Group (CIRG)" or
+ * "MoE（Mixture of Experts）", which no host says verbatim: either part counts.
+ * Latin-script parts must match as whole words, so "MoE" is not found in "Moenia".
+ */
+export function saysTerm(said: string, term: string): boolean {
+  const text = said.toLowerCase();
+  const normalized = term.replace(/（/g, '(').replace(/）/g, ')').toLowerCase().trim();
+  const inner = /\(([^()]+)\)/.exec(normalized)?.[1];
+  const outer = normalized.replace(/\([^()]*\)/g, ' ');
+  const parts = [normalized, outer, inner]
+    .map((x) => x?.replace(/\s+/g, ' ').trim())
+    .filter((x): x is string => Boolean(x && x.length >= 2));
+  return parts.some((part) => {
+    if (!/^[\x20-\x7e]+$/.test(part)) return text.includes(part);
+    const escaped = part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`).test(text);
+  });
+}
+
 export function scriptProblems(script: EpisodeScript, context: GuardContext): string[] {
   const { language, hosts, material, shape } = context;
   const problems: string[] = [];
@@ -197,8 +218,8 @@ export function scriptProblems(script: EpisodeScript, context: GuardContext): st
   if (material.words.length === 0 && wordTurns.length > 0) {
     problems.push('No vocabulary card passed the check today: remove the word of the day entirely.');
   } else if (wordTurns.length > 0) {
-    const said = wordTurns.map(({ turn }) => turn.text.toLowerCase()).join(' ');
-    if (!material.words.some((w) => said.includes(w.term.toLowerCase()))) {
+    const said = wordTurns.map(({ turn }) => turn.text).join(' ');
+    if (!material.words.some((w) => saysTerm(said, w.term))) {
       problems.push(`The word of the day must be one of: ${material.words.map((w) => w.term).join(', ')}.`);
     }
   }
