@@ -105,14 +105,33 @@ node apps/worker/scripts/podcast-listen.ts <episode.mp3> <episodes/date-lang.jso
 
 Mandarin is switched off (`languages.zh.enabled` in `config/podcast.json`), so no episode is made in it, scheduled or by hand. To audition it, point the worker at a copy of that file with `enabled` set to `true` (`NEWSROOM_PODCAST_CONFIG=<copy>`). `apps/worker/scripts/podcast-script.ts` writes a Mandarin script as text without that.
 
-Backfill the editions that have no episode (a dry run unless `--make` is given; it stops at the first failure):
+### Make missing episodes (backfill), step by step
 
-```sh
-pnpm podcast:backfill --language en             # what is missing, and the estimated speech cost
-pnpm podcast:backfill --language en --limit 1 --make
-```
+Run these from the main checkout on `master`, with the worker running. Only step 4 costs money.
 
-An episode made more than a day after its edition is dated by the edition in the podcast feed.
+1. **Check the worker and the date's edition.** An episode needs a published edition.
+   ```sh
+   sh ops/launchd/install.sh --check
+   pnpm status --from 2026-11-27 --to 2026-11-29
+   ```
+2. **Check the speech provider.** `languages.<lang>.voice` in `config/podcast.json` names it: `gemini-dialogue` needs `GOOGLE_GENERATIVE_AI_API_KEY`, `minimax` needs `MINIMAX_API_KEY` (both in `~/Library/Application Support/newsroom/secrets.env`). After editing either file, restart the worker so it reads them:
+   ```sh
+   launchctl kickstart -k gui/$(id -u)/com.newsroom.worker
+   ```
+3. **Dry run (free).** Lists the missing episodes and the estimated speech cost; nothing is made.
+   ```sh
+   pnpm podcast:backfill --language en --from 2026-11-27 --to 2026-11-29
+   ```
+4. **Make them (paid).** Same command plus `--make`. Add `--limit 1` to try one first. It stops at the first failure.
+   ```sh
+   pnpm podcast:backfill --language en --from 2026-11-27 --to 2026-11-29 --make
+   ```
+5. **Check the result.** Each date should show the language as ready; a failure shows its reason.
+   ```sh
+   pnpm status --from 2026-11-27 --to 2026-11-29
+   ```
+
+Safe to repeat: an episode that is already made is not made again, and a failed one is retried. An episode made late is dated by its edition in the feed. Mandarin is refused while `languages.zh.enabled` is `false`. News itself cannot be backfilled (see "Missed a morning?" below).
 
 Model and cost settings, in the secrets file:
 
