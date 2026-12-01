@@ -124,6 +124,21 @@ export async function writeScript(
   return { script: scriptFromDraft(object, context.language, context.material.date), modelName };
 }
 
+/** The deterministic guards alone: free, so they run after every draft. */
+export function guardProblems(context: ShowContext, script: EpisodeScript, plannedDeep: readonly number[]): string[] {
+  return scriptProblems(script, {
+    language: context.language,
+    date: context.material.date,
+    hosts: context.show.hosts.map((h) => h.name),
+    material: context.material,
+    shape: context.shape,
+    plannedDeep,
+  });
+}
+
+/** Rewrites a draft against the free guards before the paid check sees it. */
+export const MAX_GUARD_REPAIRS = 2;
+
 /**
  * The check: the deterministic guards and the strict model check against the
  * sources. Both always run, so the one rewrite gets every finding at once.
@@ -135,14 +150,7 @@ export async function checkScript(
   script: EpisodeScript,
   plannedDeep: readonly number[],
 ): Promise<string[]> {
-  const problems = scriptProblems(script, {
-    language: context.language,
-    date: context.material.date,
-    hosts: context.show.hosts.map((h) => h.name),
-    material: context.material,
-    shape: context.shape,
-    plannedDeep,
-  });
+  const problems = guardProblems(context, script, plannedDeep);
   const { object } = await generateStructured({
     db: deps.db,
     chain: checkChain(deps, config),

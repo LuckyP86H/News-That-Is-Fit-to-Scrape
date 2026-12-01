@@ -51,7 +51,7 @@ const BANNED: Record<PodcastLanguage, readonly Banned[]> = {
     { pattern: /\bas an AI\b|\blanguage model like me\b/i, why: 'the hosts never talk about being a model mid-show' },
     {
       pattern:
-        /\b(?:the )?report (?:only|doesn't|does not|didn't|did not)\b|\bno word (?:on|yet)\b|\b(?:hasn't|haven't|didn't|has not|did not) (?:said|say|specified|specify|disclosed|disclose|commented|comment)\b|\bwe (?:have )?(?:got )?(?:zero|no) (?:numbers|details|information)\b/i,
+        /\b(?:the )?report (?:only|doesn't|does not|didn't|did not)\b|\bno word (?:on|yet)\b|\b(?:doesn't|does not|didn't|did not|don't|do not|won't) (?:tell|show|explain|mention) (?:me|us|you|anyone)\b|\b(?:isn't|wasn't|aren't|weren't|is not|was not) (?:mentioned|stated|specified|disclosed)\b|\b(?:leaves|left) (?:that|it|this) out\b|\b(?:hasn't|haven't|didn't|has not|did not) (?:said|say|specified|specify|disclosed|disclose|commented|comment)\b|\bwe (?:have )?(?:got )?(?:zero|no) (?:numbers|details|information)\b/i,
       why: 'claims about what the reporting leaves out; ask it as your own question instead',
     },
     {
@@ -117,14 +117,79 @@ const SHORT_TURN_UNITS: Record<PodcastLanguage, number> = { en: 10, zh: 16 };
 const LENGTH_RANGE = { min: 0.7, max: 1.35 };
 
 /** Every number the day's stories state, plus the edition's own metadata. */
-export function allowedNumbers(context: Pick<GuardContext, 'material' | 'shape' | 'date'>): number[] {
-  const { material, shape, date } = context;
+/** Every text of the day's material a number may be stated in. */
+function materialTexts(material: EpisodeMaterial): string[] {
   const texts: string[] = [];
   for (const s of material.stories) {
     texts.push(s.headlineEn, s.summaryEn, s.whyEn, s.headlineZh, s.summaryZh, s.whyZh);
     for (const source of s.sources) texts.push(source.name, source.title, source.excerpt);
   }
   for (const w of material.words) texts.push(w.term, w.definitionEn, w.glossZh);
+  return texts;
+}
+
+/** Words before a number that make it approximate or a bound: "nearly 140", "over a million", 近 140. */
+const HEDGE_BEFORE =
+  /(?:\b(?:nearly|almost|about|around|roughly|approximately|some|over|more than|less than|fewer than|under|up to|at least|at most|close to|upwards of|just over|just under|well over)|近|将近|接近|约|大约|大概|超过|逾|不到|至少|多达)\s*$/i;
+/** Words after a number that do the same: 140 左右, 140 多, "140 or so", "140-odd". */
+const HEDGE_AFTER = /^\s*(?:左右|多|余|上下|(?:[A-Za-z]+\s+)?(?:or so|-?odd|or more|plus)\b)/i;
+
+/**
+ * The qualifier around the first occurrence of `mention` not yet taken. Mentions
+ * do not arrive in text order (digits first, then words), so each occurrence is
+ * claimed once instead of scanning forward.
+ */
+function hedgeAt(text: string, mention: string, taken: Set<number>): string | undefined {
+  let at = text.indexOf(mention);
+  while (at >= 0 && taken.has(at)) at = text.indexOf(mention, at + 1);
+  if (at < 0) return undefined;
+  taken.add(at);
+  const before = text.slice(Math.max(0, at - 24), at).match(HEDGE_BEFORE)?.[0];
+  const after = text.slice(at + mention.length, at + mention.length + 12).match(HEDGE_AFTER)?.[0];
+  return before?.trim() || after?.trim() || undefined;
+}
+
+/**
+ * Numbers the material only ever states with a qualifier, mapped to how it
+ * states them ("nearly 140"). A number also stated plainly somewhere is not
+ * included: then the plain figure is supported.
+ */
+export function hedgedOnlyNumbers(texts: readonly string[]): Map<number, string> {
+  const hedged = new Map<number, string>();
+  const plain = new Set<number>();
+  for (const text of texts) {
+    if (!text) continue;
+    const taken = new Set<number>();
+    for (const m of numberMentions(text)) {
+      const hedge = hedgeAt(text, m.text, taken);
+      if (!m.claim) continue;
+      // The first wording found is kept: English texts come before Chinese ones.
+      if (hedge) hedged.set(m.value, hedged.get(m.value) ?? `${hedge} ${m.text}`);
+      else plain.add(m.value);
+    }
+  }
+  for (const value of plain) hedged.delete(value);
+  return hedged;
+}
+
+/** Numbers said without the qualifier the material always gives them. */
+export function droppedQualifiers(
+  text: string,
+  hedged: ReadonlyMap<number, string>,
+): { said: string; stated: string }[] {
+  if (hedged.size === 0) return [];
+  const clean = text.replace(/<[^<>]*>/g, ' ').replaceAll('|', ' ');
+  const taken = new Set<number>();
+  return numberMentions(clean).flatMap((m) => {
+    const hedge = hedgeAt(clean, m.text, taken);
+    const stated = m.claim ? hedged.get(m.value) : undefined;
+    return stated && !hedge ? [{ said: m.text, stated }] : [];
+  });
+}
+
+export function allowedNumbers(context: Pick<GuardContext, 'material' | 'shape' | 'date'>): number[] {
+  const { material, shape, date } = context;
+  const texts = materialTexts(material);
   for (const e of material.recentEpisodes) texts.push(e.title, ...e.date.split('-'));
   const values = texts.flatMap((t) => numberMentions(t).map((m) => m.value));
   const [year = 0, month = 0, day = 0] = date.split('-').map(Number);
@@ -189,6 +254,7 @@ export function scriptProblems(script: EpisodeScript, context: GuardContext): st
   );
   const flat = script.segments.flatMap((segment) => segment.turns.map((turn) => ({ segment, turn })));
   const allowed = allowedNumbers(context);
+  const hedged = hedgedOnlyNumbers(materialTexts(context.material));
   const label = (i: number, turn: ScriptTurn) => `Turn ${i + 1} (${turn.speaker}, ${turn.kind})`;
 
   // ---- Structure ------------------------------------------------------------
@@ -257,6 +323,12 @@ export function scriptProblems(script: EpisodeScript, context: GuardContext): st
     if (numbers.length > 0) {
       problems.push(
         `${at}: ${numbers.map((n) => `"${n}"`).join(', ')} is not a number any of today's stories states; use only stated numbers, with no arithmetic or rounding, or drop it.`,
+      );
+    }
+
+    for (const lost of droppedQualifiers(turn.text, hedged)) {
+      problems.push(
+        `${at}: "${lost.said}" drops the qualifier; today's stories say "${lost.stated}". Keep it ("nearly", "about", "over"...), as stated.`,
       );
     }
 
