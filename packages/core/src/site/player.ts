@@ -60,6 +60,7 @@ export const PLAYER_JS_SOURCE = `
       started: false,
       waiting: false,
       failed: false,
+      reason: '',
       saved: 0,
       chapter: -2,
       line: -2
@@ -109,7 +110,7 @@ export const PLAYER_JS_SOURCE = `
       if (Math.abs(audio.currentTime - episode.saved) >= 5) remember(episode);
     });
     on('ended', function () { store(positionKey(episode), null); });
-    on('error', function () { episode.failed = true; episode.waiting = false; });
+    on('error', function () { episode.failed = true; episode.waiting = false; diagnose(episode); });
   }
 
   function activate(episode) {
@@ -155,7 +156,10 @@ export const PLAYER_JS_SOURCE = `
     if (promise) {
       promise.catch(function (error) {
         episode.waiting = false;
-        if (error && error.name === 'NotSupportedError') episode.failed = true;
+        if (error && error.name === 'NotSupportedError') {
+          episode.failed = true;
+          diagnose(episode);
+        }
         if (episode === current) update();
       });
     }
@@ -166,6 +170,30 @@ export const PLAYER_JS_SOURCE = `
     if (!episode.audio.paused && !episode.failed) episode.audio.pause();
     else play(episode);
   }
+
+  // Why the audio failed. A media error never says what the server answered,
+  // so ask it; Cloudflare Access answers a lapsed sign-in with a redirect.
+  function diagnose(episode) {
+    var code = episode.audio.error ? episode.audio.error.code : 0;
+    episode.reason = '';
+    fetch(episode.audio.src, { method: 'HEAD', redirect: 'manual', cache: 'no-store' })
+      .then(function (r) {
+        if (r.type === 'opaqueredirect' || r.status === 403) return 'signin';
+        return r.status === 200 ? 'media ' + code : 'http ' + r.status;
+      }, function () { return 'offline'; })
+      .then(function (reason) {
+        if (!episode.failed) return;
+        episode.reason = reason;
+        if (episode === current) update();
+      });
+  }
+  // Shown after "The audio did not load."; # stands for the status or error code.
+  var WHY = {
+    signin: [' Sign-in expired: Retry reloads the page.', '登录已过期，重试将重新载入页面。'],
+    offline: [' The site is unreachable.', '无法连接网站。'],
+    http: [' Server answered #.', '服务器返回 #。'],
+    media: [' Browser error #.', '浏览器错误 #。']
+  };
 
   function load(episode) {
     if (episode.metaState === 'loading' || episode.metaState === 'ready') return;
@@ -275,6 +303,17 @@ export const PLAYER_JS_SOURCE = `
       button.setAttribute('aria-pressed', String(on));
     });
     all('.fail').forEach(function (el) { el.hidden = !episode.failed; });
+    var reason = episode.failed ? episode.reason : '';
+    ui('why').forEach(function (el) {
+      if (el.reason === reason) return;
+      el.reason = reason;
+      el.textContent = '';
+      var part = reason.split(' ');
+      var text = WHY[part[0]];
+      if (!text) return;
+      el.appendChild(make('span', text[0].replace('#', part[1]), { class: 'en' }));
+      el.appendChild(make('span', text[1].replace('#', part[1]), { class: 'zh', lang: 'zh-Hans' }));
+    });
     if (chapter !== episode.chapter) {
       episode.chapter = chapter;
       if (view === 'chapters') mark('chapter', chapter, true);
@@ -366,7 +405,8 @@ export const PLAYER_JS_SOURCE = `
     if (act === 'close') panel.close();
     if (act === 'back') seek(position(episode) - SKIP);
     if (act === 'forward') seek(position(episode) + SKIP);
-    if (act === 'retry') play(episode);
+    // A lapsed sign-in needs the page itself to go through Access again.
+    if (act === 'retry') return episode.reason === 'signin' ? location.reload() : play(episode);
     if (act === 'reload') { load(episode); render(); }
     if (act === 'rate') {
       var rate = RATES[(RATES.indexOf(episode.audio.playbackRate) + 1) % RATES.length];

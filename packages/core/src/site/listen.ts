@@ -80,8 +80,9 @@ const transport = (): string =>
       `${bi('Playback speed', '播放速度')}</span></button>`,
   ].join('');
 
+/** The failure banner; the player script writes why it failed into `why`. */
 const failure = (): string =>
-  `<div class="fail" role="alert" hidden><span>${bi('The audio did not load.', '音频加载失败。')}</span>` +
+  `<div class="fail" role="alert" hidden><span>${bi('The audio did not load.', '音频加载失败。')}<small data-ui="why"></small></span>` +
   `<button type="button" data-act="retry">${bi('Retry', '重试')}</button></div>`;
 
 /** The sticky mini-player and the full panel. Hidden until the player script uses them. */

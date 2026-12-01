@@ -275,6 +275,13 @@ function isSatisfiable(range: ByteRange, size: number): boolean {
   return 'suffix' in range ? range.suffix > 0 && size > 0 : range.first < size;
 }
 
+/** The first and last byte a range selects from `size` bytes, clamped to them; null when it selects none. */
+function selectedBytes(range: ByteRange, size: number): { first: number; last: number } | null {
+  if (!isSatisfiable(range, size)) return null;
+  if ('suffix' in range) return { first: Math.max(0, size - range.suffix), last: size - 1 };
+  return { first: range.first, last: Math.min(range.last ?? size - 1, size - 1) };
+}
+
 function rangeNotSatisfiable(size: number): Response {
   return new Response(
     null,
@@ -316,9 +323,9 @@ async function serveObject(request: Request, env: SiteEnv, key: string): Promise
   const fail = (status: number, text: string) => plain(status, text, { head });
 
   // Range handling (RFC 9110): only a valid single byte-range whose
-  // If-Range (when present) still matches is handed to R2. That
-  // narrowing is what makes "range requested but no range served"
-  // below mean genuinely unsatisfiable (→ 416), never merely invalid.
+  // If-Range (when present) still matches is handed to R2; any other
+  // Range header is ignored and the whole file served (200). So every
+  // range below was parsed here, and its satisfiability decides 206 or 416.
   const rangeHeader = request.headers.get('Range');
   let range = rangeHeader === null ? null : parseSingleRange(rangeHeader);
   if (range && request.headers.has('If-Range') && !(await ifRangeMatches(request, env, key))) {
@@ -341,11 +348,11 @@ async function serveObject(request: Request, env: SiteEnv, key: string): Promise
   try {
     object = await env.EDITIONS.get(key, { range: rangeHeaders, onlyIf });
   } catch (err) {
-    // Real R2 throws on an unsatisfiable range (the fake, like the
-    // documented semantics, returns a range-less object instead). 416
-    // only when a range was applied and really is unsatisfiable for
-    // this object — podcast clients read 416 as end-of-file, so any
-    // other failure (transient, internal) is a 500.
+    // Real R2 throws on an unsatisfiable range (seen live for a first
+    // byte at or past the size, and for bytes=-0); the fakes return the
+    // object instead. 416 only when a range was applied and really is
+    // unsatisfiable for this object — podcast clients read 416 as
+    // end-of-file, so any other failure (transient, internal) is a 500.
     if (range) {
       const current = await env.EDITIONS.head(key).catch(() => undefined);
       if (current === null) return fail(404, 'Not found');
@@ -399,29 +406,21 @@ async function serveObject(request: Request, env: SiteEnv, key: string): Promise
     return fail(412, 'Precondition failed');
   }
 
-  if (object.range) {
-    const served = object.range;
-    let offset = 0;
-    let length = object.size;
-    if ('suffix' in served) {
-      length = Math.min(served.suffix, object.size);
-      offset = object.size - length;
-    } else {
-      offset = served.offset ?? 0;
-      length = served.length ?? object.size - offset;
-    }
-    if (offset >= object.size || length <= 0) return rangeNotSatisfiable(object.size);
-    const end = Math.min(offset + length, object.size) - 1;
-    headers.set('Content-Range', `bytes ${offset}-${end}/${object.size}`);
-    headers.set('Content-Length', String(end - offset + 1));
+  // A 206 answers only a range this handler parsed and sent to R2, and its
+  // Content-Range is worked out from that range and the object's size. It is
+  // never read from `object.range`: real R2 reports a range on every object,
+  // ranged get or not, with its unused fields present but undefined. Reading
+  // it once answered every file with "206, Content-Range: bytes NaN-NaN/<size>",
+  // which browsers accept for pages and refuse for audio. Ignored ranges never
+  // get here: they were stripped before the get.
+  if (range) {
+    const selected = selectedBytes(range, object.size);
+    // Unsatisfiable: real R2 throws (handled above); the fakes return the object.
+    if (!selected) return rangeNotSatisfiable(object.size);
+    headers.set('Content-Range', `bytes ${selected.first}-${selected.last}/${object.size}`);
+    headers.set('Content-Length', String(selected.last - selected.first + 1));
     return new Response(head ? null : object.body, withSecurityHeaders({ status: 206, headers }, cacheControl));
   }
-
-  // A valid Range (with a matching or absent If-Range) that produced no
-  // range on the object was unsatisfiable (R2 clamps satisfiable ranges
-  // instead). Ignored ranges never reach this branch — they were
-  // stripped before the get.
-  if (range) return rangeNotSatisfiable(object.size);
 
   headers.set('Content-Length', String(object.size));
   return new Response(head ? null : object.body, withSecurityHeaders({ status: 200, headers }, cacheControl));
@@ -489,9 +488,9 @@ async function serveFeed(request: Request, env: SiteEnv, key: string, token: str
       ? parseSingleRange(rangeHeader)
       : null;
   if (range) {
-    if (!isSatisfiable(range, body.length)) return rangeNotSatisfiable(body.length);
-    const first = 'suffix' in range ? Math.max(0, body.length - range.suffix) : range.first;
-    const last = 'suffix' in range ? body.length - 1 : Math.min(range.last ?? body.length - 1, body.length - 1);
+    const selected = selectedBytes(range, body.length);
+    if (!selected) return rangeNotSatisfiable(body.length);
+    const { first, last } = selected;
     headers.set('Content-Range', `bytes ${first}-${last}/${body.length}`);
     headers.set('Content-Length', String(last - first + 1));
     return new Response(
