@@ -53,8 +53,9 @@ describe('episode workflows', () => {
   });
 
   /** Stand-in podcast activities that record what the workflow asked for. */
-  function standIns(options: { failCheck?: string[]; failExportEdition?: boolean } = {}) {
+  function standIns(options: { failCheck?: string[]; failExportEdition?: boolean; passOnCheck?: number } = {}) {
     const calls: string[] = [];
+    let checks = 0;
     const activities = {
       async writeEpisodeScript({ language, feedback }: { language: string; feedback?: string }) {
         calls.push(`${language}:write${feedback ? ':rewrite' : ''}`);
@@ -62,6 +63,12 @@ describe('episode workflows', () => {
       },
       async checkEpisodeScript({ language }: { language: string }) {
         calls.push(`${language}:check`);
+        checks += 1;
+        if (options.passOnCheck !== undefined) {
+          return checks >= options.passOnCheck
+            ? { ok: true, problems: [] }
+            : { ok: false, problems: ['Turn 1: implies an outcome the material does not state'] };
+        }
         return options.failCheck?.includes(language)
           ? { ok: false, problems: ['Turn 1: invented a number'] }
           : { ok: true, problems: [] };
@@ -121,15 +128,40 @@ describe('episode workflows', () => {
       expect(en).toMatchObject({ audioKey: 'audio/en.mp3', pageUpdated: true });
       await expect(env.client.workflow.getHandle(`episode-${DATE}-zh`).result()).rejects.toThrow();
     });
-    // One rewrite with feedback, then no episode: never synthesized.
+    // Two rewrites with feedback (patched 'second-rewrite'), then no episode: never synthesized.
     expect(calls.filter((c) => c.startsWith('zh:'))).toEqual([
       'zh:write',
+      'zh:check',
+      'zh:write:rewrite',
       'zh:check',
       'zh:write:rewrite',
       'zh:check',
       'zh:failed:ScriptCheckFailed',
     ]);
     expect(calls).toContain('en:export');
+  });
+
+  test('a script that fails its check twice gets a second rewrite, and is made when that passes (2026-12-01 backfill)', async () => {
+    const { calls, activities } = standIns({ passOnCheck: 3 });
+    const merged = { ...createActivities(testDeps()), ...activities };
+    await withWorkers(merged, async () => {
+      const result = await env.client.workflow.execute(episodeWorkflow, {
+        taskQueue: 'newsroom',
+        workflowId: 'episode-second-rewrite',
+        args: [{ editionDate: DATE, language: 'en' }],
+      });
+      expect(result).toMatchObject({ audioKey: 'audio/en.mp3' });
+    });
+    expect(calls.filter((c) => c.startsWith('en:'))).toEqual([
+      'en:write',
+      'en:check',
+      'en:write:rewrite',
+      'en:check',
+      'en:write:rewrite',
+      'en:check',
+      'en:synthesize',
+      'en:export',
+    ]);
   });
 
   test('a speech budget refusal fails the episode without retrying', async () => {

@@ -2,7 +2,14 @@
 // it (one rewrite with the problems as feedback), synthesize it, export it, and
 // re-export the day's page so it gains the player. Workflow code: no I/O.
 import { type PodcastLanguage, SCRIPT_ACTIVITY_TIMEOUT_MS } from '@newsroom/core';
-import { ActivityFailure, ApplicationFailure, isCancellation, log, proxyActivities } from '@temporalio/workflow';
+import {
+  ActivityFailure,
+  ApplicationFailure,
+  isCancellation,
+  log,
+  patched,
+  proxyActivities,
+} from '@temporalio/workflow';
 import type { Activities } from '../activities/index.ts';
 
 export interface EpisodeWorkflowInput {
@@ -68,7 +75,11 @@ export async function episodeWorkflow(input: EpisodeWorkflowInput): Promise<Epis
     });
     let script = { ...episode, scriptVersion };
     let verdict = await scripts.checkEpisodeScript(script);
-    if (!verdict.ok) {
+    // Behind patched('second-rewrite'): runs recorded with one rewrite replay
+    // with one; new runs get two. The checker's findings on judgement calls
+    // vary from draft to draft, so a second try is cheap and often enough.
+    const rewrites = patched('second-rewrite') ? 2 : 1;
+    for (let attempt = 0; attempt < rewrites && !verdict.ok; attempt++) {
       // The rewrite names the script it stored: the day's material may have changed meanwhile.
       const rewritten = await scripts.writeEpisodeScript({
         ...episode,
@@ -76,13 +87,13 @@ export async function episodeWorkflow(input: EpisodeWorkflowInput): Promise<Epis
       });
       script = { ...episode, scriptVersion: rewritten.scriptVersion };
       verdict = await scripts.checkEpisodeScript(script);
-      if (!verdict.ok) {
-        // No episode today: there is no lesser fallback.
-        throw ApplicationFailure.nonRetryable(
-          `the ${language} script for ${editionDate} failed its check twice: ${verdict.problems.join('; ')}`,
-          'ScriptCheckFailed',
-        );
-      }
+    }
+    if (!verdict.ok) {
+      // No episode today: there is no lesser fallback.
+      throw ApplicationFailure.nonRetryable(
+        `the ${language} script for ${editionDate} failed its check ${rewrites === 1 ? 'twice' : `${rewrites + 1} times`}: ${verdict.problems.join('; ')}`,
+        'ScriptCheckFailed',
+      );
     }
     const rendered = await audio.synthesizeEpisode(script);
     const { audioKey } = await publishing.exportEpisode(script);
