@@ -2,7 +2,7 @@
 // published edition, in every switched-on language) with what does (episodes
 // marked ready), and make only the difference. Safe to run again: a finished
 // episode is never in the difference. Pure, apart from the injected maker.
-import type { PodcastLanguage } from '@newsroom/core';
+import { type PodcastLanguage, UNITS_PER_MINUTE } from '@newsroom/core';
 import type { PodcastConfig } from './config.ts';
 
 export interface MissingEpisode {
@@ -39,6 +39,8 @@ export function missingEpisodes({ editions, episodes, languages, from, to }: Bac
 
 /** Gemini bills speech by the audio it returns, at about this many tokens a second. */
 const AUDIO_TOKENS_PER_SECOND = 25;
+/** Characters per spoken unit: an English word with its space; one Chinese character. Estimates. */
+const CHARS_PER_UNIT: Record<PodcastLanguage, number> = { en: 6, zh: 1 };
 
 /**
  * About what one episode's speech costs at the configured list price, for a show
@@ -49,7 +51,13 @@ export function speechEstimateUsd(config: PodcastConfig, language: PodcastLangua
   const model = config.languages[language].voice.model;
   const price = config.prices[model];
   if (!price) throw new Error(`No price is configured for speech model "${model}" (config/podcast.json)`);
-  return (config.show.targetMinutes * 60 * AUDIO_TOKENS_PER_SECOND * price.usdPerMillionOutput) / 1e6;
+  const voice = config.languages[language].voice;
+  // Gemini's dialogue voice bills audio tokens; line-by-line providers bill characters of text.
+  const billed =
+    voice.adapter === 'gemini-dialogue' || voice.adapter === 'fake'
+      ? config.show.targetMinutes * 60 * AUDIO_TOKENS_PER_SECOND
+      : config.show.targetMinutes * UNITS_PER_MINUTE[language] * CHARS_PER_UNIT[language];
+  return (billed * price.usdPerMillionOutput) / 1e6;
 }
 
 export interface BackfillOutcome {
