@@ -215,7 +215,8 @@ pnpm export:edition 2026-11-27
 # (Cloudflare Access login; the email PIN policy replaces the current
 # account-members placeholder after the first deploy — docs/plan-archive.md, Step 12).
 # After each deploy or Access policy change, check what a stranger sees
-# (no credentials; exits 1 if any gated path answers):
+# (no credentials; exits 1 if any gated path answers, or if an open file
+# comes back with wrong byte ranges, which stops audio playing):
 pnpm site:smoke https://news-that-is-fit-to-scrape.paulxu155.workers.dev
 ```
 
