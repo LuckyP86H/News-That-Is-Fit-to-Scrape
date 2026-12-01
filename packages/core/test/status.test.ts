@@ -1,0 +1,372 @@
+// dailyStatus (plan Next 4): what each day made, missed or failed, from an
+// in-memory database with synthetic rows and a fake Temporal lookup.
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, test } from 'vitest';
+import {
+  type Db,
+  dailyStatus,
+  type EditionRunFacts,
+  type EpisodeRunFacts,
+  editionDateOfCall,
+  openDb,
+  openDbReadOnly,
+  type RunLookup,
+  type ScheduleFacts,
+  schema,
+} from '../src/db/index.ts';
+import { type EditionDate, parseEditionDate } from '../src/index.ts';
+
+const TZ = 'America/Toronto';
+const d = (value: string): EditionDate => parseEditionDate(value);
+const PRICES = {
+  'hosted-model': { usdPerMillionInput: 1, usdPerMillionOutput: 10 },
+  'local-model': { usdPerMillionInput: 0, usdPerMillionOutput: 0 },
+};
+
+function story(db: Db, id: number, date: string, summarized: boolean) {
+  db.insert(schema.stories)
+    .values({ id, editionDate: date, headline: `Synthetic story ${id}` })
+    .run();
+  if (!summarized) return;
+  db.insert(schema.summaries)
+    .values({
+      storyId: id,
+      promptVersion: 'v3',
+      headlineEn: `Headline ${id}`,
+      summaryEn: 'A synthetic summary.',
+      headlineZh: `标题 ${id}`,
+      summaryZh: '合成摘要。',
+      model: 'local-model',
+    })
+    .run();
+}
+
+function call(
+  db: Db,
+  values: {
+    storyId?: number;
+    workflowId?: string;
+    model?: string;
+    ok?: boolean;
+    inputTokens?: number;
+    outputTokens?: number;
+    createdAt: string;
+    purpose?: string;
+  },
+) {
+  db.insert(schema.llmCalls)
+    .values({ purpose: 'summarize', model: 'local-model', ms: 10, ok: true, ...values })
+    .run();
+}
+
+function edition(db: Db, date: string, status: 'draft' | 'published' | 'rejected', storyCount = 0, reason?: string) {
+  db.insert(schema.editions)
+    .values({ date, status, storyCount, ...(reason ? { rejectionReason: reason } : {}) })
+    .run();
+}
+
+/** A fake Temporal: per-date answers, plus a schedule. */
+function lookup(answers: {
+  schedule?: ScheduleFacts;
+  editions?: Record<string, EditionRunFacts>;
+  episodes?: Record<string, EpisodeRunFacts>;
+  fail?: Error;
+}): RunLookup {
+  return {
+    editionRun: async (date) => {
+      if (answers.fail) throw answers.fail;
+      return answers.editions?.[date];
+    },
+    episodeRun: async (date, language) => answers.episodes?.[`${date}-${language}`],
+    schedule: async () => {
+      if (answers.fail) throw answers.fail;
+      return answers.schedule;
+    },
+  };
+}
+
+function schedule(overrides: Partial<ScheduleFacts> = {}): ScheduleFacts {
+  return {
+    paused: false,
+    createdAt: new Date('2026-11-21T05:00:00Z'), // midnight, 11-21, in Toronto
+    recentActions: [],
+    nextActionTimes: [new Date('2026-11-27T11:30:00Z')],
+    missedCatchupWindow: 0,
+    skippedOverlap: 0,
+    ...overrides,
+  };
+}
+
+describe('dailyStatus from the database alone', () => {
+  const db = openDb(':memory:');
+  edition(db, '2026-11-26', 'published', 2);
+  story(db, 1, '2026-11-26', true);
+  story(db, 2, '2026-11-26', true);
+  story(db, 3, '2026-11-26', false); // the checker answered last: its summary was rejected
+  story(db, 4, '2026-11-26', false); // the last summarize errored
+  call(db, { storyId: 1, createdAt: '2026-11-26T11:40:00.000Z', inputTokens: 900, outputTokens: 90 });
+  call(db, { storyId: 3, createdAt: '2026-11-26T11:41:00.000Z' });
+  call(db, { storyId: 3, purpose: 'check', createdAt: '2026-11-26T11:42:00.000Z' });
+  call(db, { storyId: 4, createdAt: '2026-11-26T11:43:00.000Z' });
+  call(db, { storyId: 4, ok: false, createdAt: '2026-11-26T11:44:00.000Z' });
+  // Hosted script calls are dated by their episode's workflow ID: $1 in + $1 out.
+  call(db, {
+    workflowId: 'episode-2026-11-26-en',
+    model: 'hosted-model',
+    inputTokens: 1_000_000,
+    outputTokens: 100_000,
+    createdAt: '2026-11-26T12:00:00.000Z',
+  });
+  // A model with no price shows up as unpriced tokens, by the scheduled run's slot.
+  call(db, {
+    workflowId: 'daily-edition-workflow-2026-11-26T11:30:00Z',
+    model: 'mystery-model',
+    inputTokens: 400,
+    outputTokens: 100,
+    createdAt: '2026-11-26T11:31:00.000Z',
+  });
+  db.insert(schema.episodes)
+    .values([
+      { date: '2026-11-26', language: 'en', status: 'ready', costUsd: 0.2 },
+      { date: '2026-11-26', language: 'zh', status: 'failed', reason: 'ScriptCheckFailed: a synthetic reason' },
+    ])
+    .run();
+  for (const costUsd of [0.15, 0.05]) {
+    db.insert(schema.ttsCalls)
+      .values({
+        date: '2026-11-26',
+        language: 'en',
+        provider: 'fake',
+        model: 'fake-voice',
+        unit: 'audio-tokens',
+        amount: 1,
+        costUsd,
+        ms: 5,
+        ok: true,
+      })
+      .run();
+  }
+  edition(db, '2026-11-25', 'rejected', 0, 'Rejected from the console');
+  story(db, 5, '2026-11-25', true);
+  // A story of 11-25 re-summarized a day later still counts for 11-25.
+  call(db, { storyId: 5, model: 'hosted-model', outputTokens: 100_000, createdAt: '2026-11-26T09:00:00.000Z' });
+  edition(db, '2026-11-24', 'draft');
+  story(db, 6, '2026-11-24', true);
+
+  test('one day per date, newest first, with editions, drops, podcasts and spend', async () => {
+    const report = await dailyStatus({ db, from: d('2026-11-23'), to: d('2026-11-26'), timeZone: TZ, prices: PRICES });
+    expect(report.temporalAsked).toBe(false);
+    expect(report.days.map((day) => day.date)).toEqual(['2026-11-26', '2026-11-25', '2026-11-24', '2026-11-23']);
+    const [today, rejected, draft, empty] = report.days;
+
+    expect(today?.edition).toEqual({ kind: 'published', stories: 2, clustered: 4 });
+    expect(today?.drops).toEqual([
+      { reason: 'failed', storyIds: [4] },
+      { reason: 'summary-check-failed', storyIds: [3] },
+    ]);
+    expect(today?.podcasts).toEqual({
+      en: { kind: 'ready' },
+      zh: { kind: 'failed', reason: 'ScriptCheckFailed: a synthetic reason' },
+    });
+    expect(today?.spend.textUsd).toBeCloseTo(2, 9);
+    expect(today?.spend.speechUsd).toBeCloseTo(0.2, 9);
+    expect(today?.spend.unpriced).toEqual([{ model: 'mystery-model', tokens: 500 }]);
+
+    expect(rejected?.edition).toEqual({ kind: 'rejected', reason: 'Rejected from the console', clustered: 1 });
+    expect(rejected?.spend.textUsd).toBeCloseTo(1, 9);
+    expect(draft?.edition).toEqual({ kind: 'draft', clustered: 1 });
+    expect(empty?.edition).toEqual({ kind: 'no-run', why: 'temporal-unavailable' });
+    expect(empty?.drops).toEqual([]);
+    expect(empty?.spend).toEqual({ textUsd: 0, speechUsd: 0, unpriced: [] });
+  });
+});
+
+describe('dailyStatus with Temporal', () => {
+  test('fills in what only Temporal knows: failures, expired runs, late starts, and why nothing ran', async () => {
+    const db = openDb(':memory:');
+    edition(db, '2026-11-25', 'published', 1);
+    story(db, 8, '2026-11-25', true);
+    story(db, 9, '2026-11-25', false);
+    call(db, { storyId: 9, purpose: 'check', createdAt: '2026-11-25T11:50:00.000Z' }); // inference would say the check
+    db.insert(schema.episodes)
+      .values({ date: '2026-11-25', language: 'en', status: 'failed', reason: 'an earlier attempt' })
+      .run();
+    const runs = lookup({
+      schedule: schedule({
+        recentActions: [
+          {
+            scheduledAt: new Date('2026-11-22T11:30:00Z'),
+            takenAt: new Date('2026-11-22T11:30:02Z'),
+            workflowId: 'daily-edition-workflow-2026-11-22T11:30:00Z',
+          },
+          {
+            scheduledAt: new Date('2026-11-24T11:30:00Z'),
+            takenAt: new Date('2026-11-24T15:12:00Z'),
+            workflowId: 'daily-edition-workflow-2026-11-24T11:30:00Z',
+          },
+          {
+            scheduledAt: new Date('2026-11-25T11:30:00Z'),
+            takenAt: new Date('2026-11-25T11:30:01Z'),
+            workflowId: 'daily-edition-workflow-2026-11-25T11:30:00Z',
+          },
+        ],
+        nextActionTimes: [new Date('2026-11-26T11:30:00Z'), new Date('2026-11-27T11:30:00Z')],
+      }),
+      editions: {
+        '2026-11-25': {
+          state: 'completed',
+          workflowId: 'daily-edition-workflow-2026-11-25T11:30:00Z',
+          source: 'scheduled',
+          result: {
+            editionDate: '2026-11-25',
+            stage: 'published',
+            missingSources: [],
+            storiesDone: 1,
+            storiesTotal: 2,
+            storyCount: 1,
+            droppedStories: [{ storyId: 9, reason: 'failed' }],
+            exportStatus: 'failed',
+          },
+        },
+        '2026-11-24': {
+          state: 'ended',
+          workflowId: 'daily-edition-workflow-2026-11-24T11:30:00Z',
+          source: 'scheduled',
+          status: 'FAILED',
+          message: 'a synthetic failure',
+        },
+      },
+      episodes: { '2026-11-25-en': { state: 'running' } },
+    });
+
+    const report = await dailyStatus({
+      db,
+      from: d('2026-11-20'),
+      to: d('2026-11-26'),
+      timeZone: TZ,
+      prices: PRICES,
+      runs,
+    });
+    const byDate = Object.fromEntries(report.days.map((day) => [day.date, day]));
+    expect(report.temporalError).toBeUndefined();
+    expect(byDate['2026-11-26']?.edition).toEqual({ kind: 'no-run', why: 'not-due' });
+    // The run's own drop list beats the inference, and its export status shows.
+    expect(byDate['2026-11-25']?.edition).toEqual({
+      kind: 'published',
+      stories: 1,
+      clustered: 2,
+      exportStatus: 'failed',
+    });
+    expect(byDate['2026-11-25']?.drops).toEqual([{ reason: 'failed', storyIds: [9] }]);
+    // A rerun of a failed episode is running under the same workflow ID.
+    expect(byDate['2026-11-25']?.podcasts.en).toEqual({ kind: 'running' });
+    expect(byDate['2026-11-24']?.edition).toEqual({ kind: 'failed', status: 'FAILED', message: 'a synthetic failure' });
+    expect(byDate['2026-11-24']?.lateStart).toEqual({
+      scheduledAt: new Date('2026-11-24T11:30:00Z'),
+      takenAt: new Date('2026-11-24T15:12:00Z'),
+    });
+    expect(byDate['2026-11-23']?.edition).toEqual({ kind: 'no-run', why: 'not-started' });
+    // The schedule fired, there is no edition, and the run has expired from Temporal.
+    expect(byDate['2026-11-22']?.edition).toEqual({ kind: 'failed' });
+    expect(byDate['2026-11-22']?.run).toEqual({
+      source: 'scheduled',
+      workflowId: 'daily-edition-workflow-2026-11-22T11:30:00Z',
+    });
+    expect(byDate['2026-11-22']?.lateStart).toBeUndefined();
+    expect(byDate['2026-11-21']?.edition).toEqual({ kind: 'no-run', why: 'before-schedule' });
+    expect(byDate['2026-11-20']?.edition).toEqual({ kind: 'no-run', why: 'before-schedule' });
+  });
+
+  test('a running edition shows its progress and its drops so far', async () => {
+    const db = openDb(':memory:');
+    story(db, 1, '2026-11-26', false);
+    story(db, 2, '2026-11-26', false); // not summarized yet: not a drop while the run goes on
+    const runs = lookup({
+      schedule: schedule(),
+      editions: {
+        '2026-11-26': {
+          state: 'running',
+          workflowId: 'edition-2026-11-26',
+          source: 'manual',
+          progress: {
+            editionDate: '2026-11-26',
+            stage: 'summarizing',
+            missingSources: [],
+            storiesDone: 0,
+            storiesTotal: 2,
+            droppedStories: [{ storyId: 1, reason: 'summary-check-failed' }],
+          },
+        },
+      },
+    });
+    const [day] = (
+      await dailyStatus({ db, from: d('2026-11-26'), to: d('2026-11-26'), timeZone: TZ, prices: {}, runs })
+    ).days;
+    expect(day?.edition).toEqual({
+      kind: 'running',
+      progress: { stage: 'summarizing', storiesDone: 0, storiesTotal: 2 },
+    });
+    expect(day?.drops).toEqual([{ reason: 'summary-check-failed', storyIds: [1] }]);
+    expect(day?.run).toEqual({ source: 'manual', workflowId: 'edition-2026-11-26' });
+  });
+
+  test('a paused schedule explains a day without a run', async () => {
+    const db = openDb(':memory:');
+    const runs = lookup({ schedule: schedule({ paused: true, nextActionTimes: [] }) });
+    const [day] = (
+      await dailyStatus({ db, from: d('2026-11-25'), to: d('2026-11-25'), timeZone: TZ, prices: {}, runs })
+    ).days;
+    expect(day?.edition).toEqual({ kind: 'no-run', why: 'paused' });
+  });
+
+  test('when Temporal fails, the report keeps going on the database alone', async () => {
+    const db = openDb(':memory:');
+    edition(db, '2026-11-25', 'published', 1);
+    story(db, 1, '2026-11-25', true);
+    const runs = lookup({ fail: new Error('connection refused', { cause: new Error('the deepest reason') }) });
+    const report = await dailyStatus({
+      db,
+      from: d('2026-11-24'),
+      to: d('2026-11-25'),
+      timeZone: TZ,
+      prices: {},
+      runs,
+    });
+    expect(report.temporalError).toBe('the deepest reason');
+    expect(report.days.map((day) => day.edition)).toEqual([
+      { kind: 'published', stories: 1, clustered: 1 },
+      { kind: 'no-run', why: 'temporal-unavailable' },
+    ]);
+  });
+});
+
+describe('which edition date a model call belongs to', () => {
+  const at = (createdAt: string, rest: { storyDate?: string; workflowId?: string } = {}) =>
+    editionDateOfCall({ storyDate: rest.storyDate ?? null, workflowId: rest.workflowId ?? null, createdAt }, TZ);
+
+  test("its story's date, then the date in its workflow ID, then the day it was made", () => {
+    expect(at('2026-11-27T02:00:00Z', { storyDate: '2026-11-25', workflowId: 'story-5' })).toBe('2026-11-25');
+    expect(at('2026-11-30T15:00:00Z', { workflowId: 'episode-2026-11-27-zh' })).toBe('2026-11-27');
+    expect(at('2026-11-30T15:00:00Z', { workflowId: 'edition-2026-11-28' })).toBe('2026-11-28');
+    expect(at('2026-11-30T15:00:00Z', { workflowId: 'daily-edition-workflow-2026-11-29T11:30:00Z' })).toBe(
+      '2026-11-29',
+    );
+    // 01:00 UTC on the 30th is still the 29th in Toronto.
+    expect(at('2026-11-30T01:00:00Z', { workflowId: 'deep-dive-7' })).toBe('2026-11-29');
+  });
+});
+
+test('openDbReadOnly reads an existing database and refuses every write', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'newsroom-status-')), 'newsroom.db');
+  const writable = openDb(path);
+  edition(writable, '2026-11-25', 'published', 3);
+  writable.$client.close();
+
+  const db = openDbReadOnly(path);
+  expect(db.select().from(schema.editions).all()).toHaveLength(1);
+  expect(() => edition(db, '2026-11-26', 'published')).toThrow(/readonly/);
+  db.$client.close();
+  expect(() => openDbReadOnly(join(tmpdir(), 'no-such-dir-for-status', 'newsroom.db'))).toThrow();
+});

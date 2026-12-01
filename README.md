@@ -36,7 +36,7 @@ The foundation of an AI-first news site in English and Mandarin, built to learn 
 - **Step 4: a key-vocabulary list per story** (the v1 learning feature): 3–5 English terms per story, each with a short English definition and a Chinese gloss, produced by the same `summarizeStory` call and printed in the Markdown and JSON editions.
 - **Step 4: a scripted kill test** (`pnpm kill-test`): starts an edition, SIGKILLs the worker mid-summary, waits past the heartbeat timeout, restarts it, and asserts no finished work was redone and the edition was published exactly once. A replay test replays the first real edition's recorded history in CI.
 - **Step 5: approval through a web console** (`apps/console`, Next.js): the workflow reports progress through a query and waits between rendering and publishing for an approve/reject update, whose validators refuse any decision that doesn't arrive in the `awaiting-approval` stage. If nobody decides within the approval timeout (2 hours by default), the edition auto-publishes. The console shows today's stage and story progress live, and its Approve/Reject buttons send those updates; a rejected edition is not published.
-- **Step 6: a daily schedule** (Temporal Schedules): a schedule starts the edition workflow every morning at 06:30 America/Toronto, with overlap SKIP and a 12-hour catch-up window, so an edition still runs when the Mac wakes late. The workflow dates itself from the schedule's scheduled start time (`TemporalScheduledStartTime`), never from when it happens to run — a backfill over a past window produces that past date's edition. The schedule is created by an idempotent script (`pnpm schedule:upsert`), the local dev server persists to a database file, and LaunchAgent templates under `ops/launchd/` keep the server and worker running at login.
+- **Step 6: a daily schedule** (Temporal Schedules): a schedule starts the edition workflow every morning at 06:30 America/Toronto, with overlap SKIP and a 12-hour catch-up window, so an edition still runs when the Mac wakes late. The workflow dates itself from the schedule's scheduled start time (`TemporalScheduledStartTime`), never from when it happens to run, so a late wake still gets the right date. It picks the articles of the 36 hours before it actually runs, though, so a missed news day cannot be rebuilt later (see "Missed a morning?" below). The schedule is created by an idempotent script (`pnpm schedule:upsert`), the local dev server persists to a database file, and LaunchAgent templates under `ops/launchd/` keep the server and worker running at login.
 - **Step 7: prepped, not started.** The codebase was already profile-driven, so the prep is tests and a runbook, both merged: profile-resolution tests pin the `local`/`cloud` connection shapes, and `docs/step-7-cloud-signup.md` rehearses signup day. No Temporal Cloud account exists and the 90-day clock has not started — signing up puts a card on file, so it waits on the owner's explicit approval.
 - **Step 8: changing code safely on a live system.** The edition's Markdown layout changed behind `patched('render-v2')` (later deprecated) while editions were in flight — an edition waiting for approval kept the old layout, the next one got the new contents block — and replay tests pin the histories from before and after the change. Per-story work moved into a `storyWorkflow` child workflow that adds a fact self-check: each summary is checked against its excerpts, re-written once with the checker's feedback if it fails, and skipped if it fails again; the edition still publishes.
 - **Step 10: Hacker News as an eighth source**, through its public API, with a cheap local-LLM check ("is this about AI?", on the `llm` queue) filtering its stories before clustering — anything that isn't a clear yes never forms a story. A **news-desk workflow** keeps a watchlist by Signal, scans published editions for watched topics, records matches in its queryable state, and continues as new to keep its history small. A **deep-dive agent**: a button on each story in the console starts a `deepDiveWorkflow` built on Temporal's AI SDK plugin — the model calls tools (fetch the article page, find related stories) as activities, progress streams back through a query, and the briefing lands in `.data/deep-dives/`. The other three stretch goals were not built: the public edition and the audio edition moved into Phase Four (Steps 12 and 14), and Langfuse traces are parked until an external account exists.
@@ -54,7 +54,7 @@ The podcast and the reading app described below are built. **Not started:** the 
 
 ![The daily schedule and a backfill: the schedule's description (06:30 America/Toronto, next runs listed), a backfill over a past morning, and the published edition carrying that past date](docs/morning-schedule.gif)
 
-*The daily schedule plus a backfill (Step 6) — recorded with VHS from the real system: the `daily-edition` schedule (06:30 America/Toronto), a backfill over the 2026-11-19 slot, and `.data/published/2026-11-19.md` — the past date's edition, produced on 2026-11-24. Re-record with `pnpm gifs` (see `scripts/gifs/record.sh`).*
+*The daily schedule plus a backfill (Step 6) — recorded with VHS from the real system: the `daily-edition` schedule (06:30 America/Toronto), a backfill over the 2026-11-19 slot, and `.data/published/2026-11-19.md`, produced on 2026-11-24. It carries the past date but the news of the day it ran, which is why a news backfill is no longer advised. Re-record with `pnpm gifs` (see `scripts/gifs/record.sh`).*
 
 ![Approve an edition in the console: the progress bar moves while summaries are written, the edition reaches awaiting-approval, Approve is clicked, and the published edition opens](docs/approve-edition.gif)
 
@@ -183,13 +183,16 @@ pnpm --filter @newsroom/worker start
 pnpm schedule:upsert
 #    daily-edition: 06:30 America/Toronto, overlap SKIP, 12-hour catch-up
 #    window, approval 'auto' — unattended runs publish on their own, dated
-#    from the scheduled start time, so a late wake or a backfill still
-#    produces the right date's edition.
-
-# Backfill a past morning (the edition carries the past date, not today's):
-temporal schedule backfill --schedule-id daily-edition \
-  --start-time 2026-11-19T11:30:00Z --end-time 2026-11-19T12:30:00Z   # 06:30 EST that day
+#    from the scheduled start time. News always runs: never pause this
+#    schedule (pnpm status and the morning check report a pause as a fault).
+#    The on/off switch is the weekly podcast schedule's.
 ```
+
+**Missed a morning?**
+
+- A missed news day cannot be rebuilt. An edition takes the articles first seen in the 36 hours before it runs, so a run started later for a past date would publish today's news under that date. Do not backfill `daily-edition`.
+- The schedule's 12-hour catch-up window covers only a late wake: a Mac that wakes before 18:30 still runs that morning's edition.
+- Episodes can still be made later for any published edition: `pnpm podcast:backfill` (see "Try the reading app and the podcast" above).
 
 ```sh
 # One-command report of a morning's edition — outcome, story counts, and
@@ -197,6 +200,23 @@ temporal schedule backfill --schedule-id daily-edition \
 pnpm --filter @newsroom/worker edition:report              # today
 pnpm --filter @newsroom/worker edition:report 2026-11-27   # a specific date
 # The report itself is the result: exit 0 whenever a report prints (even for a failed or terminated run); exit 1 only when no report could be produced (bad date, extra arguments, server unreachable).
+# Temporal keeps a finished run for 24 hours (the dev server's namespace
+# retention), so for older days use pnpm status below.
+
+# What each recent day made, missed or failed: the edition (or why there is
+# none), each podcast language, dropped stories by reason, text and speech
+# spend. Read-only; built from the database, with Temporal adding runs in
+# progress, failure messages and the schedule.
+pnpm status                                  # the last 14 days
+pnpm status --days 30
+pnpm status --from 2026-11-20 --to 2026-11-27
+
+# The morning check: one macOS notification when today's edition is missing,
+# failed, unpublished, under 10 stories or not on the web, or when the daily
+# schedule is paused or gone; silent on a good morning. It waits for a run
+# still going. The LaunchAgent below runs it at 08:00.
+pnpm morning:check --dry-run                 # print instead of notifying
+pnpm morning:check --date 2026-11-30 --min-stories 15
 ```
 
 Publish an edition to the web (Step 12):
@@ -229,7 +249,7 @@ sh ops/launchd/install.sh --check         # report only: agents, server, worker 
 sh ops/launchd/install.sh --uninstall     # stop the agents and remove them
 ```
 
-The server and worker agents use `KeepAlive` and log to `.data/logs/` (the worker's SDK log is `worker.error.log`); the third agent re-applies `OLLAMA_NO_CLOUD=1` at every login. The script finds the Temporal CLI with `command -v temporal` and the newest nvm Node 24; `TEMPORAL=`, `NODE24=` and `NEWSROOM_REPO=` override them. Keep this checkout on `master`: switching branches changes what the worker runs the next time it restarts.
+The server and worker agents use `KeepAlive` and log to `.data/logs/` (the worker's SDK log is `worker.error.log`); the third agent re-applies `OLLAMA_NO_CLOUD=1` at every login; the fourth runs the morning check at 08:00 (once on wake if the Mac slept through it) and logs to `.data/logs/morning-check.log`. macOS shows its notifications as coming from Script Editor: if none appears, allow Script Editor in System Settings → Notifications. The script finds the Temporal CLI with `command -v temporal` and the newest nvm Node 24; `TEMPORAL=`, `NODE24=` and `NEWSROOM_REPO=` override them. Keep this checkout on `master`: switching branches changes what the worker runs the next time it restarts.
 
 ![Installing the LaunchAgents: the script's paths, the three agents started, the server healthy and the worker polling, the daily schedule updated, then a later --check run and the three plists in ~/Library/LaunchAgents](docs/launchagents-install.gif)
 
