@@ -37,7 +37,15 @@ import {
 } from '../podcast/config.ts';
 import { buildPodcastFeed, COVER_KEY, type FeedEpisode } from '../podcast/feed.ts';
 import { FfmpegNotFoundError, resolveFfmpeg } from '../podcast/ffmpeg.ts';
-import { checkScript, planEpisode, scriptVersionFor, showContext, writeScript } from '../podcast/script.ts';
+import {
+  checkScript,
+  guardProblems,
+  MAX_GUARD_REPAIRS,
+  planEpisode,
+  scriptVersionFor,
+  showContext,
+  writeScript,
+} from '../podcast/script.ts';
 import {
   type DialogueAudio,
   type DialogueRequest,
@@ -275,7 +283,19 @@ export function podcastActivities(deps: ActivityDeps) {
         renameSync(`${planPath(ref)}.tmp`, planPath(ref));
       }
       const revision = feedback && held ? { script: held.script, problems: feedback } : undefined;
-      const { script, modelName } = await writeScript(deps, settings, context, plan, revision);
+      let { script, modelName } = await writeScript(deps, settings, context, plan, revision);
+      // The free guards first: a draft that breaks a rule they can see is sent
+      // back with the exact lines, without spending the paid check or the
+      // workflow's one rewrite on it.
+      const plannedDeep = plan.deep.map((d) => d.storyId);
+      for (let round = 0; round < MAX_GUARD_REPAIRS; round++) {
+        const problems = guardProblems(context, script, plannedDeep);
+        if (problems.length === 0) break;
+        ({ script, modelName } = await writeScript(deps, settings, context, plan, {
+          script,
+          problems: problems.map((p) => `- ${p}`).join('\n'),
+        }));
+      }
       const row = {
         script,
         verdict: 'unchecked' as const,

@@ -1,0 +1,119 @@
+// Regression cases for the script faults that stopped the 2026-12-01 English
+// backfill. Synthetic text in the same shape as the real failures: the checker
+// rejected "a hundred and forty years" for a story that said "nearly 140 years",
+// and hosts saying what a report does not tell them.
+import {
+  droppedQualifiers,
+  type EpisodeMaterial,
+  type EpisodeScript,
+  hedgedOnlyNumbers,
+  scriptProblems,
+} from '@newsroom/core';
+import { describe, expect, test } from 'vitest';
+
+const DATE = '2026-11-27';
+
+const material = (summaryEn: string): EpisodeMaterial => ({
+  date: DATE,
+  stories: [
+    {
+      storyId: 1,
+      headlineEn: 'An old maths problem falls',
+      summaryEn,
+      whyEn: 'It shows a new proof method at work.',
+      headlineZh: '一道老数学题被解决',
+      summaryZh: '一道近 140 年的难题被解决。',
+      whyZh: '展示了新的证明方法。',
+      sources: [{ name: 'Example Wire', title: 'Old problem solved', excerpt: '', url: 'https://example.com/a' }],
+    },
+  ],
+  words: [],
+  recentEpisodes: [],
+  firstEpisode: false,
+});
+
+/** Guard findings for one turn, minus the structure findings a one-turn script always gets. */
+function turnProblems(text: string, summary: string): string[] {
+  const script: EpisodeScript = {
+    language: 'en',
+    date: DATE,
+    title: 'Test',
+    description: 'Test',
+    segments: [{ kind: 'open', title: 'Open', turns: [{ speaker: 'Mia', kind: 'react', text }] }],
+  };
+  return scriptProblems(script, {
+    language: 'en',
+    date: DATE,
+    hosts: ['Mia', 'Leo'],
+    material: material(summary),
+    shape: { deepStories: 0, briefStories: 1, targetMinutes: 1 },
+  }).filter((p) => p.startsWith('Turn 1'));
+}
+
+describe('numbers keep the qualifier the material gives them', () => {
+  const summary = 'A problem that stood for nearly 140 years was solved this week.';
+
+  test('the 2026-11-27 fault: "nearly 140 years" said as "a hundred and forty years"', () => {
+    const found = turnProblems('A hundred and forty years, and it finally falls.', summary);
+    expect(found.join('\n')).toMatch(/drops the qualifier.*nearly 140/);
+  });
+
+  test('the same number with a qualifier passes, before or after it', () => {
+    for (const text of [
+      'Nearly a hundred and forty years, and it finally falls.',
+      'Almost a hundred and forty years, and it finally falls.',
+      'About 140 years, and it finally falls.',
+      'A hundred and forty years or so, and it finally falls.',
+    ]) {
+      expect(turnProblems(text, summary), text).toEqual([]);
+    }
+  });
+
+  test('a number the material also states plainly needs no qualifier', () => {
+    const plainToo = `${summary} The proof is 140 pages long.`;
+    expect(turnProblems('A hundred and forty pages of proof.', plainToo)).toEqual([]);
+  });
+
+  test('the same figure twice in one text is judged at each place it appears', () => {
+    // Digits are read before words, so position must not be assumed from order.
+    expect([...hedgedOnlyNumbers(['Nearly 140 years on, the 140-page proof stands.']).keys()]).toEqual([]);
+    expect(
+      droppedQualifiers(
+        'Nearly 140 years, a hundred and forty of them wasted.',
+        hedgedOnlyNumbers(['nearly 140 years']),
+      ),
+    ).toHaveLength(1);
+  });
+
+  test('bounds count as qualifiers too, in English and Chinese', () => {
+    expect([...hedgedOnlyNumbers(['More than 300 teams entered.']).entries()]).toEqual([[300, 'More than 300']]);
+    expect([...hedgedOnlyNumbers(['超过 300 支队伍参赛。']).keys()]).toEqual([300]);
+    expect([...hedgedOnlyNumbers(['300 左右的队伍参赛。']).keys()]).toEqual([300]);
+    expect(droppedQualifiers('Three hundred teams entered.', hedgedOnlyNumbers(['over 300 teams']))).toHaveLength(1);
+  });
+});
+
+describe('hosts do not say what the reporting leaves out', () => {
+  const summary = 'A lab rated a new chip for local inference.';
+
+  test('the 2026-11-28 fault: "what the grade doesn\'t tell me"', () => {
+    expect(turnProblems("That's what the grade doesn't tell me.", summary).join('\n')).toMatch(/leaves out/);
+  });
+
+  test.each([
+    "It doesn't tell us who ran the test.",
+    'The price was not disclosed.',
+    "The speed isn't mentioned anywhere.",
+    'They left that out.',
+  ])('flags "%s"', (text) => {
+    expect(turnProblems(text, summary).join('\n')).toMatch(/leaves out/);
+  });
+
+  test.each([
+    "I'd want to know who ran the test.",
+    "Doesn't that change things for someone running it at home?",
+    'The model tells you when it is unsure.',
+  ])('allows a host\'s own question or a plain statement: "%s"', (text) => {
+    expect(turnProblems(text, summary).filter((p) => /leaves out/.test(p))).toEqual([]);
+  });
+});
