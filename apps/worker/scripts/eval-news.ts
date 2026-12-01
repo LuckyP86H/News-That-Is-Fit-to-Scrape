@@ -18,6 +18,8 @@ import { createActivities, defaultDeps } from '../src/activities/index.ts';
 interface CheckCase {
   id: string;
   ok: boolean;
+  /** Sources for this case; the shared `checkSources` otherwise. */
+  sources?: Case['articles'];
   summary: Record<'headlineEn' | 'summaryEn' | 'whyEn' | 'headlineZh' | 'summaryZh' | 'whyZh', string>;
 }
 
@@ -26,6 +28,8 @@ interface Case {
   articles: { source: string; title: string; excerpt: string }[];
   mustMatch?: string[];
   mustNotMatch?: string[];
+  /** Patterns the English headline and summary alone must match. */
+  mustMatchEn?: string[];
   forbiddenTerms?: string[];
   maxImportance?: number;
   maxVocabulary?: number;
@@ -169,6 +173,9 @@ if (date && source) {
         const text = [s.headlineEn, s.summaryEn, s.whyEn, s.headlineZh, s.summaryZh, s.whyZh].join('\n');
         for (const p of c.mustMatch ?? []) if (!new RegExp(p, 'i').test(text)) failures.push(`missing /${p}/`);
         for (const p of c.mustNotMatch ?? []) if (new RegExp(p, 'i').test(text)) failures.push(`contains /${p}/`);
+        const english = [s.headlineEn, s.summaryEn].join('\n');
+        for (const p of c.mustMatchEn ?? [])
+          if (!new RegExp(p, 'i').test(english)) failures.push(`English missing /${p}/`);
         if (sourceMaterialProblems(s).length > 0) failures.push('talks about its sources');
         if (c.maxImportance && (s.importance ?? 0) > c.maxImportance) failures.push('importance too high');
         if (c.emptyWhy && (s.whyEn || s.whyZh)) failures.push('invented a why line');
@@ -189,14 +196,15 @@ if (date && source) {
   let right = 0;
   const checkRows: string[] = [];
   for (const c of checks) {
-    const story = seed(`check-${c.id}`, checkSources);
+    const story = seed(`check-${c.id}`, c.sources ?? checkSources);
     db.insert(schema.summaries)
       .values({ storyId: story.id, promptVersion: PROMPT_VERSION, model: 'eval', vocabulary: [], ...c.summary })
       .run();
     const verdict = await env().run(acts.checkSummary, { storyId: story.id });
     const correct = verdict.ok === c.ok;
     if (correct) right++;
-    const row = `| ${c.id} | ${c.ok ? 'accept' : 'reject'} | ${correct ? 'right' : `WRONG ${verdict.problems.join('; ')}`} |`;
+    const setAside = verdict.ignored?.length ? ` (set aside ${verdict.ignored.length})` : '';
+    const row = `| ${c.id} | ${c.ok ? 'accept' : 'reject'} | ${correct ? 'right' : `WRONG ${verdict.problems.join('; ')}`}${setAside} |`;
     checkRows.push(row);
     console.error(`check ${c.id}: ${correct ? 'right' : 'WRONG'}`);
   }

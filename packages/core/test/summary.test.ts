@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { StorySummary, sourceMaterialProblems } from '../src/index.ts';
+import { quotesSummary, StorySummary, sourceMaterialProblems, verdictFromCheck } from '../src/index.ts';
 
 function vocabularyItem(term: string) {
   return { term, definitionEn: `Definition of ${term}`, glossZh: '释义' };
@@ -63,5 +63,94 @@ describe('sourceMaterialProblems (LEARNING.md proposal 1)', () => {
         summaryZh: '菲尔兹奖得主对保护加密免受人工智能威胁的研究陷入沉寂表示担忧。',
       }),
     ).toEqual([]);
+  });
+});
+
+// Made-up stand-ins for the 2026-11-30 drops (public repo: no article text).
+describe('verdictFromCheck', () => {
+  const summary = [
+    'Northwind cuts video pose GPU time by 43%',
+    'At Northwind World 2026, Northwind said a test on ten videos cut GPU time per hour of video by about 43%.',
+    'Qingniao Technology (青鸟科技) 称测试中每小时视频的 GPU 用时减少约 43%。',
+  ].join('\n');
+  const problem = (
+    claim: string,
+    sourceSays = 'not stated in the sources',
+    isError = true,
+    mismatch = 'the sources do not say this',
+  ) => ({ claim, sourceSays, mismatch, kind: 'not-stated' as const, isError });
+
+  test('a problem quoting the summary fails it, with the quote and the source in the feedback', () => {
+    expect(
+      verdictFromCheck(
+        { problems: [problem('cut GPU time per hour of video by about 43%', 'about 40%', true, '43% instead of 40%')] },
+        summary,
+      ),
+    ).toEqual({
+      ok: false,
+      problems: ['"cut GPU time per hour of video by about 43%": 43% instead of 40% (sources: about 40%)'],
+    });
+  });
+
+  test('working notes and confirmations are set aside, so a faithful summary passes', () => {
+    const verdict = verdictFromCheck(
+      {
+        problems: [
+          problem('about 43%', 'This matches.', false),
+          problem("Let's re-evaluate the date issue", 'If today is before 2026 this is a future event.'),
+          problem('GPT-6.2 Astra is likely a hallucination'),
+        ],
+      },
+      summary,
+    );
+    expect(verdict.ok).toBe(true);
+    expect(verdict.problems).toEqual([]);
+    expect(verdict.ignored).toHaveLength(3);
+  });
+
+  test('a real problem still fails the summary when notes surround it', () => {
+    const verdict = verdictFromCheck(
+      {
+        problems: [problem('about 43%', 'Matches.', false), problem('Northwind World 2026', 'the event is not named')],
+      },
+      summary,
+    );
+    expect(verdict).toMatchObject({
+      ok: false,
+      problems: ['"Northwind World 2026": the sources do not say this (sources: the event is not named)'],
+    });
+  });
+
+  // The 2026-11-30 replay: confirmations marked as errors, the source quoted
+  // as agreeing (stories 59, 67, 72). Naming no difference sets them aside.
+  test('a problem that names no difference is set aside, whatever isError says', () => {
+    for (const mismatch of ['none', 'None.', 'no difference', 'They agree', '一致', '']) {
+      const verdict = verdictFromCheck(
+        { problems: [problem('Qingniao Technology (青鸟科技)', '青鸟科技', true, mismatch)] },
+        summary,
+      );
+      expect(verdict.ok, mismatch).toBe(true);
+      expect(verdict.ignored).toHaveLength(1);
+    }
+  });
+
+  test('a mismatch that only starts like "none" still counts', () => {
+    const verdict = verdictFromCheck(
+      { problems: [problem('about 43%', 'up to 43%', true, 'none of the sources say "about"; they say "up to"')] },
+      summary,
+    );
+    expect(verdict.ok).toBe(false);
+  });
+
+  test('quotes tolerate small copying slips and match Chinese', () => {
+    expect(quotesSummary('the summary invents a Contoso partnership', summary)).toBe(false);
+    expect(quotesSummary('Northwind said a test on ten videos cut the GPU time', summary)).toBe(true);
+    expect(quotesSummary('每小时视频的 GPU 用时', summary)).toBe(true);
+    expect(quotesSummary('永久封禁', summary)).toBe(false);
+    expect(quotesSummary('', summary)).toBe(false);
+  });
+
+  test('an empty answer is a pass with nothing set aside', () => {
+    expect(verdictFromCheck({ problems: [] }, summary)).toEqual({ ok: true, problems: [] });
   });
 });

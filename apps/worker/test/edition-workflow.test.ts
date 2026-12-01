@@ -12,6 +12,7 @@ import { type ActivityDeps, createActivities } from '../src/activities/index.ts'
 import { type DailyEditionResult, dailyEditionWorkflow } from '../src/workflows/index.ts';
 import {
   aiSdkTestPlugin,
+  CHECK_FAIL,
   CHECK_OK,
   fixtureFetch,
   GOOD_SUMMARY,
@@ -187,9 +188,7 @@ describe('dailyEditionWorkflow', () => {
     for (const s of SOURCES) if (s.id !== 'verge-ai') overrides[s.feedUrl] = notFound;
     const good = mockModel(GOOD_SUMMARY);
     const checkOk = mockModel(CHECK_OK);
-    const checkFail = mockModel(
-      JSON.stringify({ ok: false, problems: ['the summary states a claim the excerpts do not support'] }),
-    );
+    const checkFail = mockModel(CHECK_FAIL);
     const model = new MockLanguageModelV4({
       modelId: 'mock-model',
       doStream: async (options) => {
