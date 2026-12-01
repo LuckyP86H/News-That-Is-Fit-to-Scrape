@@ -155,6 +155,7 @@ describe('MiniMax in the podcast config', () => {
   });
 
   test('the model has a configured price, so the budget check can count it', () => {
-    expect(loadPodcastConfig().prices['speech-2.8-hd']).toBeDefined();
+    expect(loadPodcastConfig().prices['speech-2.8-hd']?.usdPerMillionOutput).toBe(100);
+    expect(loadPodcastConfig().prices['speech-2.8-turbo']?.usdPerMillionOutput).toBe(60);
   });
 });
