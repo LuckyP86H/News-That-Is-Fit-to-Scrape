@@ -5,6 +5,7 @@ import type { VoiceConfig } from '../podcast/config.ts';
 import { fakeVoice } from './fake.ts';
 import { geminiDialogueVoice } from './gemini-dialogue.ts';
 import { lineByLineVoice } from './line-by-line.ts';
+import { minimaxSpeechModel } from './minimax.ts';
 import { type DialogueVoice, TtsAuthError } from './port.ts';
 import type { PcmAudio } from './wav.ts';
 
@@ -21,6 +22,17 @@ export function createVoice(config: VoiceConfig, context: VoiceContext): Dialogu
   }
   if (config.adapter === 'gemini-dialogue') {
     return geminiDialogueVoice({ apiKey: env.GOOGLE_GENERATIVE_AI_API_KEY, model: config.model, maxChars });
+  }
+  if (config.adapter === 'minimax') {
+    const apiKey = env.MINIMAX_API_KEY;
+    if (!apiKey) throw new TtsAuthError('MINIMAX_API_KEY is not set');
+    return lineByLineVoice({
+      provider: 'minimax',
+      model: minimaxSpeechModel({ apiKey, modelId: config.model, host: env.MINIMAX_API_HOST || undefined }),
+      modelId: config.model,
+      decode,
+      maxChars,
+    });
   }
   if (config.provider === 'google') {
     const apiKey = env.GOOGLE_GENERATIVE_AI_API_KEY;

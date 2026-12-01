@@ -10,6 +10,8 @@ import { configPath } from '../config.ts';
 const VoiceConfig = z.discriminatedUnion('adapter', [
   z.object({ adapter: z.literal('gemini-dialogue'), model: z.string().min(1) }),
   z.object({ adapter: z.literal('line-by-line'), provider: z.string().min(1), model: z.string().min(1) }),
+  /** MiniMax T2A v2, line by line. Key in MINIMAX_API_KEY; MINIMAX_API_HOST for the mainland host. */
+  z.object({ adapter: z.literal('minimax'), model: z.string().min(1) }),
   z.object({ adapter: z.literal('fake'), model: z.string().min(1).default('fake-voice') }),
 ]);
 export type VoiceConfig = z.infer<typeof VoiceConfig>;

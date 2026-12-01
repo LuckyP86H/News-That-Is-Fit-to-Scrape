@@ -37,7 +37,8 @@
   "budget": { "monthlyCapUsd": 15 },
   "prices": {
     "gemini-3.8-flash-tts": { "usdPerMillionInput": 1, "usdPerMillionOutput": 18 },
-    "gemini-3.8-flash-lite-tts": { "usdPerMillionInput": 1, "usdPerMillionOutput": 12 }
+    "gemini-3.8-flash-lite-tts": { "usdPerMillionInput": 1, "usdPerMillionOutput": 12 },
+    "speech-2.8-hd": { "usdPerMillionInput": 0, "usdPerMillionOutput": 100 }
   },
   "synthesis": { "maxCharsPerRequest": 4000, "minSecondsBetweenRequests": 0, "cacheDays": 7 },
   "audio": {

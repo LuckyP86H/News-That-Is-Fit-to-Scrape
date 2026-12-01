@@ -1,0 +1,99 @@
+// MiniMax text-to-speech (T2A v2) as an AI SDK speech model, so it runs through
+// `lineByLineVoice` like any other single-voice provider: one request per turn,
+// lines joined with short gaps. MiniMax takes no style direction, so the hosts'
+// `style` strings are not sent; the voice itself carries the delivery.
+//
+// MiniMax answers HTTP 200 even for errors and puts the real outcome in
+// `base_resp.status_code`. Those codes are turned into the HTTP statuses the
+// line-by-line voice already understands (401 key, 429 rate, 4xx request, 5xx
+// retry), so failures are classified the same way as for every other provider.
+import { APICallError, type SpeechModel } from 'ai';
+
+// The provider-spec types, reached through `ai` (the worker does not depend on
+// @ai-sdk/provider directly).
+type SpeechModelV4 = Extract<SpeechModel, { specificationVersion: 'v4' }>;
+type SpeechModelV4CallOptions = Parameters<SpeechModelV4['doGenerate']>[0];
+type SpeechModelV4Result = Awaited<ReturnType<SpeechModelV4['doGenerate']>>;
+
+export const MINIMAX_DEFAULT_HOST = 'https://api.minimax.io';
+
+/** MiniMax status code → the HTTP status that means the same thing to the caller. */
+export function minimaxStatus(code: number): number {
+  if (code === 1004 || code === 2049) return 401; // authentication failed, invalid API key
+  if (code === 1002 || code === 1039 || code === 1041) return 429; // rate, token or connection limit
+  if (code === 1008) return 402; // insufficient balance: retrying cannot help
+  if (code === 2013 || code === 1026 || code === 1042) return 400; // invalid params, sensitive input, bad characters
+  return 500;
+}
+
+interface MinimaxResponse {
+  data?: { audio?: string; status?: number } | null;
+  extra_info?: { usage_characters?: number; audio_length?: number } | null;
+  base_resp?: { status_code?: number; status_msg?: string } | null;
+}
+
+export function minimaxSpeechModel(options: {
+  apiKey: string;
+  modelId: string;
+  /** API origin; MiniMax runs separate international and mainland hosts. */
+  host?: string;
+  sampleRate?: number;
+  fetch?: typeof globalThis.fetch;
+}): SpeechModelV4 {
+  const { apiKey, modelId, host = MINIMAX_DEFAULT_HOST, sampleRate = 24_000 } = options;
+  const doFetch = options.fetch ?? globalThis.fetch;
+  const url = `${host.replace(/\/+$/, '')}/v1/t2a_v2`;
+
+  return {
+    specificationVersion: 'v4',
+    provider: 'minimax',
+    modelId,
+    async doGenerate(call: SpeechModelV4CallOptions): Promise<SpeechModelV4Result> {
+      if (!call.voice)
+        throw new APICallError({ message: 'MiniMax needs a voice id', url, requestBodyValues: {}, statusCode: 400 });
+      const body = {
+        model: modelId,
+        text: call.text,
+        stream: false,
+        voice_setting: { voice_id: call.voice, speed: call.speed ?? 1, vol: 1, pitch: 0 },
+        audio_setting: { sample_rate: sampleRate, format: 'mp3', channel: 1 },
+      };
+      const response = await doFetch(url, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: call.abortSignal,
+      });
+      const headers = Object.fromEntries(response.headers.entries());
+      const text = await response.text();
+      const fail = (statusCode: number, message: string): never => {
+        throw new APICallError({
+          message: `MiniMax: ${message}`,
+          url,
+          requestBodyValues: { ...body, text: `(${call.text.length} characters)` },
+          statusCode,
+          responseHeaders: headers,
+          responseBody: text.slice(0, 500),
+        });
+      };
+      if (!response.ok) fail(response.status, `HTTP ${response.status}`);
+      let parsed: MinimaxResponse;
+      try {
+        parsed = JSON.parse(text) as MinimaxResponse;
+      } catch {
+        return fail(502, 'the response was not JSON');
+      }
+      const code = parsed.base_resp?.status_code ?? 0;
+      if (code !== 0) fail(minimaxStatus(code), `${code} ${parsed.base_resp?.status_msg ?? ''}`.trim());
+      const hex = parsed.data?.audio;
+      if (!hex || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) return fail(502, 'no audio in the response');
+      return {
+        audio: Uint8Array.from(Buffer.from(hex, 'hex')),
+        // No warning for the ignored `instructions`: it would repeat on every line.
+        warnings: [],
+        usage: { characters: parsed.extra_info?.usage_characters ?? call.text.length },
+        response: { timestamp: new Date(), modelId, headers },
+      };
+    },
+  };
+}
