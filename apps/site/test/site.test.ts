@@ -70,9 +70,32 @@ function etagHeaderMatches(value: string, etag: string): boolean {
     .some((t) => t === '*' || t === etag);
 }
 
+/**
+ * How a bucket reports the range it served. 'r2' is what real R2 does: a range
+ * on every object, ranged get or not, with its unused fields present but
+ * undefined. Reading it as the served bytes once answered every file with
+ * "206, Content-Range: bytes NaN-NaN/<size>" in production (2026-11-30), which
+ * browsers accept for pages but refuse for audio. 'served' reports a range only
+ * for a ranged get, with only its own fields; 'whole' also reports the whole
+ * object for a range-less get. The handler must answer the same to all three.
+ */
+type RangeReport = 'r2' | 'served' | 'whole';
+type ReportedRange = { offset?: number; length?: number; suffix?: number };
+
 /** In-memory R2Bucket emulation, faithful to the documented get semantics for the cases under test. */
 class FakeBucket {
   private objects = new Map<string, StoredObject>();
+  private readonly report: RangeReport;
+
+  constructor(report: RangeReport = 'r2') {
+    this.report = report;
+  }
+
+  private reported(served: ReportedRange | undefined, size: number): ReportedRange | undefined {
+    if (this.report === 'served') return served;
+    if (this.report === 'whole') return served ?? { offset: 0, length: size };
+    return { offset: served?.offset, length: served?.length, suffix: served?.suffix };
+  }
 
   put(key: string, text: string, contentType = 'text/html; charset=utf-8', etag?: string): void {
     this.objects.set(key, {
@@ -131,14 +154,14 @@ class FakeBucket {
 
     const base = this.metadata(key, stored);
     let bytes = stored.body;
-    let range: { offset?: number; length?: number; suffix?: number } | undefined;
+    let range: ReportedRange | undefined;
     const rangeHeader = rangeHeaders?.get('Range');
     if (rangeHeader) {
       const parsed = parseRangeHeader(rangeHeader, stored.body.length);
       if (parsed === 'unsatisfiable') {
-        // Emulated as a range-less full object carrying no range: the
-        // handler maps "Range requested but no range served" to 416.
-        // (Real R2 may instead throw; the handler handles both.)
+        // Emulated as an empty object; the handler finds the range
+        // unsatisfiable itself and answers 416. Real R2 throws instead
+        // (ThrowingBucket below); the handler answers both the same.
         return {
           ...base,
           body: new ReadableStream(),
@@ -159,7 +182,7 @@ class FakeBucket {
     const slice = bytes;
     return {
       ...base,
-      range,
+      range: this.reported(range, stored.body.length),
       body: new ReadableStream<Uint8Array>({
         start(controller) {
           controller.enqueue(slice);
@@ -174,8 +197,8 @@ class FakeBucket {
   }
 }
 
-function seededBucket(): FakeBucket {
-  const bucket = new FakeBucket();
+function seededBucket(report?: RangeReport): FakeBucket {
+  const bucket = new FakeBucket(report);
   bucket.put('index.html', '<h1>Editions</h1>');
   bucket.put('editions/2026-11-27/index.html', '<h1>Edition 2026-11-27</h1>');
   bucket.put('editions/2026-11-27.json', '{"date":"2026-11-27"}', 'application/json');
@@ -743,4 +766,49 @@ describe('when R2 get throws', () => {
       quiet.mockRestore();
     }
   });
+});
+
+describe('the answer never depends on how R2 reports the range it served', () => {
+  for (const report of ['r2', 'served', 'whole'] as const) {
+    test(`${report}: a whole-file request is a 200 without Content-Range; a range is a 206 with its exact bytes`, async () => {
+      const token = await accessJwt();
+      const ask = (path: string, extra: Record<string, string> = {}, method = 'GET') =>
+        handler(
+          req(path, { method, headers: { 'Cf-Access-Jwt-Assertion': token, ...extra } }),
+          env(seededBucket(report)),
+        );
+
+      for (const path of ['/audio/2026-11-27.mp3', '/pub/static/robots.txt', '/editions/2026-11-27/']) {
+        for (const method of ['GET', 'HEAD']) {
+          const whole = await ask(path, {}, method);
+          expect(whole.status, `${method} ${path}`).toBe(200);
+          expect(whole.headers.get('Content-Range'), `${method} ${path}`).toBeNull();
+        }
+      }
+      const whole = await ask('/audio/2026-11-27.mp3');
+      expect(whole.headers.get('Content-Length')).toBe('16');
+      expect(await whole.text()).toBe('0123456789abcdef');
+
+      for (const [range, contentRange, body] of [
+        ['bytes=0-1', 'bytes 0-1/16', '01'],
+        ['bytes=10-', 'bytes 10-15/16', 'abcdef'],
+        ['bytes=-4', 'bytes 12-15/16', 'cdef'],
+        ['bytes=4-99', 'bytes 4-15/16', '456789abcdef'],
+        ['bytes=-99', 'bytes 0-15/16', '0123456789abcdef'],
+      ] as const) {
+        const part = await ask('/audio/2026-11-27.mp3', { Range: range });
+        expect(part.status, range).toBe(206);
+        expect(part.headers.get('Content-Range'), range).toBe(contentRange);
+        expect(part.headers.get('Content-Length'), range).toBe(String(body.length));
+        expect(await part.text(), range).toBe(body);
+      }
+
+      // The boundaries live R2 refuses (it throws): a first byte at the size, and an empty suffix.
+      for (const range of ['bytes=16-', 'bytes=-0']) {
+        const none = await ask('/audio/2026-11-27.mp3', { Range: range });
+        expect(none.status, range).toBe(416);
+        expect(none.headers.get('Content-Range'), range).toBe('bytes */16');
+      }
+    });
+  }
 });

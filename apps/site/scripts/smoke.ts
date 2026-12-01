@@ -9,9 +9,12 @@
 //   Worker's 403 — any 2xx is a leak, and the command exits 1;
 // - the open routes (/pub/static/robots.txt; a wrong podcast token)
 //   report whether the /pub/* bypass application is in place yet. Until
-//   it is, Access intercepts them too; that is reported, not a failure.
+//   it is, Access intercepts them too; that is reported, not a failure;
+// - an open file must come back the way audio players need it: the whole
+//   file as a plain 200, and two asked-for bytes as a 206 that names them.
+//   Pages hide a wrong answer; audio does not (bad-range below).
 
-export type Answer = 'access-login' | 'forbidden' | 'ok' | 'not-found' | 'not-deployed' | 'other';
+export type Answer = 'access-login' | 'forbidden' | 'ok' | 'not-found' | 'not-deployed' | 'bad-range' | 'other';
 
 export interface SmokeResult {
   path: string;
@@ -44,19 +47,41 @@ export function classify(response: Response, body = ''): Answer {
   return 'other';
 }
 
+/** The two bytes the smoke check asks for, and the only Content-Range that answers them. */
+const PROBE_RANGE = 'bytes=0-1';
+const PROBE_CONTENT_RANGE = /^bytes 0-1\/\d+$/;
+
+/**
+ * Whether a file came back whole as a plain 200 with no Content-Range, or, when
+ * PROBE_RANGE was asked for, as a 206 naming exactly those bytes. On 2026-11-30
+ * every file came back "206, Content-Range: bytes NaN-NaN/<size>": pages still
+ * showed, and no browser would play the audio.
+ */
+export function rightByteRange(status: number, contentRange: string | null, askedRange: boolean): boolean {
+  if (!askedRange) return status === 200 && contentRange === null;
+  return status === 206 && PROBE_CONTENT_RANGE.test(contentRange ?? '');
+}
+
 export async function runSmoke(baseUrl: string, fetchFn: typeof fetch = fetch): Promise<SmokeResult[]> {
   const base = baseUrl.replace(/\/+$/, '');
-  const ask = async (path: string) => {
+  const ask = async (path: string, range?: string) => {
     // workers.dev blocks some default library User-Agents (error 1010), so send a plain one.
     const response = await fetchFn(`${base}${path}`, {
       method: 'GET',
       redirect: 'manual',
-      headers: { 'User-Agent': 'newsroom-site-smoke/1' },
+      headers: { 'User-Agent': 'newsroom-site-smoke/1', ...(range ? { Range: range } : {}) },
     });
     // Only error bodies are read (to recognise Cloudflare's 1042); a 2xx body is never downloaded.
     const body = response.status >= 400 ? (await response.text()).slice(0, 50_000) : '';
     if (response.status < 400) await response.body?.cancel();
-    return { status: response.status, answer: classify(response, body) };
+    let answer = classify(response, body);
+    if (
+      answer === 'ok' &&
+      !rightByteRange(response.status, response.headers.get('Content-Range'), range !== undefined)
+    ) {
+      answer = 'bad-range';
+    }
+    return { status: response.status, answer };
   };
   const results: SmokeResult[] = [];
   for (const path of GATED) {
@@ -65,12 +90,13 @@ export async function runSmoke(baseUrl: string, fetchFn: typeof fetch = fetch): 
       answer === 'access-login' || answer === 'forbidden' ? 'pass' : answer === 'ok' ? 'LEAK' : 'unexpected';
     results.push({ path, expect: 'Access login or 403', status, answer, verdict });
   }
-  const open: { path: string; expect: string; want: Answer }[] = [
-    { path: '/pub/static/robots.txt', expect: '200', want: 'ok' },
+  const open: { path: string; expect: string; want: Answer; range?: string }[] = [
+    { path: '/pub/static/robots.txt', expect: '200, the whole file', want: 'ok' },
+    { path: '/pub/static/robots.txt', expect: `206 for ${PROBE_RANGE}`, want: 'ok', range: PROBE_RANGE },
     { path: '/pub/not-the-token/feeds/smoke.xml', expect: '404', want: 'not-found' },
   ];
-  for (const { path, expect, want } of open) {
-    const { status, answer } = await ask(path);
+  for (const { path, expect, want, range } of open) {
+    const { status, answer } = await ask(path, range);
     const verdict = answer === want ? 'pass' : answer === 'access-login' ? 'pending-bypass' : 'unexpected';
     results.push({ path, expect, status, answer, verdict });
   }
@@ -90,6 +116,11 @@ async function main(): Promise<void> {
   if (results.some((r) => r.answer === 'not-deployed')) {
     console.log(
       '\nnot-deployed: Cloudflare error 1042, no Worker serves this host yet (not deployed, or its workers.dev route is off).',
+    );
+  }
+  if (results.some((r) => r.answer === 'bad-range')) {
+    console.log(
+      '\nbad-range: a file came back as the wrong kind of answer (a 206 for a whole-file request, or a Content-Range that names other bytes). Browsers will not play audio served this way.',
     );
   }
   if (results.some((r) => r.verdict === 'pending-bypass')) {

@@ -30,7 +30,7 @@ const CONTENT_TYPES: Record<string, string> = {
   mp3: 'audio/mpeg',
 };
 
-/** The part of R2Bucket the Worker uses, over a directory: ranges and ETag preconditions included. */
+/** The part of R2Bucket the Worker uses, over a directory: ranges, R2's range report and ETag preconditions included. */
 export function directoryBucket(root: string): R2Bucket {
   const base = resolve(root);
 
@@ -78,7 +78,9 @@ export function directoryBucket(root: string): R2Bucket {
       }
       return {
         ...metadata,
-        range,
+        // As real R2 reports it: on every object, ranged get or not, with its
+        // unused fields present but undefined. The handler must not trust it.
+        range: { offset: range?.offset, length: range?.length, suffix: undefined },
         body: Readable.toWeb(Readable.from([body])),
         text: async () => new TextDecoder().decode(body),
       };

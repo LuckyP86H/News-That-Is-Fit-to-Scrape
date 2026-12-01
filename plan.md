@@ -11,7 +11,7 @@ Updated 2026-11-30. Earlier plans, decisions and the numbered Steps that code co
 | Podcast pipeline | Two hosts per language, DeepSeek scripts with Gemini as fallback, Gemini voices, private feeds, `podcast:make` and `podcast:backfill`. English enabled, Mandarin disabled; neither scheduled yet |
 | Temporal practice | Workflows, schedules, retries, heartbeats, child workflows, safe code changes, replay tests |
 
-**Now (2026-11-30):** the edition published 13 of 19 stories. The first real Mandarin episode (8 min 19 s) awaits a listen. The English one failed on a word-of-the-day matching fault, since fixed; it was not remade, to save cost. Google's monthly spend cap interrupted speech for about two hours. Nothing is scheduled for podcasts yet. The checker date fix is not yet seen in a real edition. DeepSeek now writes scripts first; it has had one trial, not a real episode.
+**Now (2026-11-30):** the edition published 13 of 19 stories. The first real Mandarin episode (8 min 19 s) awaits a listen; the site could not play it until the byte-range fix in #47 deploys (`pnpm site:smoke` then passes every check). The English one failed on a word-of-the-day matching fault, since fixed; it was not remade, to save cost. Google's monthly spend cap interrupted speech for about two hours. Nothing is scheduled for podcasts yet. The checker date fix is not yet seen in a real edition. DeepSeek now writes scripts first; it has had one trial, not a real episode.
 
 ## Next
 
