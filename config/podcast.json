@@ -7,10 +7,18 @@
       "enabled": true,
       "feedTitle": "Cicada on the Commute",
       "feedDescription": "Two hosts talk through the day's AI news. The hosts are AI voices reading an AI-written digest.",
-      "voice": { "adapter": "gemini-dialogue", "model": "gemini-3.8-flash-tts" },
+      "voice": { "adapter": "minimax", "model": "speech-2.8-turbo" },
       "hosts": [
-        { "name": "Mia", "voiceId": "Sulafat", "style": "warm, relaxed, talking with a friend, never announcing" },
-        { "name": "Leo", "voiceId": "Achird", "style": "friendly, curious, talking with a friend, never announcing" }
+        {
+          "name": "Mia",
+          "voiceId": "English_Upbeat_Woman",
+          "style": "warm, relaxed, talking with a friend, never announcing"
+        },
+        {
+          "name": "Leo",
+          "voiceId": "English_Trustworth_Man",
+          "style": "friendly, curious, talking with a friend, never announcing"
+        }
       ]
     },
     "zh": {
