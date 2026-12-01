@@ -5,9 +5,9 @@
 #   sh ops/launchd/install.sh --check      # only report the current state
 #   sh ops/launchd/install.sh --uninstall  # stop the agents and remove them
 #
-# Safe to re-run: all three plists are rendered and validated before any
-# running agent is touched; then each agent is stopped, replaced and started
-# again, and the schedule upsert is idempotent.
+# Safe to re-run: every plist is rendered and validated before any running
+# agent is touched; then each agent is stopped, replaced and started again,
+# and the schedule upsert is idempotent.
 # The agents run the code in this checkout, so keep it on `master`: a branch
 # switch changes what the worker runs the next time it restarts.
 #
@@ -23,7 +23,8 @@ DOMAIN="gui/$(id -u)"
 SERVER=com.newsroom.temporal-server
 WORKER=com.newsroom.worker
 NOCLOUD=com.newsroom.ollama-nocloud
-LABELS="$SERVER $WORKER $NOCLOUD"
+MORNING=com.newsroom.morning-check
+LABELS="$SERVER $WORKER $NOCLOUD $MORNING"
 
 say() { printf '\n== %s\n' "$*"; }
 fail() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
@@ -79,12 +80,15 @@ check() {
       state=$(launchctl print "$DOMAIN/$label" | awk -F' = ' '/^\tstate = /{print $2; exit}')
       pid=$(agent_pid "$label")
       [ "$label" = "$NOCLOUD" ] && state="loaded (runs once at login)"
+      [ "$label" = "$MORNING" ] && state="loaded (runs daily at 08:00)"
       printf '  %-30s %s%s\n' "$label" "$state" "${pid:+ (pid $pid)}"
     else
       printf '  %-30s not installed\n' "$label"
     fi
   done
   printf '  OLLAMA_NO_CLOUD=%s\n' "$(launchctl getenv OLLAMA_NO_CLOUD || true)"
+  last=$(tail -n 1 "$REPO/.data/logs/morning-check.log" 2>/dev/null || true)
+  printf '  last morning check: %s\n' "${last:-none yet}"
   if [ -n "$PROBLEMS" ]; then
     say "Problems (the checks below need these tools)"
     printf '%s\n' "$PROBLEMS" | sed '/^$/d'
@@ -152,7 +156,7 @@ stop_agent "$SERVER"
 if tctl operator cluster health >/dev/null 2>&1; then
   fail "something other than launchd still answers on 7233 after the server agent stopped. Stop it, then re-run (the agents are stopped)"
 fi
-for label in $SERVER $WORKER $NOCLOUD; do
+for label in $SERVER $WORKER $NOCLOUD $MORNING; do
   stop_agent "$label"
   mv "$STAGE/$label.plist" "$AGENTS/$label.plist"
   launchctl bootstrap "$DOMAIN" "$AGENTS/$label.plist"

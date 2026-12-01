@@ -7,6 +7,8 @@
     "start-edition": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/start-edition.ts",
     "schedule:upsert": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/upsert-schedule.ts",
     "edition:report": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/edition-report.ts",
+    "status": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/status.ts",
+    "morning:check": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/morning-check.ts",
     "export:edition": "node src/export-edition.ts",
     "eval:news": "node scripts/eval-news.ts",
     "podcast:backfill": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/podcast-backfill.ts",

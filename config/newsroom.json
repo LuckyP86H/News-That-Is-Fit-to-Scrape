@@ -5,5 +5,11 @@
     "vocabulary": ["ollama:newsroom-qwen"],
     "script": ["deepseek:deepseek-flash", "google:gemini-3.8-flash"],
     "scriptChecker": ["deepseek:deepseek-flash", "google:gemini-3.8-flash"]
+  },
+  "prices": {
+    "gemini-3.5-flash-lite": { "usdPerMillionInput": 0.3, "usdPerMillionOutput": 2.5 },
+    "gemini-3.8-flash": { "usdPerMillionInput": 1.5, "usdPerMillionOutput": 7.5 },
+    "deepseek-flash": { "usdPerMillionInput": 0.3, "usdPerMillionOutput": 1.2 },
+    "newsroom-qwen": { "usdPerMillionInput": 0, "usdPerMillionOutput": 0 }
   }
 }

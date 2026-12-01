@@ -157,6 +157,17 @@ describe('the model chain', () => {
     }
   });
 
+  test('every configured model has a price, so pnpm status counts its text spend', () => {
+    const { models, prices } = loadNewsroomConfig();
+    for (const spec of Object.values(models).flat()) {
+      const name = spec.slice(spec.indexOf(':') + 1);
+      expect(prices[name], spec).toBeDefined();
+      // Local models run on the Mac and cost nothing.
+      if (spec.startsWith('ollama:'))
+        expect(prices[name], spec).toEqual({ usdPerMillionInput: 0, usdPerMillionOutput: 0 });
+    }
+  });
+
   test('the podcast script chains fit inside one script activity attempt', () => {
     const { checker, script, scriptChecker = checker } = loadNewsroomConfig().models;
     const hosted = (specs: string[]) => specs.filter((s) => !s.startsWith('ollama:')).length;

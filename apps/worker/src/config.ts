@@ -17,6 +17,14 @@ export const NewsroomConfig = z.object({
     /** Checks podcast scripts; the summary checker when absent. */
     scriptChecker: ModelSpecs.optional(),
   }),
+  /**
+   * List prices in USD per million tokens, keyed by model name as `llm_calls`
+   * records it (the spec without its provider), for the text spend in
+   * `pnpm status`. Local models cost 0. Reporting only: nothing caps text.
+   */
+  prices: z
+    .record(z.string(), z.object({ usdPerMillionInput: z.number().min(0), usdPerMillionOutput: z.number().min(0) }))
+    .default({}),
 });
 export type NewsroomConfig = z.infer<typeof NewsroomConfig>;
 

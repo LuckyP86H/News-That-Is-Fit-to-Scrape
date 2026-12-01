@@ -12,6 +12,7 @@ import { isSameCard } from '../vocabulary.ts';
 import * as schema from './schema.ts';
 
 export * as schema from './schema.ts';
+export * from './status.ts';
 export type Db = ReturnType<typeof openDb>;
 type VocabularyState = typeof schema.summaries.$inferSelect.vocabularyState;
 
@@ -52,6 +53,17 @@ export function openDb(path: string = DEFAULT_DB_PATH) {
   const db = drizzle({ client: sqlite, schema });
   migrate(db, { migrationsFolder: MIGRATIONS });
   return db;
+}
+
+/**
+ * Opens an existing database for reading only: no migration, no journal-mode
+ * change, and SQLite refuses any write. For views such as `pnpm status` and the
+ * morning check, which must never change the live database. Throws when the
+ * file does not exist.
+ */
+export function openDbReadOnly(path: string = DEFAULT_DB_PATH): Db {
+  const sqlite = new Database(path, { readonly: true, fileMustExist: true });
+  return drizzle({ client: sqlite, schema });
 }
 
 /**
