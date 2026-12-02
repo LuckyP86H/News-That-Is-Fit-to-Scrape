@@ -1,0 +1,1 @@
+whenever having new action on this project (including but not limit to, fix, update, improve, or remove old content; or whether you’re changing code or adjusting configuration, etc.), record any recurring errors, and turn them into checks/gates.
