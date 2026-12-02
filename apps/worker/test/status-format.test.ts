@@ -2,7 +2,7 @@
 import { parseEditionDate } from '@newsroom/core';
 import type { DayStatus, ScheduleFacts, StatusReport } from '@newsroom/core/db';
 import { describe, expect, test } from 'vitest';
-import { clip, dayText, dropsText, formatStatus, morningProblems, usd } from '../src/status-format.ts';
+import { clip, dayText, dropsText, formatStatus, monthText, morningProblems, usd } from '../src/status-format.ts';
 
 const TZ = 'America/Toronto';
 const NO_SPEND = { textUsd: 0, speechUsd: 0, unpriced: [] };
@@ -152,6 +152,30 @@ describe('pnpm status', () => {
       'FAULT: There is no daily schedule, so no edition will run (pnpm schedule:upsert creates it).',
     ]);
     expect(formatStatus(report(ACTIVE))).not.toContain('FAULT');
+  });
+
+  test('the month line puts text spend beside speech and the speech cap, above the footer', () => {
+    const month = {
+      month: '2026-12',
+      textUsd: 0.093,
+      speechUsd: 0.29,
+      unpriced: [{ model: 'mystery-model', tokens: 1200 }],
+    };
+    expect(monthText(month, 5)).toBe(
+      'This month (2026-12, UTC): text $0.09 + 1,200 mystery-model tokens unpriced, speech $0.29 of the $5 speech cap.',
+    );
+    const lines = formatStatus(
+      {
+        from: parseEditionDate('2026-12-02'),
+        to: parseEditionDate('2026-12-02'),
+        timeZone: TZ,
+        days: [],
+        temporalAsked: false,
+      },
+      { month, speechCapUsd: 5 },
+    ).split('\n');
+    expect(lines.at(-2)).toMatch(/^This month \(2026-12, UTC\)/);
+    expect(lines.at(-1)).toMatch(/^Spend is an estimate/);
   });
 
   test('money and clipped text', () => {

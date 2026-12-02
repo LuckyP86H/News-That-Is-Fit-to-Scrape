@@ -24,6 +24,22 @@ conservative by 2x. That's fine to keep.
 
 ## Plan
 
+Built on `feature/weekly-episode` (2026-12-01). What changed from the plan
+below:
+
+- **Material.** Not 3 deep and 5 brief by `importance`: importance is almost
+  always 3 and older summaries have none, so a plain sort took all 12 picks
+  from one day (verified on a copy of the live database). Stories are ranked
+  inside their edition first, unscored counting as 3, and the 12 best go to
+  the planner, which picks deep and brief stories as it does for a day.
+- **IDs.** One episode per week is stored under the week's last day, with
+  `fromDate` in its meta; the workflow ID is `episode-week-<last day>-<lang>`,
+  not an ISO week number.
+- **Mandarin.** On demand through `pnpm podcast:make <date> zh --week`, not
+  the backfill: a make started by hand skips the `enabled` switch.
+- **Text spend.** `pnpm status` already showed text spend per day; it now
+  also ends with the month's text and speech against the $5 speech cap.
+
 1. **Weekly English episode.** Add a `weeklyEpisodeWorkflow` that reads the
    last 7 published editions, picks about 3 deep and 5 brief stories (by
    `importance`, then by most sources), and reuses the existing plan, script,

@@ -7,11 +7,12 @@
 // from the database alone, and says so. Exit 0 whenever a report prints.
 import { parseArgs } from 'node:util';
 import { type EditionDate, editionDateForInstant, parseEditionDate } from '@newsroom/core';
-import { DEFAULT_DB_PATH, dailyStatus, openDbReadOnly, type RunLookup, shiftDate } from '@newsroom/core/db';
+import { DEFAULT_DB_PATH, dailyStatus, monthSpend, openDbReadOnly, type RunLookup, shiftDate } from '@newsroom/core/db';
 import { Client, Connection } from '@temporalio/client';
 import { loadClientConnectConfig } from '@temporalio/envconfig';
 import { loadNewsroomConfig } from './config.ts';
 import { errorMessage, temporalRunLookup } from './edition-runs.ts';
+import { loadPodcastConfig } from './podcast/config.ts';
 import { formatStatus } from './status-format.ts';
 
 const EDITION_TIME_ZONE = process.env.NEWSROOM_TIME_ZONE ?? 'America/Toronto';
@@ -58,16 +59,21 @@ try {
 }
 
 try {
+  const prices = loadNewsroomConfig().prices;
   const report = await dailyStatus({
     db,
     from,
     to,
     timeZone: EDITION_TIME_ZONE,
-    prices: loadNewsroomConfig().prices,
+    prices,
     ...(runs ? { runs } : {}),
   });
   // A failed connection is reported like any other Temporal error.
-  console.log(formatStatus(connectError ? { ...report, temporalAsked: true, temporalError: connectError } : report));
+  // The month so far, counted as the speech cap counts it, with text beside it.
+  const spend = { month: monthSpend(db, new Date(), prices), speechCapUsd: loadPodcastConfig().budget.monthlyCapUsd };
+  console.log(
+    formatStatus(connectError ? { ...report, temporalAsked: true, temporalError: connectError } : report, spend),
+  );
 } catch (err) {
   console.error(`status: ${errorMessage(err)}`);
   process.exitCode = 1;

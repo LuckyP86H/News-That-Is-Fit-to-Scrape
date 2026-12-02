@@ -78,7 +78,10 @@ export interface TranscriptLine {
 /** Everything a page or a feed needs about one finished episode: `episodes/<date>-<lang>.json`. */
 export interface EpisodeMeta {
   schemaVersion: 1;
+  /** The edition's date, or the last day of a weekly episode's week. */
   date: string;
+  /** The first day of a weekly episode's week; absent for a one-day episode. */
+  fromDate?: string;
   language: PodcastLanguage;
   title: string;
   description: string;

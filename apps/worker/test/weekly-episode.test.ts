@@ -1,0 +1,201 @@
+// The weekly show (plan Next 3): the week's material, the guards on a weekly
+// or on-demand make, the prompts' wording, and the workflow that dates a week.
+// Stories here are synthetic; no speech or language API is called.
+import { fileURLToPath } from 'node:url';
+import { PROMPT_VERSION } from '@newsroom/core';
+import { schema } from '@newsroom/core/db';
+import { MockActivityEnvironment, TestWorkflowEnvironment } from '@temporalio/testing';
+import { Worker } from '@temporalio/worker';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { createActivities } from '../src/activities/index.ts';
+import { loadPodcastConfig } from '../src/podcast/config.ts';
+import { loadEpisodeMaterial, WEEKLY_CANDIDATES } from '../src/podcast/material.ts';
+import { producerPrompt, storyBlock } from '../src/podcast/prompts.ts';
+import { scriptVersionFor, showContext } from '../src/podcast/script.ts';
+import { addDays, localDate, weeklyEpisodeId } from '../src/workflows/episode.ts';
+import { weeklyEpisodeWorkflow } from '../src/workflows/index.ts';
+import { aiSdkTestPlugin, testDeps } from './helpers.ts';
+
+const WORKFLOWS_PATH = fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url));
+const FROM = '2026-11-23';
+const TO = '2026-11-29';
+
+type Db = ReturnType<typeof testDeps>['db'];
+
+/** One story with a summary of the given importance in an edition of the given status. */
+function seedStory(db: Db, editionDate: string, importance: number, status: 'published' | 'draft' = 'published') {
+  db.insert(schema.editions).values({ date: editionDate, status }).onConflictDoNothing().run();
+  const story = db
+    .insert(schema.stories)
+    .values({ editionDate, headline: `H ${editionDate}` })
+    .returning()
+    .get();
+  db.insert(schema.summaries)
+    .values({
+      storyId: story.id,
+      promptVersion: PROMPT_VERSION,
+      headlineEn: `Story ${story.id} on ${editionDate}`,
+      summaryEn: 'Summary.',
+      headlineZh: '标题',
+      summaryZh: '摘要。',
+      importance,
+      model: 'mock',
+    })
+    .run();
+  return story.id;
+}
+
+describe('the week’s material', () => {
+  test('stories from published editions in the week only, most important first, capped, each with its day', () => {
+    const { db } = testDeps();
+    const top = seedStory(db, '2026-11-24', 5);
+    seedStory(db, '2026-11-22', 5); // the day before the week
+    seedStory(db, '2026-11-30', 5); // the day after it
+    seedStory(db, '2026-11-26', 5, 'draft'); // never published
+    for (let i = 0; i < WEEKLY_CANDIDATES + 3; i++) seedStory(db, addDays(FROM, i % 7), 2);
+
+    const material = loadEpisodeMaterial(db, TO, 'en', FROM);
+    expect(material).toMatchObject({ date: TO, fromDate: FROM });
+    expect(material.stories).toHaveLength(WEEKLY_CANDIDATES);
+    expect(material.stories[0]).toMatchObject({ storyId: top, importance: 5, editionDate: '2026-11-24' });
+    for (const s of material.stories) {
+      const day = s.editionDate ?? '';
+      expect(day >= FROM && day <= TO).toBe(true);
+      expect(s.editionDate).not.toBe('2026-11-26');
+    }
+  });
+
+  test('equal stories spread over the week instead of all coming from the latest day', () => {
+    const { db } = testDeps();
+    for (const day of [FROM, '2026-11-25', '2026-11-27', TO]) for (let i = 0; i < 6; i++) seedStory(db, day, 3);
+    const days = loadEpisodeMaterial(db, TO, 'en', FROM).stories.map((s) => s.editionDate);
+    expect(new Set(days).size).toBe(4);
+    expect(days.filter((d) => d === TO)).toHaveLength(3);
+  });
+
+  test('a one-day episode is unchanged: no week, no edition line', () => {
+    const { db } = testDeps();
+    seedStory(db, TO, 3);
+    const material = loadEpisodeMaterial(db, TO, 'en');
+    expect(material.fromDate).toBeUndefined();
+    expect(material.stories[0]?.editionDate).toBeUndefined();
+  });
+
+  test('the prompts say week, not today, and give each story its day', () => {
+    const { db } = testDeps();
+    for (const day of [FROM, '2026-11-25', TO]) seedStory(db, day, 3);
+    const config = loadPodcastConfig();
+    const weekly = showContext(db, config, TO, 'en', FROM);
+    const prompt = producerPrompt(weekly);
+    expect(prompt).toContain('weekly two-host');
+    expect(prompt).toContain('the week to Sunday, November 29');
+    expect(prompt).not.toContain('Today’s material');
+    const first = weekly.material.stories[0];
+    expect(first && storyBlock(first, 'en')).toMatch(/^edition: 2026-11-\d\d \(\w+day, November \d+\)$/m);
+    // A different week is a different script.
+    const daily = showContext(db, config, TO, 'en');
+    expect(scriptVersionFor(config, weekly, '8')).not.toBe(scriptVersionFor(config, daily, '8'));
+  });
+});
+
+describe('who may make an episode', () => {
+  test('a weekly episode needs three published editions in a week of at most seven days', async () => {
+    const deps = testDeps();
+    const acts = createActivities(deps);
+    const run = (ref: object) => new MockActivityEnvironment().run(acts.writeEpisodeScript, ref as never);
+    seedStory(deps.db, FROM, 3);
+    seedStory(deps.db, '2026-11-25', 3);
+    await expect(run({ editionDate: TO, fromDate: FROM, language: 'en' })).rejects.toMatchObject({
+      type: 'EditionNotPublished',
+      nonRetryable: true,
+    });
+    await expect(run({ editionDate: TO, fromDate: '2026-11-20', language: 'en' })).rejects.toMatchObject({
+      type: 'InvalidWeek',
+    });
+  });
+
+  test('a language switched off for schedules still gets past the switch when made by hand', async () => {
+    // An explicit config, not the shipped one: whether zh is on there is a setting, not this behaviour.
+    const file = loadPodcastConfig();
+    const off = { ...file, languages: { ...file.languages, zh: { ...file.languages.zh, enabled: false } } };
+    const acts = createActivities({ ...testDeps(), podcastConfig: off });
+    const run = (ref: object) => new MockActivityEnvironment().run(acts.writeEpisodeScript, ref as never);
+    await expect(run({ editionDate: TO, language: 'zh' })).rejects.toMatchObject({
+      type: 'PodcastLanguageDisabled',
+    });
+    // Past the switch, it stops at the next lock: nothing is published.
+    await expect(run({ editionDate: TO, language: 'zh', onDemand: true })).rejects.toMatchObject({
+      type: 'EditionNotPublished',
+    });
+  });
+});
+
+describe('the weekly workflow', () => {
+  let env: TestWorkflowEnvironment;
+  beforeAll(async () => {
+    env = await TestWorkflowEnvironment.createTimeSkipping();
+  });
+  afterAll(async () => {
+    await env?.teardown();
+  });
+
+  test('one episode per language over the 7 days ending on the week’s last day; one failing leaves the other', async () => {
+    const asked: { language: string; editionDate: string; fromDate?: string }[] = [];
+    const activities = {
+      async writeEpisodeScript(ref: { language: string; editionDate: string; fromDate?: string }) {
+        asked.push({ language: ref.language, editionDate: ref.editionDate, fromDate: ref.fromDate });
+        if (ref.language === 'zh') throw new Error('no zh today');
+        return { scriptVersion: 'v-test', reused: false };
+      },
+      async checkEpisodeScript() {
+        return { ok: true, problems: [] };
+      },
+      async synthesizeEpisode() {
+        return { durationSeconds: 540, bytes: 1, synthesized: 1, reused: 0 };
+      },
+      async exportEpisode({ language }: { language: string }) {
+        return { audioKey: `audio/week-${language}.mp3`, keys: [] };
+      },
+      async markEpisodeFailed() {},
+      async exportEdition() {
+        return {};
+      },
+    };
+    const workers = await Promise.all(
+      ['newsroom', 'llm', 'audio'].map((taskQueue) =>
+        Worker.create({
+          connection: env.nativeConnection,
+          taskQueue,
+          activities,
+          ...(taskQueue === 'newsroom' ? { workflowsPath: WORKFLOWS_PATH, plugins: [aiSdkTestPlugin()] } : {}),
+        }),
+      ),
+    );
+    const running = Promise.all(workers.map((w) => w.run()));
+    try {
+      const result = await env.client.workflow.execute(weeklyEpisodeWorkflow, {
+        taskQueue: 'newsroom',
+        workflowId: 'weekly-test',
+        args: [{ languages: ['en', 'zh'], toDate: TO }],
+      });
+      expect(result.toDate).toBe(TO);
+      expect(result.made).toEqual(['en']);
+      expect(result.failed).toHaveLength(1);
+      expect(result.failed[0]?.language).toBe('zh');
+      expect(asked).toContainEqual({ language: 'en', editionDate: TO, fromDate: FROM });
+      const en = await env.client.workflow.getHandle(weeklyEpisodeId(TO, 'en')).result();
+      expect(en).toMatchObject({ audioKey: 'audio/week-en.mp3' });
+    } finally {
+      for (const w of workers) w.shutdown();
+      await running;
+    }
+  }, 120_000);
+});
+
+test('dates: a week back and the local day in Toronto', () => {
+  expect(addDays(TO, -6)).toBe(FROM);
+  expect(addDays('2026-03-01', -1)).toBe('2026-02-28');
+  // 08:00 Saturday in Toronto is 13:00Z; 03:00Z Sunday is still Saturday there.
+  expect(localDate(new Date('2026-11-28T13:00:00Z'), 'America/Toronto')).toBe('2026-11-28');
+  expect(localDate(new Date('2026-11-29T03:00:00Z'), 'America/Toronto')).toBe('2026-11-28');
+});

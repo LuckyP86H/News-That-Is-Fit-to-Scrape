@@ -197,7 +197,8 @@ export function editionDateOfCall(
 ): string {
   if (call.storyDate) return call.storyDate;
   const id = call.workflowId ?? '';
-  const dated = /^(?:edition|episode)-(\d{4}-\d{2}-\d{2})(?:-|$)/.exec(id);
+  // A weekly episode (`episode-week-<last day>-<lang>`) counts on its week's last day.
+  const dated = /^(?:edition|episode)-(?:week-)?(\d{4}-\d{2}-\d{2})(?:-|$)/.exec(id);
   if (dated?.[1]) return dated[1];
   // A schedule names each run `<schedule>-workflow-<scheduled time>`.
   const prefix = `${DAILY_EDITION_SCHEDULE_ID}-workflow-`;
@@ -319,6 +320,49 @@ function spendByDate(
     .all();
   for (const { date, usd } of speech) day(date).speechUsd = usd;
   return spend;
+}
+
+export interface MonthSpend {
+  /** The calendar month (UTC), `YYYY-MM`: the month the speech cap counts. */
+  month: string;
+  /** Text model calls this month at the list prices given, in USD. */
+  textUsd: number;
+  /** Speech calls this month, as the monthly cap counts them, in USD. */
+  speechUsd: number;
+  /** Tokens of text models that have no price, by model. */
+  unpriced: { model: string; tokens: number }[];
+}
+
+/**
+ * Text and speech spend in the calendar month (UTC) of `now`, counted the way
+ * the speech cap counts (`monthSpendUsd` in the worker): by when the call was
+ * made. The speech cap guards speech only; this puts text beside it.
+ */
+export function monthSpend(db: Db, now: Date, prices: TextPrices): MonthSpend {
+  const month = now.toISOString().slice(0, 7);
+  const result: MonthSpend = { month, textUsd: 0, speechUsd: 0, unpriced: [] };
+  const calls = db
+    .select({
+      model: schema.llmCalls.model,
+      input: sql<number>`coalesce(sum(${schema.llmCalls.inputTokens}), 0)`,
+      output: sql<number>`coalesce(sum(${schema.llmCalls.outputTokens}), 0)`,
+    })
+    .from(schema.llmCalls)
+    .where(sql`${schema.llmCalls.createdAt} like ${`${month}%`}`)
+    .groupBy(schema.llmCalls.model)
+    .all();
+  for (const { model, input, output } of calls) {
+    const price = prices[model];
+    if (price) result.textUsd += (input * price.usdPerMillionInput + output * price.usdPerMillionOutput) / 1e6;
+    else if (input + output > 0) result.unpriced.push({ model, tokens: input + output });
+  }
+  const speech = db
+    .select({ usd: sql<number>`coalesce(sum(${schema.ttsCalls.costUsd}), 0)` })
+    .from(schema.ttsCalls)
+    .where(sql`${schema.ttsCalls.createdAt} like ${`${month}%`}`)
+    .get();
+  result.speechUsd = speech?.usd ?? 0;
+  return result;
 }
 
 /** The recent firing of the schedule whose slot falls on a date, if it kept one. */

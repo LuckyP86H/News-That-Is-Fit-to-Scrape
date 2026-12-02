@@ -4,7 +4,7 @@
 // use the console panel's labels (apps/console/lib/progress.ts) and
 // edition:report's (edition-report-format.ts); keep the three in sync.
 import { editionDateForInstant, type StoryDropReason } from '@newsroom/core';
-import type { DayStatus, DropGroup, NoRunReason, ScheduleFacts, StatusReport } from '@newsroom/core/db';
+import type { DayStatus, DropGroup, MonthSpend, NoRunReason, ScheduleFacts, StatusReport } from '@newsroom/core/db';
 
 /** Human-readable label for one drop reason — mirrors `droppedStoryReasonLabel` in apps/console/lib/progress.ts. */
 function dropReasonLabel(reason: StoryDropReason): string {
@@ -192,8 +192,17 @@ function quietReason(day: DayStatus): NoRunReason | undefined {
   return quiet && day.edition.kind === 'no-run' ? day.edition.why : undefined;
 }
 
+/** The month so far against the speech cap, e.g. `This month (2026-12, UTC): text $0.12, speech $0.29 of the $5 speech cap.` */
+export function monthText(month: MonthSpend, speechCapUsd?: number): string {
+  const unpriced = month.unpriced
+    .map((u) => ` + ${u.tokens.toLocaleString('en-US')} ${u.model} tokens unpriced`)
+    .join('');
+  const cap = speechCapUsd === undefined ? '' : ` of the $${speechCapUsd} speech cap`;
+  return `This month (${month.month}, UTC): text ${usd(month.textUsd)}${unpriced}, speech ${usd(month.speechUsd)}${cap}.`;
+}
+
 /** The `pnpm status` report: a header, one line per day (newest first) with detail lines, and a footer. */
-export function formatStatus(report: StatusReport): string {
+export function formatStatus(report: StatusReport, spend?: { month: MonthSpend; speechCapUsd?: number }): string {
   const tz = report.timeZone;
   const lines = [`Cicada status, ${report.from} to ${report.to} (${tz})`];
   if (!report.temporalAsked) lines.push('Temporal: not asked; from the database alone.');
@@ -225,6 +234,7 @@ export function formatStatus(report: StatusReport): string {
   }
 
   lines.push('');
+  if (spend) lines.push(monthText(spend.month, spend.speechCapUsd));
   lines.push(
     'Spend is an estimate: text at the list prices in config/newsroom.json, speech as recorded against the monthly cap.',
   );

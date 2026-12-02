@@ -1,20 +1,28 @@
 // One language's podcast episode (design Section 5.1): write the script, check
 // it (one rewrite with the problems as feedback), synthesize it, export it, and
 // re-export the day's page so it gains the player. Workflow code: no I/O.
-import { type PodcastLanguage, SCRIPT_ACTIVITY_TIMEOUT_MS } from '@newsroom/core';
+import { type PodcastLanguage, SCHEDULED_START_TIME_ATTRIBUTE, SCRIPT_ACTIVITY_TIMEOUT_MS } from '@newsroom/core';
 import {
   ActivityFailure,
   ApplicationFailure,
+  ChildWorkflowFailure,
+  executeChild,
   isCancellation,
   log,
   patched,
   proxyActivities,
+  workflowInfo,
 } from '@temporalio/workflow';
 import type { Activities } from '../activities/index.ts';
 
 export interface EpisodeWorkflowInput {
+  /** The edition's date, or the last day of a weekly episode's week. */
   editionDate: string;
   language: PodcastLanguage;
+  /** The first day of a weekly episode's week; absent for a one-day episode. */
+  fromDate?: string;
+  /** Started by hand: allowed in a language switched off for schedules. */
+  onDemand?: boolean;
   /** Write a new script even when one is already stored (a manual regeneration). */
   fresh?: boolean;
 }
@@ -59,14 +67,20 @@ const publishing = proxyActivities<Pick<Activities, 'exportEpisode' | 'markEpiso
 /** The innermost message of a failure chain, with its type: what the console should show. */
 function failureReason(err: unknown): string {
   let cause: unknown = err;
-  while (cause instanceof ActivityFailure && cause.cause) cause = cause.cause;
+  while ((cause instanceof ActivityFailure || cause instanceof ChildWorkflowFailure) && cause.cause)
+    cause = cause.cause;
   if (cause instanceof ApplicationFailure) return `${cause.type ?? 'Error'}: ${cause.message}`;
   return cause instanceof Error ? cause.message : String(cause);
 }
 
 export async function episodeWorkflow(input: EpisodeWorkflowInput): Promise<EpisodeWorkflowResult> {
   const { editionDate, language } = input;
-  const episode = { editionDate, language };
+  const episode = {
+    editionDate,
+    language,
+    ...(input.fromDate ? { fromDate: input.fromDate } : {}),
+    ...(input.onDemand ? { onDemand: true } : {}),
+  };
   let result: Omit<EpisodeWorkflowResult, 'pageUpdated'>;
   try {
     const { scriptVersion } = await scripts.writeEpisodeScript({
@@ -91,7 +105,7 @@ export async function episodeWorkflow(input: EpisodeWorkflowInput): Promise<Epis
     if (!verdict.ok) {
       // No episode today: there is no lesser fallback.
       throw ApplicationFailure.nonRetryable(
-        `the ${language} script for ${editionDate} failed its check ${rewrites === 1 ? 'twice' : `${rewrites + 1} times`}: ${verdict.problems.join('; ')}`,
+        `the ${language} script for ${input.fromDate ? `the week ${input.fromDate} to ` : ''}${editionDate} failed its check ${rewrites === 1 ? 'twice' : `${rewrites + 1} times`}: ${verdict.problems.join('; ')}`,
         'ScriptCheckFailed',
       );
     }
@@ -116,3 +130,66 @@ export async function episodeWorkflow(input: EpisodeWorkflowInput): Promise<Epis
     return { ...result, pageUpdated: false };
   }
 }
+
+/** Days in a weekly episode's week, the last day included. */
+export const WEEK_DAYS = 7;
+
+/** The schedule's time zone: the week ends on the local date the run starts. */
+export const WEEKLY_TIME_ZONE = 'America/Toronto';
+
+export interface WeeklyEpisodeInput {
+  languages: PodcastLanguage[];
+  /** The week's last day; defaults to today in WEEKLY_TIME_ZONE (the schedule passes none). */
+  toDate?: string;
+}
+
+/** `date` moved by `days`, as YYYY-MM-DD. Pure, so safe in workflow code. */
+export function addDays(date: string, days: number): string {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** The local date in `timeZone` at `at`. Workflow time is deterministic, so this is too. */
+export function localDate(at: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
+}
+
+/**
+ * The weekly show (plan Next 3): one episode per language from the week's
+ * published editions, the 7 days ending today. Each language runs as the
+ * one-episode workflow under `episode-week-<to>-<lang>`, so a week is made
+ * once and `pnpm podcast:make --week` can remake it. A language that fails
+ * does not stop the others.
+ */
+export async function weeklyEpisodeWorkflow(
+  input: WeeklyEpisodeInput,
+): Promise<{ toDate: string; made: PodcastLanguage[]; failed: { language: PodcastLanguage; reason: string }[] }> {
+  // A schedule-started run dates its week from its scheduled time, so a run
+  // caught up after the Mac slept still makes the week it was due for.
+  const scheduled = workflowInfo().searchAttributes[SCHEDULED_START_TIME_ATTRIBUTE]?.[0];
+  const startedAt = scheduled instanceof Date ? scheduled : new Date();
+  const toDate = input.toDate ?? localDate(startedAt, WEEKLY_TIME_ZONE);
+  const fromDate = addDays(toDate, -(WEEK_DAYS - 1));
+  const outcomes = await Promise.all(
+    input.languages.map(async (language) => {
+      try {
+        await executeChild(episodeWorkflow, {
+          workflowId: weeklyEpisodeId(toDate, language),
+          args: [{ editionDate: toDate, fromDate, language }],
+        });
+        return { language, ok: true as const };
+      } catch (err) {
+        if (isCancellation(err)) throw err;
+        return { language, ok: false as const, reason: failureReason(err) };
+      }
+    }),
+  );
+  return {
+    toDate,
+    made: outcomes.filter((o) => o.ok).map((o) => o.language),
+    failed: outcomes.flatMap((o) => (o.ok ? [] : [{ language: o.language, reason: o.reason }])),
+  };
+}
+
+/** The one-episode workflow ID of a weekly episode. */
+export const weeklyEpisodeId = (toDate: string, language: PodcastLanguage): string =>
+  `episode-week-${toDate}-${language}`;

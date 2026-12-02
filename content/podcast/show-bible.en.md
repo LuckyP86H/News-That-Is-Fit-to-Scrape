@@ -1,4 +1,4 @@
-Version: 8
+Version: 9
 
 # Show bible: the English show
 
@@ -122,6 +122,10 @@ Shape of a good ending (the topics here are invented, never reuse them):
 > "See, that's the part I can't settle."
 
 The sign-off is plain and warm, like leaving a friend at the station ("That's us for today. See you tomorrow, Leo."). No slogan.
+
+## The weekly show
+
+When the material covers a week, the show is the week's stories that still matter on Saturday, in the same shape and length. The open names the week ("the week to Saturday, December 6"), not one date. A story happened on its own day: say "on Tuesday", never "today" or "yesterday". The recap and the closing look back over the week. The sign-off says "next week", not "tomorrow" ("That's our week. See you next Saturday, Leo."). The word segment is the word of the week.
 
 ## Delivery markup
 

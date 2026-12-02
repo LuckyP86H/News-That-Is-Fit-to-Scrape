@@ -10,6 +10,7 @@ import {
   type EditionRunFacts,
   type EpisodeRunFacts,
   editionDateOfCall,
+  monthSpend,
   openDb,
   openDbReadOnly,
   type RunLookup,
@@ -350,12 +351,58 @@ describe('which edition date a model call belongs to', () => {
     expect(at('2026-11-27T02:00:00Z', { storyDate: '2026-11-25', workflowId: 'story-5' })).toBe('2026-11-25');
     expect(at('2026-11-30T15:00:00Z', { workflowId: 'episode-2026-11-27-zh' })).toBe('2026-11-27');
     expect(at('2026-11-30T15:00:00Z', { workflowId: 'edition-2026-11-28' })).toBe('2026-11-28');
+    // A weekly episode counts on its week's last day, not the day it was remade.
+    expect(at('2026-12-02T15:00:00Z', { workflowId: 'episode-week-2026-11-28-en' })).toBe('2026-11-28');
     expect(at('2026-11-30T15:00:00Z', { workflowId: 'daily-edition-workflow-2026-11-29T11:30:00Z' })).toBe(
       '2026-11-29',
     );
     // 01:00 UTC on the 30th is still the 29th in Toronto.
     expect(at('2026-11-30T01:00:00Z', { workflowId: 'deep-dive-7' })).toBe('2026-11-29');
   });
+});
+
+test('the month so far: text at list prices and speech as the cap counts it, by when each call was made', () => {
+  const db = openDb(':memory:');
+  call(db, {
+    model: 'hosted-model',
+    inputTokens: 100_000,
+    outputTokens: 10_000,
+    createdAt: '2026-12-01T12:00:00.000Z',
+  });
+  call(db, {
+    model: 'hosted-model',
+    inputTokens: 100_000,
+    outputTokens: 10_000,
+    createdAt: '2026-12-02T12:00:00.000Z',
+  });
+  call(db, { model: 'hosted-model', inputTokens: 900_000, createdAt: '2026-11-30T23:59:00.000Z' }); // last month
+  call(db, { model: 'local-model', inputTokens: 5_000, outputTokens: 5_000, createdAt: '2026-12-01T12:00:00.000Z' });
+  call(db, { model: 'mystery-model', inputTokens: 300, outputTokens: 200, createdAt: '2026-12-01T12:00:00.000Z' });
+  for (const [createdAt, costUsd] of [
+    ['2026-12-01T13:00:00.000Z', 0.25],
+    ['2026-11-29T13:00:00.000Z', 0.4],
+  ] as const) {
+    db.insert(schema.ttsCalls)
+      .values({
+        date: '2026-11-28',
+        language: 'en',
+        provider: 'fake',
+        model: 'fake-voice',
+        unit: 'audio-tokens',
+        amount: 1,
+        costUsd,
+        ms: 5,
+        ok: true,
+        createdAt,
+      })
+      .run();
+  }
+  const month = monthSpend(db, new Date('2026-12-02T15:00:00Z'), PRICES);
+  expect(month.month).toBe('2026-12');
+  // Two hosted calls: (100k × $1 + 10k × $10) / 1M = $0.20 each.
+  expect(month.textUsd).toBeCloseTo(0.4, 6);
+  expect(month.speechUsd).toBeCloseTo(0.25, 6);
+  expect(month.unpriced).toEqual([{ model: 'mystery-model', tokens: 500 }]);
 });
 
 test('openDbReadOnly reads an existing database and refuses every write', () => {

@@ -19,6 +19,8 @@ export interface EpisodeStory {
   whyZh: string;
   category?: string;
   importance?: number;
+  /** The edition the story ran in; set only in a weekly episode's material. */
+  editionDate?: string;
   sources: EpisodeSource[];
 }
 
@@ -31,7 +33,10 @@ export interface EpisodeWord {
 }
 
 export interface EpisodeMaterial {
+  /** The episode's date: the edition's, or the last day of a weekly episode's week. */
   date: string;
+  /** The first day of a weekly episode's week; absent for a one-day episode. */
+  fromDate?: string;
   /** Every story of the edition, including those too thin to talk about. */
   stories: EpisodeStory[];
   /** Word-of-the-day candidates; empty when no card passed the check. */

@@ -33,7 +33,12 @@
 // `cloud` on Step 7's cutover day, `local` on Step 9's exit day.
 import { TestWorkflowEnvironment } from '@temporalio/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { DAILY_SCHEDULE_ID, upsertDailyEditionSchedule } from '../src/schedule.ts';
+import {
+  DAILY_SCHEDULE_ID,
+  upsertDailyEditionSchedule,
+  upsertWeeklyEpisodeSchedule,
+  WEEKLY_EPISODE_SCHEDULE_ID,
+} from '../src/schedule.ts';
 
 let env: TestWorkflowEnvironment;
 beforeAll(async () => {
@@ -63,6 +68,25 @@ describe('upsertDailyEditionSchedule (Step 9 prep)', () => {
       description = await handle.describe();
       expect(description.state.paused).toBe(false);
       expect(description.info.nextActionTimes.length).toBeGreaterThan(0);
+    } finally {
+      await handle.delete().catch(() => undefined);
+    }
+  });
+});
+
+describe('upsertWeeklyEpisodeSchedule (plan Next 3)', () => {
+  test('create, pause, re-upsert: the update keeps it paused, because pausing is the podcast off switch', async () => {
+    const handle = env.client.schedule.getHandle(WEEKLY_EPISODE_SCHEDULE_ID);
+    try {
+      expect(await upsertWeeklyEpisodeSchedule(env.client.schedule, ['en'])).toBe('created');
+      await handle.pause('podcasts off');
+      expect(await upsertWeeklyEpisodeSchedule(env.client.schedule, ['en', 'zh'])).toBe('updated');
+      const description = await handle.describe();
+      expect(description.state.paused).toBe(true);
+      expect(description.action).toMatchObject({
+        workflowType: 'weeklyEpisodeWorkflow',
+        args: [{ languages: ['en', 'zh'] }],
+      });
     } finally {
       await handle.delete().catch(() => undefined);
     }

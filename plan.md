@@ -43,18 +43,20 @@ The most important item. On the older code, 2026-11-28 published 6 of 20 stories
 
 ### 3. A weekly English episode, Mandarin on demand
 
-One English show a week from the week's editions, to keep speech cost low. Design and prices: [`docs/weekly-podcast-and-model-costs.md`](docs/weekly-podcast-and-model-costs.md). The weekly parts are not built yet.
+One English show a week from the week's editions, to keep speech cost low. Design and prices: [`docs/weekly-podcast-and-model-costs.md`](docs/weekly-podcast-and-model-costs.md). Built on `feature/weekly-episode`; what is left is running it.
 
 | Step | How | Tool |
 |---|---|---|
-| Pick the week's stories | The last 7 published editions: about 3 deep and 5 brief, by `importance`, then by most sources | `loadEpisodeMaterial` takes a date range |
-| Make the episode | `weeklyEpisodeWorkflow` reusing the plan, script, check, speech and export activities; one feed item per week (`episode-week-YYYY-Www-en`) | Temporal, `apps/worker/src/workflows/` |
-| Schedule it | `weekly-episode`, Saturday 08:00 America/Toronto, English only; the daily schedule starts no episodes | `pnpm schedule:upsert` |
-| Mandarin on demand | A command for a chosen week or day; separate manual/backfill permission from scheduled enablement so `zh.enabled=false` blocks schedules, not an explicit on-demand make, still requiring published material and budget checks | `pnpm podcast:make --week` or `podcast:backfill` |
-| Cap the spend | The cap guards speech only: lower `budget.monthlyCapUsd` from 15 to 5, and add text spend (recorded in `llm_calls`) to the cost report. About $0.4–0.5 an episode, speech about $0.24 of it; text for a week of material is unmeasured (estimates). Keep the Google project's spend cap above the speech cap | `config/podcast.json`, AI Studio |
+| Pick the week's stories | Built. The 7 days ending on the show's date, published editions only, at least 3 of them. The 12 best candidates, ranked inside each edition first (by `importance`, unscored counting as 3, then by most sources) so equal stories spread over the week; the planner picks deep and brief stories from them | `loadEpisodeMaterial(db, date, lang, fromDate)` |
+| Make the episode | Built. `weeklyEpisodeWorkflow` runs the existing `episodeWorkflow` once per language as a child (`episode-week-<last day>-<lang>`); one failing language leaves the other. The prompts and show bibles know the weekly show ("the week to …", "Word of the week", "See you next Saturday") | Temporal, `apps/worker/src/workflows/episode.ts` |
+| Schedule it | Built. `weekly-episode`, Saturday 08:00 America/Toronto, in the languages given; the daily schedule starts no episodes. Re-running keeps a paused weekly schedule paused (the podcast off switch) | `NEWSROOM_PODCAST_LANGUAGES=en pnpm schedule:upsert` |
+| Mandarin on demand | Built. A make started by hand skips `languages.<lang>.enabled`, still needs published editions and stays within the speech budget. `podcast:backfill` still refuses a disabled language | `pnpm podcast:make <date> zh --week` |
+| Cap the spend | Built. The speech cap is $5 a month (was 15). `pnpm status` ends with the month's text spend beside speech and the cap, counted as the cap counts (UTC month). A weekly English episode: about $0.4–0.5, speech about $0.24 of it (estimate). Keep the Google project's spend cap above the speech cap | `config/podcast.json`, `pnpm status`, AI Studio |
 | Try cheaper speech | Compare `gemini-3.8-flash-lite-tts` by ear before switching | `config/podcast.json` |
 
 Then subscribe in a podcast app with your private feed address.
+
+Trial (2026-12-01, script only, Nov 25 to Dec 1, deepseek-flash, about $0.09): the weekly wording held, but the check failed twice on judgement calls (implied causes), the same class the second rewrite (#52) cleared for Nov 27/28. The trial tool allows one rewrite; the workflow allows two.
 
 **Done when:** a test week of 7 seeded editions yields a script that passes its checks, and two Saturday episodes arrive without help, with their text and speech spend recorded.
 
