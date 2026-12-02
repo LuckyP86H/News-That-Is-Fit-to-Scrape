@@ -281,14 +281,14 @@ Configuration lives in the repo, not in code:
 # Built as config/podcast.json (same shape). Non-secret; API keys stay in the secrets file
 languages:
   en:
-    voice: { adapter: gemini-dialogue, model: gemini-3.8-flash-tts }
+    voice: { adapter: gemini-dialogue, model: gemini-3.8-flash-lite-tts }
     cast:  { Mia: { voiceId: Sulafat }, Leo: { voiceId: Achird } }
   zh:
-    voice: { adapter: gemini-dialogue, model: gemini-3.8-flash-tts }   # or: { adapter: line-by-line, provider: minimax, model: speech-2.8-hd }
+    voice: { adapter: gemini-dialogue, model: gemini-3.8-flash-lite-tts }   # or: { adapter: line-by-line, provider: minimax, model: speech-2.8-hd }
     cast:  { 小雨: { voiceId: Sulafat }, 阿哲: { voiceId: Achird } }
 budget: { monthlyCapUsd: 15 }
 prices:   # USD per unit, used by the budget guard; free tier = 0
-  gemini-3.8-flash-tts: { unit: audio-tokens, perMillion: 0 }
+  gemini-3.8-flash-lite-tts: { unit: audio-tokens, perMillion: 0 }
 ```
 
 ### 5.3 The script writer and the checker
