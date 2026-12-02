@@ -588,7 +588,13 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
 }
 
 export { type DeepDiveResult, deepDiveWorkflow } from './deep-dive.ts';
-export { type EpisodeWorkflowInput, type EpisodeWorkflowResult, episodeWorkflow } from './episode.ts';
+export {
+  type EpisodeWorkflowInput,
+  type EpisodeWorkflowResult,
+  episodeWorkflow,
+  type WeeklyEpisodeInput,
+  weeklyEpisodeWorkflow,
+} from './episode.ts';
 
 // ---------------------------------------------------------------------------
 // Step 10: the news-desk entity workflow.

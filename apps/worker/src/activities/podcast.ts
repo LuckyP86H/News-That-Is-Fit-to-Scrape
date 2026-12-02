@@ -37,6 +37,7 @@ import {
 } from '../podcast/config.ts';
 import { buildPodcastFeed, COVER_KEY, type FeedEpisode } from '../podcast/feed.ts';
 import { FfmpegNotFoundError, resolveFfmpeg } from '../podcast/ffmpeg.ts';
+import { publishedEditionDates } from '../podcast/material.ts';
 import {
   checkScript,
   guardProblems,
@@ -62,8 +63,16 @@ import type { ActivityDeps } from './deps.ts';
 import { defaultUploader } from './publish.ts';
 
 export interface EpisodeRef {
+  /** The edition's date, or the last day of a weekly episode's week. */
   editionDate: string;
   language: PodcastLanguage;
+  /** The first day of a weekly episode's week; absent for a one-day episode. */
+  fromDate?: string;
+  /**
+   * Started by hand (pnpm podcast:make): allowed in a language switched off for
+   * schedules. Published editions and the speech budget still apply.
+   */
+  onDemand?: boolean;
 }
 
 export interface ScriptRef extends EpisodeRef {
@@ -102,6 +111,9 @@ export interface SynthesisProgress {
 const HEARTBEAT_EVERY_MS = 10_000;
 /** An episode made this long after its edition is a backfill. */
 const LATE_AFTER_MS = 24 * 60 * 60_000;
+/** A weekly episode needs at least this many published editions in its week. */
+export const MIN_WEEK_EDITIONS = 3;
+const DAY_MS = 24 * 60 * 60_000;
 /** Rate limits shorter than this are waited out inside the attempt. */
 const INLINE_WAIT_MAX_MS = 90_000;
 const INLINE_WAITS_PER_SEGMENT = 3;
@@ -182,26 +194,44 @@ export function chunkTurns<T extends { text: string }>(
 export function podcastActivities(deps: ActivityDeps) {
   const { db } = deps;
   const config = (): PodcastConfig => deps.podcastConfig ?? loadPodcastConfig();
-  const workDir = (date: string, language: PodcastLanguage) => join(deps.dataDir, 'podcast', `${date}-${language}`);
+  const workDir = ({ editionDate, language, fromDate }: EpisodeRef) =>
+    join(deps.dataDir, 'podcast', `${fromDate ? 'week-' : ''}${editionDate}-${language}`);
 
   /**
-   * Nothing is made in a language that is switched off, or from an unpublished
-   * edition (the same lock the web export has).
+   * Nothing is made in a language switched off (unless started by hand), or
+   * from an unpublished edition (the same lock the web export has). A weekly
+   * episode needs MIN_WEEK_EDITIONS published editions in a week of 7 days.
    */
-  const requireEpisodeAllowed = ({ editionDate, language }: EpisodeRef): void => {
-    try {
-      parseEditionDate(editionDate);
-    } catch {
-      throw nonRetryable('InvalidEditionDate', `Edition date ${editionDate} is not a YYYY-MM-DD date`);
+  const requireEpisodeAllowed = ({ editionDate, language, fromDate, onDemand }: EpisodeRef): void => {
+    for (const date of fromDate ? [fromDate, editionDate] : [editionDate]) {
+      try {
+        parseEditionDate(date);
+      } catch {
+        throw nonRetryable('InvalidEditionDate', `Edition date ${date} is not a YYYY-MM-DD date`);
+      }
     }
     if (!PODCAST_LANGUAGES.includes(language)) {
       throw nonRetryable('InvalidPodcastLanguage', `Unknown podcast language ${language}`);
     }
-    if (!config().languages[language].enabled) {
+    if (!onDemand && !config().languages[language].enabled) {
       throw nonRetryable(
         'PodcastLanguageDisabled',
         `The ${language} podcast is switched off (languages.${language}.enabled in config/podcast.json)`,
       );
+    }
+    if (fromDate) {
+      const days = (Date.parse(editionDate) - Date.parse(fromDate)) / DAY_MS;
+      if (days < 0 || days > 6) {
+        throw nonRetryable('InvalidWeek', `A week runs 1 to 7 days; ${fromDate} to ${editionDate} does not`);
+      }
+      const published = publishedEditionDates(db, fromDate, editionDate);
+      if (published.length < MIN_WEEK_EDITIONS) {
+        throw nonRetryable(
+          'EditionNotPublished',
+          `Only ${published.length} editions from ${fromDate} to ${editionDate} are published; a weekly episode needs ${MIN_WEEK_EDITIONS}`,
+        );
+      }
+      return;
     }
     const edition = db.select().from(schema.editions).where(eq(schema.editions.date, editionDate)).get();
     if (edition?.status !== 'published') {
@@ -233,7 +263,7 @@ export function podcastActivities(deps: ActivityDeps) {
   const scriptRow = (ref: ScriptRef) => db.select().from(schema.episodeScripts).where(scriptKey(ref)).get();
 
   /** One plan per script version, so a script is never rewritten to another's plan. */
-  const planPath = (ref: ScriptRef) => join(workDir(ref.editionDate, ref.language), `plan-${ref.scriptVersion}.json`);
+  const planPath = (ref: ScriptRef) => join(workDir(ref), `plan-${ref.scriptVersion}.json`);
   const readPlan = (ref: ScriptRef): EpisodePlan | undefined => {
     try {
       const path = planPath(ref);
@@ -258,26 +288,26 @@ export function podcastActivities(deps: ActivityDeps) {
      * failed is kept, so a retry or a re-run costs no model call.
      */
     async writeEpisodeScript({
-      editionDate,
-      language,
       feedback,
       fresh,
+      ...episode
     }: EpisodeRef & { feedback?: string; fresh?: boolean }): Promise<{ scriptVersion: string; reused: boolean }> {
-      requireEpisodeAllowed({ editionDate, language });
+      const { editionDate, language, fromDate } = episode;
+      requireEpisodeAllowed(episode);
       const settings = config();
-      const context = showContext(db, settings, editionDate, language);
+      const context = showContext(db, settings, editionDate, language, fromDate);
       if (context.shape.deepStories + context.shape.briefStories === 0) {
         throw nonRetryable('NoEpisodeMaterial', `Edition ${editionDate} has no story with enough content to discuss`);
       }
       const scriptVersion = scriptVersionFor(settings, context, loadShowBible(language).version);
-      const ref = { editionDate, language, scriptVersion };
+      const ref = { ...episode, scriptVersion };
       const held = scriptRow(ref);
       if (held && !feedback && !fresh && held.verdict !== 'failed') return { scriptVersion, reused: true };
 
       let plan = feedback ? readPlan(ref) : undefined;
       if (!plan) {
         plan = (await planEpisode(deps, settings, context)).plan;
-        mkdirSync(workDir(editionDate, language), { recursive: true });
+        mkdirSync(workDir(episode), { recursive: true });
         // Written aside and renamed, so a killed worker never leaves half a plan.
         writeFileSync(`${planPath(ref)}.tmp`, `${JSON.stringify(plan, null, 2)}\n`);
         renameSync(`${planPath(ref)}.tmp`, planPath(ref));
@@ -320,7 +350,7 @@ export function podcastActivities(deps: ActivityDeps) {
       if (!row) throw nonRetryable('ScriptNotFound', `No script for ${ref.editionDate} ${ref.language}`);
       if (row.verdict === 'passed') return { ok: true, problems: [] };
       const settings = config();
-      const context = showContext(db, settings, ref.editionDate, ref.language);
+      const context = showContext(db, settings, ref.editionDate, ref.language, ref.fromDate);
       const plan = readPlan(ref);
       const problems = await checkScript(
         deps,
@@ -496,7 +526,7 @@ export function podcastActivities(deps: ActivityDeps) {
           title: segment.title,
           ...(segment.storyId === undefined ? {} : { storyId: segment.storyId }),
         }));
-        const dir = workDir(editionDate, language);
+        const dir = workDir(ref);
         const audioPath = join(dir, 'episode.mp3');
         await renderMp3({
           ffmpeg,
@@ -562,7 +592,7 @@ export function podcastActivities(deps: ActivityDeps) {
       if (row?.verdict !== 'passed') {
         throw nonRetryable('ScriptNotApproved', `The script for ${editionDate} ${language} has not passed its check`);
       }
-      const dir = workDir(editionDate, language);
+      const dir = workDir(ref);
       const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')) as EpisodeManifest;
       const mp3 = readFileSync(manifest.audioPath);
       if (
@@ -574,7 +604,7 @@ export function podcastActivities(deps: ActivityDeps) {
       const script = EpisodeScript.parse(row.script);
       const settings = config();
       const show = settings.languages[language];
-      const audioKey = `audio/${editionDate}-${language}-${manifest.sha256.slice(0, 16)}.mp3`;
+      const audioKey = `audio/${ref.fromDate ? 'week-' : ''}${editionDate}-${language}-${manifest.sha256.slice(0, 16)}.mp3`;
 
       const ready = db
         .select()
@@ -585,6 +615,7 @@ export function podcastActivities(deps: ActivityDeps) {
       const meta: EpisodeMeta = {
         schemaVersion: 1,
         date: editionDate,
+        ...(ref.fromDate ? { fromDate: ref.fromDate } : {}),
         language,
         title: script.title,
         description: script.description,
@@ -600,7 +631,10 @@ export function podcastActivities(deps: ActivityDeps) {
       };
 
       const feedEpisode = (m: EpisodeMeta, transcriptStories: number[]): FeedEpisode => {
-        const stories = new Map(getEditionStories(db, m.date).map((s) => [s.storyId, s] as const));
+        const dates = m.fromDate ? publishedEditionDates(db, m.fromDate, m.date) : [m.date];
+        const stories = new Map(
+          dates.flatMap((date) => getEditionStories(db, date)).map((s) => [s.storyId, s] as const),
+        );
         return {
           meta: m,
           stories: transcriptStories.flatMap((id) => {

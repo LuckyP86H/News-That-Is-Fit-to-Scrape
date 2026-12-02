@@ -139,14 +139,9 @@ export async function describeEditionRun(
   return { ...base, state: 'ended', status: description.status.name, ...(message ? { message } : {}) };
 }
 
-/** One language's episode run for a date, as Temporal knows it now. */
-async function describeEpisodeRun(
-  client: Client,
-  editionDate: EditionDate,
-  language: PodcastLanguage,
-): Promise<EpisodeRunFacts | undefined> {
-  // The workflow ID every start path uses: the daily workflow, podcast:make and podcast:backfill.
-  const handle = client.workflow.getHandle(`episode-${editionDate}-${language}`);
+/** One episode workflow as Temporal knows it now; undefined when it has none. */
+async function describeEpisodeWorkflow(client: Client, workflowId: string): Promise<EpisodeRunFacts | undefined> {
+  const handle = client.workflow.getHandle(workflowId);
   let status: string;
   try {
     status = (await handle.describe()).status.name;
@@ -158,6 +153,26 @@ async function describeEpisodeRun(
   if (status === 'COMPLETED') return { state: 'completed' };
   const message = await endedMessage(handle);
   return { state: 'ended', status, ...(message ? { message } : {}) };
+}
+
+/**
+ * One language's episode run for a date, as Temporal knows it now. A weekly
+ * episode is stored under its week's last day, so a date has two possible
+ * runs: the one-day episode (`episode-<date>-<lang>`, which the daily
+ * workflow, podcast:make and podcast:backfill use) and the week ending that
+ * day (`episode-week-<date>-<lang>`). A running one wins, then the one-day one.
+ */
+async function describeEpisodeRun(
+  client: Client,
+  editionDate: EditionDate,
+  language: PodcastLanguage,
+): Promise<EpisodeRunFacts | undefined> {
+  const [day, week] = await Promise.all([
+    describeEpisodeWorkflow(client, `episode-${editionDate}-${language}`),
+    describeEpisodeWorkflow(client, `episode-week-${editionDate}-${language}`),
+  ]);
+  if (week?.state === 'running' && day?.state !== 'running') return week;
+  return day ?? week;
 }
 
 /** The daily edition schedule as Temporal describes it now; undefined when there is none. */

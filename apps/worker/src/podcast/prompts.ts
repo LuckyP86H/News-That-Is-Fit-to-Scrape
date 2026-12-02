@@ -61,6 +61,7 @@ export function storyBlock(story: EpisodeStory, language: PodcastLanguage, withT
   const spoken = (name: string) => (language === 'en' ? (SPOKEN_OUTLETS[name] ?? name) : name);
   const lines = [
     `### story ${story.storyId} [${depth === 'full' ? 'enough material to discuss' : 'thin: a short mention at most'}${story.category ? `; ${story.category}` : ''}${story.importance ? `; importance ${story.importance}/5` : ''}]`,
+    ...(story.editionDate ? [`edition: ${story.editionDate} (${spokenDate(story.editionDate, language)})`] : []),
     `outlet: ${[...new Set(story.sources.map((s) => spoken(s.name)))].join(', ')}`,
     `headline (en): ${story.headlineEn}`,
     `summary (en): ${story.summaryEn}`,
@@ -77,13 +78,28 @@ export function storyBlock(story: EpisodeStory, language: PodcastLanguage, withT
   return lines.join('\n');
 }
 
+/** How the prompts name the episode's span: one day, or a week of editions. */
+export function span(material: EpisodeMaterial) {
+  return material.fromDate
+    ? { show: 'weekly', period: 'this week', periods: 'this week’s', word: 'Word of the week' }
+    : { show: 'daily', period: 'today', periods: 'today’s', word: 'Word of the day' };
+}
+
 const usable = (material: EpisodeMaterial) => material.stories.filter((s) => storyDepth(s) !== 'none');
 
 function dayFacts(context: ShowContext): string {
   const { material, language } = context;
+  const editions = [...new Set(material.stories.flatMap((s) => (s.editionDate ? [s.editionDate] : [])))].sort();
   return [
-    `date: ${material.date} (say it as "${spokenDate(material.date, language)}")`,
-    `stories in today's edition: ${material.stories.length}; usable for the show: ${usable(material).length}`,
+    ...(material.fromDate
+      ? [
+          `week: ${material.fromDate} to ${material.date} (say it as "the week to ${spokenDate(material.date, language)}"); a story's own day is its "edition" line, said as a weekday ("on Tuesday"), never "today" or "yesterday"`,
+          `stories: the week's top ${material.stories.length} from ${editions.length} editions; usable for the show: ${usable(material).length}`,
+        ]
+      : [
+          `date: ${material.date} (say it as "${spokenDate(material.date, language)}")`,
+          `stories in today's edition: ${material.stories.length}; usable for the show: ${usable(material).length}`,
+        ]),
     ...(material.recentEpisodes.length > 0
       ? [
           `earlier episodes (a callback is allowed only to these, and only by their title): ${material.recentEpisodes.map((e) => `${e.date} "${e.title}"`).join('; ')}`,
@@ -95,9 +111,15 @@ function dayFacts(context: ShowContext): string {
 export function producerPrompt(context: ShowContext): string {
   const { show, bible, shape, material, language } = context;
   const [a, b] = show.hosts;
+  const when = span(material);
   return [
-    `Role: ${PRODUCER_MARKER} for a daily two-host AI-news podcast in ${language === 'en' ? 'English' : 'Mandarin Chinese'}. Hosts: ${a.name} and ${b.name}.`,
-    'Plan today’s show before anyone writes a line. Think like a producer who has to keep one tired, sharp engineer listening for the whole commute.',
+    `Role: ${PRODUCER_MARKER} for a ${when.show} two-host AI-news podcast in ${language === 'en' ? 'English' : 'Mandarin Chinese'}. Hosts: ${a.name} and ${b.name}.`,
+    `Plan ${when.periods} show before anyone writes a line. Think like a producer who has to keep one tired, sharp engineer listening for the whole commute.`,
+    ...(material.fromDate
+      ? [
+          'This is the weekly show: the week’s stories that still matter on Saturday, not a day-by-day recap. Stories on one subject from different days can be one deep story.',
+        ]
+      : []),
     '',
     'The show bible:',
     bible,
@@ -107,7 +129,7 @@ export function producerPrompt(context: ShowContext): string {
     `2. Up to ${shape.briefStories} brief mentions from the other usable stories. Leave out anything with nothing worth saying, and anything duplicated.`,
     '3. For each deep story: the surprising way in, the questions a senior engineer would ask (say honestly which the material cannot answer), at most one term to explain (only if you are sure of its general meaning), and where the second host doubts or pushes back. Vary these: not every story needs an explanation or a disagreement.',
     '4. A thread connecting stories, only if one really exists: a shared concrete subject or problem a listener would notice unprompted. A shared abstraction ("constraints", "efficiency", "control", everything being "about AI") is not a thread. Leave it empty otherwise, which is the usual case.',
-    '5. The closing strategy (thread, question or takeaway) that today’s material actually supports, with its recap and idea. No motivational lines, no predictions stated as fact.',
+    `5. The closing strategy (thread, question or takeaway) that ${when.periods} material actually supports, with its recap and idea. No motivational lines, no predictions stated as fact.`,
     '',
     'Use only what the material states. Do not add facts from your own knowledge about these events, companies or products.',
     language === 'zh' ? '用中文填写计划里的文字内容。' : '',
@@ -115,18 +137,19 @@ export function producerPrompt(context: ShowContext): string {
     `The show is about ${shape.targetMinutes} minutes.`,
     dayFacts(context),
     '',
-    'Today’s material:',
+    `${when.periods.charAt(0).toUpperCase()}${when.periods.slice(1)} material:`,
     ...usable(material).map((s) => storyBlock(s, language)),
   ].join('\n');
 }
 
 function wordBlock(context: ShowContext): string {
   const { material } = context;
+  const when = span(material);
   if (material.words.length === 0) {
-    return 'Word of the day: none passed the check today. Do not include a "word" segment or any "word" turn.';
+    return `${when.word}: none passed the check ${when.period}. Do not include a "word" segment or any "word" turn.`;
   }
   return [
-    'Word of the day: pick exactly one of these checked cards, the most useful one, and give it a short "word" segment before the close:',
+    `${when.word}: pick exactly one of these checked cards, the most useful one, and give it a short "word" segment before the close:`,
     ...material.words.slice(0, 8).map((w) => `- ${w.term} (story ${w.storyId}): ${w.definitionEn} / ${w.glossZh}`),
   ].join('\n');
 }
@@ -148,7 +171,7 @@ export function writerPrompt(
   const chosen = new Set([...plan.deep.map((d) => d.storyId), ...plan.brief.map((d) => d.storyId)]);
   const deep = new Set(plan.deep.map((d) => d.storyId));
   const lines = [
-    `Role: ${WRITER_MARKER}. Write today's complete episode as a conversation between ${a.name} (opens the show) and ${b.name}, in ${language === 'en' ? 'spoken English' : 'spoken Mandarin Chinese (中文口语，直接用中文写，不要从英文翻译)'}.`,
+    `Role: ${WRITER_MARKER}. Write ${span(material).periods} complete episode as a conversation between ${a.name} (opens the show) and ${b.name}, in ${language === 'en' ? 'spoken English' : 'spoken Mandarin Chinese (中文口语，直接用中文写，不要从英文翻译)'}.`,
     '',
     'The show bible (follow it closely):',
     bible,

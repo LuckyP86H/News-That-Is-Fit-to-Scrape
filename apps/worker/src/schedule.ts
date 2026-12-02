@@ -102,3 +102,57 @@ export async function upsertDailyEditionSchedule(
     return 'updated';
   }
 }
+
+/** The weekly podcast schedule's ID (plan Next 3). Pausing it is the podcast off switch. */
+export const WEEKLY_EPISODE_SCHEDULE_ID = 'weekly-episode';
+
+/**
+ * The weekly show: Saturday 08:00 America/Toronto, after that morning's 06:30
+ * edition, so the week's last edition is in it. The workflow dates its week
+ * from the scheduled time; overlap SKIP and a 12-hour catch-up as for the
+ * daily schedule.
+ */
+export function weeklyEpisodeScheduleOptions(languages: readonly PodcastLanguage[]): ScheduleOptions {
+  return {
+    scheduleId: WEEKLY_EPISODE_SCHEDULE_ID,
+    spec: {
+      calendars: [{ dayOfWeek: 'SATURDAY', hour: 8, minute: 0 }],
+      timezone: EDITION_TIME_ZONE,
+    },
+    action: {
+      type: 'startWorkflow',
+      workflowType: 'weeklyEpisodeWorkflow',
+      taskQueue: TASK_QUEUE,
+      args: [{ languages: [...languages] }],
+    },
+    policies: {
+      overlap: ScheduleOverlapPolicy.SKIP,
+      catchupWindow: '12 hours',
+    },
+  };
+}
+
+/**
+ * Creates the weekly schedule, or updates its spec in place. Unlike the daily
+ * schedule, an update keeps the paused state: pausing this schedule is how
+ * podcasts are switched off, and re-running the setup must not undo that.
+ */
+export async function upsertWeeklyEpisodeSchedule(
+  schedule: ScheduleClient,
+  languages: readonly PodcastLanguage[],
+): Promise<'created' | 'updated'> {
+  const options = weeklyEpisodeScheduleOptions(languages);
+  try {
+    await schedule.create(options);
+    return 'created';
+  } catch (err) {
+    if (!(err instanceof ScheduleAlreadyRunning)) throw err;
+    await schedule.getHandle(WEEKLY_EPISODE_SCHEDULE_ID).update((previous) => ({
+      ...previous,
+      spec: options.spec,
+      action: options.action,
+      policies: options.policies,
+    }));
+    return 'updated';
+  }
+}

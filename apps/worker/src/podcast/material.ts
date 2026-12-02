@@ -1,4 +1,5 @@
-// What one day's episode is made from, read from the database.
+// What an episode is made from, read from the database: one edition, or the
+// published editions of a week.
 import {
   type EpisodeMaterial,
   type EpisodeStory,
@@ -7,17 +8,80 @@ import {
   saysNothing,
 } from '@newsroom/core';
 import { type Db, editionSummaries, getEditionStories, schema } from '@newsroom/core/db';
-import { and, asc, desc, eq, lt } from 'drizzle-orm';
+import { and, asc, between, desc, eq, lt } from 'drizzle-orm';
 
 /** Article text given to the writer and the checker, per article. */
 const MAX_EXCERPT_CHARS = 3000;
 const MAX_ARTICLES = 6;
 
-export function loadEpisodeMaterial(db: Db, date: string, language: PodcastLanguage): EpisodeMaterial {
-  // A story that says there was nothing to summarize is not discussed, as the pages leave it out.
-  const rows = getEditionStories(db, date).flatMap((s) =>
+/**
+ * Stories a weekly episode's producer chooses from: the week's most important,
+ * then most covered. Enough for 3 deep and 4 brief with room to choose, and a
+ * prompt about the size of a busy day's.
+ */
+export const WEEKLY_CANDIDATES = 12;
+
+/** StorySummary's default importance, for summaries stored before it was scored. */
+const DEFAULT_IMPORTANCE = 3;
+
+/** The published editions from `fromDate` to `toDate`, oldest first. */
+export function publishedEditionDates(db: Db, fromDate: string, toDate: string): string[] {
+  return db
+    .select({ date: schema.editions.date })
+    .from(schema.editions)
+    .where(and(between(schema.editions.date, fromDate, toDate), eq(schema.editions.status, 'published')))
+    .orderBy(asc(schema.editions.date))
+    .all()
+    .map((e) => e.date);
+}
+
+type StoryRow = ReturnType<typeof getEditionStories>[number] & { storyId: number; editionDate?: string };
+
+/** One edition's stories that can be talked about: a story saying there was nothing to summarize is left out, as on the pages. */
+function editionRows(db: Db, date: string): StoryRow[] {
+  return getEditionStories(db, date).flatMap((s) =>
     s.storyId === undefined || saysNothing(s) ? [] : [{ ...s, storyId: s.storyId }],
   );
+}
+
+/**
+ * The week's candidates: most important first, then most sources, then a
+ * story's rank inside its own edition, so ties spread over the week instead of
+ * all coming from one day. Importance is mostly 3 (verified on 2026-11-25 to
+ * 12-01), so without the rank the latest edition took every place.
+ */
+function weekRows(db: Db, fromDate: string, toDate: string): StoryRow[] {
+  // A summary from before importance was scored counts as the writer's default.
+  const importance = (s: StoryRow) => s.importance ?? DEFAULT_IMPORTANCE;
+  const byQuality = (a: StoryRow, b: StoryRow) => importance(b) - importance(a) || b.sources.length - a.sources.length;
+  return publishedEditionDates(db, fromDate, toDate)
+    .flatMap((editionDate) =>
+      editionRows(db, editionDate)
+        .sort(byQuality)
+        .map((s, rank) => ({ ...s, editionDate, rank })),
+    )
+    .sort(
+      (a, b) =>
+        byQuality(a, b) ||
+        a.rank - b.rank ||
+        (b.editionDate ?? '').localeCompare(a.editionDate ?? '') ||
+        a.storyId - b.storyId,
+    )
+    .slice(0, WEEKLY_CANDIDATES)
+    .map(({ rank: _rank, ...story }) => story);
+}
+
+/**
+ * The material for one episode. With `fromDate`, a weekly episode: the
+ * week's top stories from every published edition from `fromDate` to `date`.
+ */
+export function loadEpisodeMaterial(
+  db: Db,
+  date: string,
+  language: PodcastLanguage,
+  fromDate?: string,
+): EpisodeMaterial {
+  const rows = fromDate ? weekRows(db, fromDate, date) : editionRows(db, date);
   const stories: EpisodeStory[] = rows.map((story) => ({
     storyId: story.storyId,
     headlineEn: story.headlineEn,
@@ -28,6 +92,7 @@ export function loadEpisodeMaterial(db: Db, date: string, language: PodcastLangu
     whyZh: story.whyZh ?? '',
     ...(story.category ? { category: story.category } : {}),
     ...(story.importance ? { importance: story.importance } : {}),
+    ...(story.editionDate ? { editionDate: story.editionDate } : {}),
     sources: db
       .select({
         name: schema.sources.name,
@@ -49,17 +114,24 @@ export function loadEpisodeMaterial(db: Db, date: string, language: PodcastLangu
   // the page would show them. A summary that predates the check offers no word,
   // though its cards are still shown.
   const shown = new Map(rows.map((story) => [story.storyId, story.vocabulary] as const));
-  const words: EpisodeWord[] = [...editionSummaries(db, date).values()].flatMap((summary) =>
-    summary.vocabularyState === 'checked'
-      ? (shown.get(summary.storyId) ?? []).map((card) => ({ storyId: summary.storyId, ...card }))
-      : [],
+  const editions = fromDate ? [...new Set(rows.flatMap((r) => (r.editionDate ? [r.editionDate] : [])))] : [date];
+  const words: EpisodeWord[] = editions.flatMap((edition) =>
+    [...editionSummaries(db, edition).values()].flatMap((summary) =>
+      summary.vocabularyState === 'checked'
+        ? (shown.get(summary.storyId) ?? []).map((card) => ({ storyId: summary.storyId, ...card }))
+        : [],
+    ),
   );
 
   const earlier = db
     .select()
     .from(schema.episodes)
     .where(
-      and(eq(schema.episodes.language, language), eq(schema.episodes.status, 'ready'), lt(schema.episodes.date, date)),
+      and(
+        eq(schema.episodes.language, language),
+        eq(schema.episodes.status, 'ready'),
+        lt(schema.episodes.date, fromDate ?? date),
+      ),
     )
     .orderBy(desc(schema.episodes.date))
     .limit(2)
@@ -67,6 +139,7 @@ export function loadEpisodeMaterial(db: Db, date: string, language: PodcastLangu
 
   return {
     date,
+    ...(fromDate ? { fromDate } : {}),
     stories,
     words,
     recentEpisodes: earlier.flatMap((e) => (e.meta ? [{ date: e.date, title: e.meta.title }] : [])),

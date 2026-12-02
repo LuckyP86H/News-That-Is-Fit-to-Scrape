@@ -1,6 +1,12 @@
 import { ScheduleOverlapPolicy } from '@temporalio/client';
 import { describe, expect, test } from 'vitest';
-import { DAILY_SCHEDULE_ID, dailyEditionScheduleOptions, EDITION_TIME_ZONE } from '../src/schedule.ts';
+import {
+  DAILY_SCHEDULE_ID,
+  dailyEditionScheduleOptions,
+  EDITION_TIME_ZONE,
+  WEEKLY_EPISODE_SCHEDULE_ID,
+  weeklyEpisodeScheduleOptions,
+} from '../src/schedule.ts';
 
 describe('dailyEditionScheduleOptions (Step 6)', () => {
   test('pins the plan choices: 06:30 America/Toronto, SKIP, 12-hour catch-up', () => {
@@ -28,5 +34,23 @@ describe('dailyEditionScheduleOptions (Step 6)', () => {
     // time. Approval 'auto': an unattended morning run never waits for a
     // human before publishing.
     expect(options.action.args).toEqual([{ approval: 'auto' }]);
+  });
+});
+
+describe('weeklyEpisodeScheduleOptions (plan Next 3)', () => {
+  test('Saturday 08:00 Toronto, after the 06:30 edition, starting the weekly workflow in the asked languages', () => {
+    const options = weeklyEpisodeScheduleOptions(['en']);
+    expect(options.scheduleId).toBe(WEEKLY_EPISODE_SCHEDULE_ID);
+    expect(options.spec).toEqual({
+      calendars: [{ dayOfWeek: 'SATURDAY', hour: 8, minute: 0 }],
+      timezone: EDITION_TIME_ZONE,
+    });
+    expect(options.action).toMatchObject({ workflowType: 'weeklyEpisodeWorkflow', args: [{ languages: ['en'] }] });
+    expect(options.policies).toMatchObject({ catchupWindow: '12 hours' });
+  });
+
+  test('the daily schedule starts no episodes unless languages are passed', () => {
+    expect(dailyEditionScheduleOptions().action).toMatchObject({ args: [{ approval: 'auto' }] });
+    expect(JSON.stringify(dailyEditionScheduleOptions().action)).not.toContain('podcastLanguages');
   });
 });

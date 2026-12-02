@@ -34,6 +34,7 @@ const SCRIPT_TIMEOUT_MS = SCRIPT_MODEL_TIMEOUT_MS;
 export function scriptVersionFor(config: PodcastConfig, context: ShowContext, bibleVersion: string): string {
   const inputs = {
     date: context.material.date,
+    ...(context.material.fromDate ? { fromDate: context.material.fromDate } : {}),
     stories: context.material.stories,
     words: context.material.words,
     shape: context.shape,
@@ -46,9 +47,15 @@ export function scriptVersionFor(config: PodcastConfig, context: ShowContext, bi
   return `${PODCAST_PROMPT_VERSION}-b${bibleVersion}-${digest}`;
 }
 
-export function showContext(db: Db, config: PodcastConfig, date: string, language: PodcastLanguage): ShowContext {
+export function showContext(
+  db: Db,
+  config: PodcastConfig,
+  date: string,
+  language: PodcastLanguage,
+  fromDate?: string,
+): ShowContext {
   const bible = loadShowBible(language);
-  const material = loadEpisodeMaterial(db, date, language);
+  const material = loadEpisodeMaterial(db, date, language, fromDate);
   return {
     language,
     show: config.languages[language],

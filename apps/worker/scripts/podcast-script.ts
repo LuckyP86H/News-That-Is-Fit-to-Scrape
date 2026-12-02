@@ -1,6 +1,8 @@
 // Writes and checks one episode script without a Temporal server or any speech
 // request — for reading scripts while the show bible or the prompts change:
-//   NEWSROOM_DB=<a copy of the database> node apps/worker/scripts/podcast-script.ts <date> <en|zh> [--fresh]
+//   NEWSROOM_DB=<a copy of the database> node apps/worker/scripts/podcast-script.ts <date> <en|zh> [--week] [--fresh] [--paid]
+// With --week, the weekly show for the 7 days ending on the date. Hosted
+// (paid) script models are refused unless --paid is given.
 // Runs the same activities as episodeWorkflow (one rewrite after a failed
 // check) and prints the script as Markdown. It works for a switched-off
 // language too: it only writes text into the database you name.
@@ -12,10 +14,12 @@ import { MockActivityEnvironment } from '@temporalio/testing';
 import { and, eq } from 'drizzle-orm';
 import { createActivities, defaultDeps } from '../src/activities/index.ts';
 import { loadPodcastConfig } from '../src/podcast/config.ts';
+import { addDays, WEEK_DAYS } from '../src/workflows/episode.ts';
 
-const [date, language, flag] = process.argv.slice(2) as [string, PodcastLanguage, string?];
+const flags = process.argv.slice(2).filter((a) => a.startsWith('--'));
+const [date, language] = process.argv.slice(2).filter((a) => !a.startsWith('--')) as [string, PodcastLanguage];
 if (!date || (language !== 'en' && language !== 'zh')) {
-  console.error('Usage: node apps/worker/scripts/podcast-script.ts <date> <en|zh> [--fresh]');
+  console.error('Usage: node apps/worker/scripts/podcast-script.ts <date> <en|zh> [--week] [--fresh] [--paid]');
   process.exit(1);
 }
 if (!process.env.NEWSROOM_DB) {
@@ -27,12 +31,23 @@ const podcastConfig = loadPodcastConfig();
 podcastConfig.languages[language].enabled = true;
 const deps = defaultDeps({ podcastConfig });
 const activities = createActivities(deps);
+// Say which models will write before anything is sent: NEWSROOM_HOSTED_PODCAST=1
+// in secrets.env sends scripts to paid hosted models even with
+// NEWSROOM_LOCAL_ONLY=1 (a 2026-12-01 trial meant to be local cost about $0.09).
+const writers = [...(deps.models?.script ?? []), ...(deps.models?.scriptChecker ?? [])];
+const hosted = [...new Set(writers.filter((m) => m.provider && m.provider !== 'ollama').map((m) => m.name))];
+console.error(`Script models: ${hosted.length > 0 ? `${hosted.join(', ')} (hosted, paid)` : deps.modelName}`);
+if (hosted.length > 0 && !flags.includes('--paid')) {
+  console.error('These are paid models. Re-run with --paid to accept the cost, or set NEWSROOM_HOSTED_PODCAST=0.');
+  process.exit(1);
+}
 const env = new MockActivityEnvironment();
-const ref = { editionDate: date, language };
+const fromDate = flags.includes('--week') ? addDays(date, -(WEEK_DAYS - 1)) : undefined;
+const ref = { editionDate: date, language, ...(fromDate ? { fromDate } : {}) };
 
 let { scriptVersion } = await env.run(activities.writeEpisodeScript, {
   ...ref,
-  ...(flag === '--fresh' ? { fresh: true } : {}),
+  ...(flags.includes('--fresh') ? { fresh: true } : {}),
 });
 let verdict = await env.run(activities.checkEpisodeScript, { ...ref, scriptVersion });
 const rounds = [verdict.problems];
@@ -56,7 +71,10 @@ const row = deps.db
   .get();
 if (!row) throw new Error('No script was stored');
 const plan = JSON.parse(
-  readFileSync(join(deps.dataDir, 'podcast', `${date}-${language}`, `plan-${scriptVersion}.json`), 'utf8'),
+  readFileSync(
+    join(deps.dataDir, 'podcast', `${fromDate ? 'week-' : ''}${date}-${language}`, `plan-${scriptVersion}.json`),
+    'utf8',
+  ),
 ) as EpisodePlan;
 const { script } = row;
 
@@ -65,7 +83,7 @@ const lines = [
   '',
   `${script.description}`,
   '',
-  `Date ${date} · ${language} · script ${scriptVersion} · model ${row.model} · about ${scriptMinutes(script).toFixed(1)} minutes · check: ${row.verdict}`,
+  `${fromDate ? `Week ${fromDate} to ` : 'Date '}${date} · ${language} · script ${scriptVersion} · model ${row.model} · about ${scriptMinutes(script).toFixed(1)} minutes · check: ${row.verdict}`,
   '',
   `Closing strategy: ${plan.closing.strategy}. Thread: ${plan.thread || 'none'}`,
 ];

@@ -99,11 +99,12 @@ pnpm preview:site /tmp/news-preview 8788
 Make that date's two-host episodes (needs `GOOGLE_GENERATIVE_AI_API_KEY` in the secrets file, ffmpeg, and a running worker; keep `NEWSROOM_EXPORT_DIR` set on the **worker** to stay off Cloudflare):
 
 ```sh
-pnpm podcast:make 2026-11-29 en      # about 2 minutes; 7 speech requests
+pnpm podcast:make 2026-11-29 en          # one edition's episode; about 2 minutes; 7 speech requests
+pnpm podcast:make 2026-11-28 en --week   # the weekly show for Nov 22 to 28 (needs 3 published editions)
 node apps/worker/scripts/podcast-listen.ts <episode.mp3> <episodes/date-lang.json>   # a model's review
 ```
 
-Mandarin is switched off (`languages.zh.enabled` in `config/podcast.json`), so no episode is made in it, scheduled or by hand. To audition it, point the worker at a copy of that file with `enabled` set to `true` (`NEWSROOM_PODCAST_CONFIG=<copy>`). `apps/worker/scripts/podcast-script.ts` writes a Mandarin script as text without that.
+Mandarin is switched off for schedules (`languages.zh.enabled` in `config/podcast.json`). A make you start by hand is on demand and works anyway (`pnpm podcast:make 2026-11-28 zh --week`); it still needs published editions and stays within the speech budget. `apps/worker/scripts/podcast-script.ts <date> <lang> [--week]` writes a script as text without speech; it refuses hosted (paid) models unless you add `--paid`.
 
 ### Make missing episodes (backfill), step by step
 
@@ -136,13 +137,15 @@ Safe to repeat: an episode that is already made is not made again, and a failed 
 Model and cost settings, in the secrets file:
 
 - `NEWSROOM_LOCAL_ONLY=1` keeps language-model calls on the Mac. Add `NEWSROOM_HOSTED_PODCAST=1` to let only podcast scripts be written and checked by the hosted models. Speech always goes to its provider.
-- `config/podcast.json` holds list prices (Google's, as announced from 2027-01-01, which are higher than today's), so the monthly cap counts them even on a free-tier key, which is not actually charged. Script writing is not counted.
+- `config/podcast.json` holds list prices (Google's, as announced from 2027-01-01, which are higher than today's), so the monthly speech cap (`budget.monthlyCapUsd`, $5) counts them even on a free-tier key, which is not actually charged. Script writing is not capped; `pnpm status` ends with the month's text spend beside speech and the cap.
 
-After you have listened and approve a language, switch it on in `config/podcast.json` and schedule it:
+After you have listened and approve a language, switch it on in `config/podcast.json` and schedule the weekly show (Saturday 08:00 America/Toronto, the 7 days ending that day):
 
 ```sh
 NEWSROOM_PODCAST_LANGUAGES=en pnpm schedule:upsert
 ```
+
+Pausing the `weekly-episode` schedule turns podcasts off; re-running the command keeps it paused.
 
 Change what the hosts do in `content/podcast/show-bible.<lang>.md` (bump `Version:`), how names are spoken in `content/podcast/lexicon.json`, voices and length in `config/podcast.json`, and the reader profile in `content/editorial/audience.md`. `pnpm eval:news` checks the news writer and checker after a prompt or model change.
 
