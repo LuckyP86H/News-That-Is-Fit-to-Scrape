@@ -451,3 +451,46 @@ function describesAsSource(text: string): boolean {
     sources: [],
   });
 }
+
+/**
+ * Lines a rewrite brings back after a check rejected them. The checker quotes
+ * the words it rejects ("Turn 65: "…" — why"); a later draft that contains the
+ * same words again fails for free, before the paid check sees it.
+ * 2026-12-02: the third Nov 27 zh draft repeated, word for word, a sentence
+ * the first check had rejected, because only the latest findings were passed on.
+ */
+export function repeatedRejections(script: EpisodeScript, feedback: string): string[] {
+  // One finding per line, its quoted words first: "Turn 65: "…" — why". Only
+  // that first quote counts, so a stray quote mark in the reason cannot shift
+  // the pairing of every quote after it.
+  const quotes = new Set(
+    feedback
+      .split('\n')
+      .map((line) => /["“]([^"“”\n]{4,120})["”]/.exec(line)?.[1]?.trim() ?? '')
+      .filter((q) => q.length >= 4),
+  );
+  if (quotes.size === 0) return [];
+  const places: { at: string; text: string }[] = [
+    { at: 'The title', text: script.title },
+    { at: 'The description', text: script.description },
+  ];
+  let n = 0;
+  for (const segment of script.segments) {
+    places.push({ at: `The chapter title "${segment.title}"`, text: segment.title });
+    for (const turn of segment.turns) {
+      n++;
+      places.push({ at: `Turn ${n}`, text: turn.text });
+    }
+  }
+  const problems: string[] = [];
+  for (const quote of quotes) {
+    for (const place of places) {
+      if (place.text.includes(quote)) {
+        problems.push(
+          `${place.at} repeats "${quote}", which a check already rejected. Leave it out, or ask it as a plain question.`,
+        );
+      }
+    }
+  }
+  return problems;
+}

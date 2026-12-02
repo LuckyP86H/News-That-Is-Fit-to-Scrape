@@ -53,12 +53,16 @@ describe('episode workflows', () => {
   });
 
   /** Stand-in podcast activities that record what the workflow asked for. */
-  function standIns(options: { failCheck?: string[]; failExportEdition?: boolean; passOnCheck?: number } = {}) {
+  function standIns(
+    options: { failCheck?: string[]; failExportEdition?: boolean; passOnCheck?: number; findings?: string[] } = {},
+  ) {
     const calls: string[] = [];
+    const feedbacks: string[] = [];
     let checks = 0;
     const activities = {
       async writeEpisodeScript({ language, feedback }: { language: string; feedback?: string }) {
         calls.push(`${language}:write${feedback ? ':rewrite' : ''}`);
+        if (feedback) feedbacks.push(feedback);
         return { scriptVersion: 'v-test', reused: false };
       },
       async checkEpisodeScript({ language }: { language: string }) {
@@ -67,7 +71,10 @@ describe('episode workflows', () => {
         if (options.passOnCheck !== undefined) {
           return checks >= options.passOnCheck
             ? { ok: true, problems: [] }
-            : { ok: false, problems: ['Turn 1: implies an outcome the material does not state'] };
+            : {
+                ok: false,
+                problems: [options.findings?.[checks - 1] ?? 'Turn 1: implies an outcome the material does not state'],
+              };
         }
         return options.failCheck?.includes(language)
           ? { ok: false, problems: ['Turn 1: invented a number'] }
@@ -85,7 +92,7 @@ describe('episode workflows', () => {
         calls.push(`${language}:failed:${reason.split(':')[0]}`);
       },
     };
-    return { calls, activities };
+    return { calls, activities, feedbacks };
   }
 
   async function withWorkers<T>(activities: object, run: () => Promise<T>): Promise<T> {
@@ -162,6 +169,24 @@ describe('episode workflows', () => {
       'en:synthesize',
       'en:export',
     ]);
+  });
+
+  test('each rewrite gets every finding so far, not only the latest (2026-12-02 zh backfill)', async () => {
+    const first = 'Turn 65: "一群 agent 自己排实验" — not in the material';
+    const second = 'Turn 30: "已经排产" — assumes orders';
+    const { activities, feedbacks } = standIns({ passOnCheck: 3, findings: [first, second] });
+    const merged = { ...createActivities(testDeps()), ...activities };
+    await withWorkers(merged, async () => {
+      await env.client.workflow.execute(episodeWorkflow, {
+        taskQueue: 'newsroom',
+        workflowId: 'episode-cumulative-feedback',
+        args: [{ editionDate: DATE, language: 'en' }],
+      });
+    });
+    expect(feedbacks).toHaveLength(2);
+    expect(feedbacks[0]).toContain(first);
+    expect(feedbacks[1]).toContain(second);
+    expect(feedbacks[1]).toMatch(/earlier draft[\s\S]*一群 agent 自己排实验/);
   });
 
   test('a speech budget refusal fails the episode without retrying', async () => {
