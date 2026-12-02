@@ -93,12 +93,23 @@ export async function episodeWorkflow(input: EpisodeWorkflowInput): Promise<Epis
     // with one; new runs get two. The checker's findings on judgement calls
     // vary from draft to draft, so a second try is cheap and often enough.
     const rewrites = patched('second-rewrite') ? 2 : 1;
+    // Behind patched('cumulative-feedback'): each rewrite gets every finding so
+    // far, not only the latest. 2026-12-02: the third Nov 27 zh draft brought
+    // back a sentence the first check had rejected, because the second rewrite
+    // never saw it.
+    const cumulative = patched('cumulative-feedback');
+    const rejected: string[] = [];
     for (let attempt = 0; attempt < rewrites && !verdict.ok; attempt++) {
+      const earlier = cumulative ? rejected.filter((p) => !verdict.problems.includes(p)) : [];
+      rejected.push(...verdict.problems.filter((p) => !rejected.includes(p)));
+      const feedback = [
+        ...verdict.problems.map((p) => `- ${p}`),
+        ...(earlier.length > 0
+          ? ['', 'Rejected in an earlier draft too; do not bring any of these back:', ...earlier.map((p) => `- ${p}`)]
+          : []),
+      ].join('\n');
       // The rewrite names the script it stored: the day's material may have changed meanwhile.
-      const rewritten = await scripts.writeEpisodeScript({
-        ...episode,
-        feedback: verdict.problems.map((p) => `- ${p}`).join('\n'),
-      });
+      const rewritten = await scripts.writeEpisodeScript({ ...episode, feedback });
       script = { ...episode, scriptVersion: rewritten.scriptVersion };
       verdict = await scripts.checkEpisodeScript(script);
     }

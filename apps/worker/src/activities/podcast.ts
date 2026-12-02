@@ -18,6 +18,7 @@ import {
   type PodcastLanguage,
   parseEditionDate,
   podcastFeedKey,
+  repeatedRejections,
   type ScriptSegment,
   type TranscriptLine,
 } from '@newsroom/core';
@@ -319,7 +320,10 @@ export function podcastActivities(deps: ActivityDeps) {
       // workflow's one rewrite on it.
       const plannedDeep = plan.deep.map((d) => d.storyId);
       for (let round = 0; round < MAX_GUARD_REPAIRS; round++) {
-        const problems = guardProblems(context, script, plannedDeep);
+        const problems = [
+          ...guardProblems(context, script, plannedDeep),
+          ...(feedback ? repeatedRejections(script, feedback) : []),
+        ];
         if (problems.length === 0) break;
         ({ script, modelName } = await writeScript(deps, settings, context, plan, {
           script,

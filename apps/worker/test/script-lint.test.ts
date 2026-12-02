@@ -7,6 +7,7 @@ import {
   type EpisodeMaterial,
   type EpisodeScript,
   hedgedOnlyNumbers,
+  repeatedRejections,
   scriptProblems,
 } from '@newsroom/core';
 import { describe, expect, test } from 'vitest';
@@ -179,4 +180,34 @@ describe('Chinese hosts do not use loaded slang the material does not support', 
       expect(found.join('\n')).toMatch(/网络流行语/);
     },
   );
+});
+
+describe('a rewrite does not bring back a line a check rejected (2026-12-02 zh backfill)', () => {
+  const zh = (text: string, title = '开场'): EpisodeScript => ({
+    language: 'zh',
+    date: DATE,
+    title: '测试',
+    description: '测试',
+    segments: [{ kind: 'open', title, turns: [{ speaker: '小雨', kind: 'react', text }] }],
+  });
+  const feedback = '- Turn 65: "一群 agent 自己排实验" — 材料没有这么说。\n- Turn 9: “差出一个量级” — 放大了对比。';
+
+  test('the Nov 27 repeat is caught, in a turn or a chapter title, with either kind of quote mark', () => {
+    expect(repeatedRejections(zh('最后再说一句，一群 agent 自己排实验。'), feedback).join('\n')).toMatch(
+      /Turn 1 repeats/,
+    );
+    expect(repeatedRejections(zh('好。', '开场：一群 agent 自己排实验'), feedback).join('\n')).toMatch(/chapter title/);
+    expect(repeatedRejections(zh('两个数差出一个量级。'), feedback)).toHaveLength(1);
+  });
+
+  test('a stray quote mark in one finding does not shift the others (found replaying the real Nov 27 findings)', () => {
+    const messy =
+      '- Turn 3: "自己排、自己跑" — 材料只说"组队完成。\n- Turn 65: "一群 agent 自己排实验" — 材料没有这么说。';
+    expect(repeatedRejections(zh('一群 agent 自己排实验。'), messy)).toHaveLength(1);
+  });
+
+  test('a draft without the rejected words passes', () => {
+    expect(repeatedRejections(zh('20 个 agent 跑了 350 次实验。'), feedback)).toEqual([]);
+    expect(repeatedRejections(zh('一群 agent 跑实验。'), '')).toEqual([]);
+  });
 });
