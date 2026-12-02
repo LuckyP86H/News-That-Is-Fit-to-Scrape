@@ -12,6 +12,7 @@ import { type ActivityDeps, createActivities } from '../src/activities/index.ts'
 import { type DailyEditionResult, dailyEditionWorkflow } from '../src/workflows/index.ts';
 import {
   aiSdkTestPlugin,
+  CHECK_FAIL,
   CHECK_OK,
   fixtureFetch,
   GOOD_SUMMARY,
@@ -110,12 +111,7 @@ describe('storyWorkflow self-check (Step 8)', () => {
   test('check fails twice for one story: that story is skipped, the edition still publishes', async () => {
     const summary = mockModel(GOOD_SUMMARY);
     const checkPass = mockModel(CHECK_OK);
-    const checkFail = mockModel(
-      JSON.stringify({
-        ok: false,
-        problems: ['The summary states a fact the excerpts do not contain'],
-      }),
-    );
+    const checkFail = mockModel(CHECK_FAIL);
     const model = new MockLanguageModelV4({
       modelId: 'mock-model',
       doStream: async (options) => {

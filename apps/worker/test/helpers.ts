@@ -122,7 +122,20 @@ export const GOOD_SUMMARY = JSON.stringify({
 });
 
 /** The Step 8 self-check's passing verdict, as the mock model returns it. */
-export const CHECK_OK = JSON.stringify({ ok: true, problems: [] });
+export const CHECK_OK = JSON.stringify({ problems: [] });
+
+/** A failing fact-check answer whose claim quotes `GOOD_SUMMARY`, so it counts. */
+export const CHECK_FAIL = JSON.stringify({
+  problems: [
+    {
+      claim: 'record quarterly revenue',
+      sourceSays: 'not stated in the sources',
+      mismatch: 'the sources give no revenue figure',
+      kind: 'not-stated',
+      isError: true,
+    },
+  ],
+});
 
 /** The vocabulary check passing every card of a summary (card numbers are 1-based). */
 export const VOCABULARY_OK = JSON.stringify({

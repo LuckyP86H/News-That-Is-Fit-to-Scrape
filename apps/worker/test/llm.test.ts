@@ -6,7 +6,7 @@ import { eq } from 'drizzle-orm';
 import { describe, expect, test } from 'vitest';
 import { createActivities } from '../src/activities/index.ts';
 import { buildCheckPrompt } from '../src/activities/llm.ts';
-import { GOOD_SUMMARY, mockModel, NOW, testDeps } from './helpers.ts';
+import { CHECK_FAIL, GOOD_SUMMARY, mockModel, NOW, testDeps } from './helpers.ts';
 
 function seedStory(deps: ReturnType<typeof testDeps>): number {
   const article = deps.db
@@ -111,7 +111,7 @@ describe('checkSummary (Step 8 self-check)', () => {
 
   test('a failing verdict comes back with its problems, and the summary is left in place', async () => {
     const summary = mockModel(GOOD_SUMMARY);
-    const checkFail = mockModel(JSON.stringify({ ok: false, problems: ['invented: a $10B revenue figure'] }));
+    const checkFail = mockModel(CHECK_FAIL);
     const model = new MockLanguageModelV4({
       modelId: 'mock-model',
       doStream: async (options) =>
@@ -128,7 +128,7 @@ describe('checkSummary (Step 8 self-check)', () => {
 
     expect(await env.run(acts.checkSummary, { storyId })).toEqual({
       ok: false,
-      problems: ['invented: a $10B revenue figure'],
+      problems: ['"record quarterly revenue": the sources give no revenue figure (sources: not stated in the sources)'],
     });
     // The check is read-only: discarding is the child workflow's decision.
     expect(deps.db.select().from(schema.summaries).all()).toHaveLength(1);
@@ -173,9 +173,28 @@ describe('checkSummary (Step 8 self-check)', () => {
     expect(deps.db.select().from(schema.llmCalls).all()).toHaveLength(0);
   });
 
-  test('an inconsistent verdict (ok=true with problems listed) is rejected, not returned', async () => {
+  test('working notes and problems that do not quote the summary are set aside, so the summary passes', async () => {
     const summary = mockModel(GOOD_SUMMARY);
-    const checkBad = mockModel(JSON.stringify({ ok: true, problems: ['invented: a $10B revenue figure'] }));
+    const checkBad = mockModel(
+      JSON.stringify({
+        problems: [
+          {
+            claim: 'record quarterly revenue',
+            sourceSays: 'This matches the source.',
+            mismatch: 'none',
+            kind: 'not-stated',
+            isError: false,
+          },
+          {
+            claim: "Let's re-evaluate the date",
+            sourceSays: 'Possibly in the future.',
+            mismatch: 'the date may be in the future',
+            kind: 'not-stated',
+            isError: true,
+          },
+        ],
+      }),
+    );
     const model = new MockLanguageModelV4({
       modelId: 'mock-model',
       doStream: async (options) =>
@@ -190,10 +209,14 @@ describe('checkSummary (Step 8 self-check)', () => {
     const env = new MockActivityEnvironment();
     await env.run(acts.summarizeStory, { storyId });
 
-    // SummaryCheck requires ok=true exactly when problems is empty; the
-    // inconsistent verdict fails the activity (so it retries) instead of
-    // publishing a summary the checker flagged.
-    await expect(env.run(acts.checkSummary, { storyId })).rejects.toThrow();
+    expect(await env.run(acts.checkSummary, { storyId })).toEqual({
+      ok: true,
+      problems: [],
+      ignored: [
+        '"record quarterly revenue": none (sources: This matches the source.)',
+        '"Let\'s re-evaluate the date": the date may be in the future (sources: Possibly in the future.)',
+      ],
+    });
   });
 
   test('discardSummary removes the stored summary (the child\u2019s skip path)', async () => {

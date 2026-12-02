@@ -7,10 +7,12 @@ import {
   PROMPT_VERSION,
   parseAiRelevance,
   StorySummary,
-  SummaryCheck,
+  type SummaryCheck,
+  SummaryCheckAnswer,
   sourceMaterialProblems,
   VocabularyCheck,
   type VocabularyItem,
+  verdictFromCheck,
   vocabularyRuleProblem,
   withNamesRestored,
 } from '@newsroom/core';
@@ -67,6 +69,7 @@ export function buildPrompt(articles: ArticleExcerpt[], audience: string, feedba
     '- why: one sentence on the practical consequence, following from the stated facts. State the consequence itself: do not open with "Engineers", "Developers", "工程师" or "开发者", and do not tell the reader what they "can" do. Leave it empty rather than write something generic. Never "this highlights", "this underscores", "this could revolutionize" or the like.',
     '- Cut filler. No "according to the source", no mention of sources, excerpts or missing details. Name a publication only when the claim is its own reporting.',
     '- The Chinese is written natively, the way a good Chinese tech editor would write it, not translated from your English.',
+    '- In the English, a company, product or organization the sources name only in Chinese keeps that name: use an English name only if the sources give one, otherwise write it in pinyin with the Chinese once, as in Lanshan Robotics (蓝山机器人). Never make up an English brand name.',
     "- Names in the Chinese keep their original spelling: models, products, projects, benchmarks and people (Claude, never 克劳德; Gemini, never 杰米尼). Use a Chinese company name only when it is the company's own or the everyday one (腾讯, 英伟达, 谷歌).",
     '- A technical term with no standard Chinese equivalent stays in English. If this reader needs help with it, add the Chinese meaning in parentheses after it, once: speculative decoding（推测解码）.',
     '- vocabulary: 0 to 3 terms this reader may NOT know and needs for this story. Define the term as used here, in at most 20 words. If a name is not explained by the sources, do not make a card for it. Zero cards is a good answer.',
@@ -94,7 +97,10 @@ export function buildPrompt(articles: ArticleExcerpt[], audience: string, feedba
  * version rejected 14 of 20 stories on 2026-11-28, many for paraphrase. The
  * word "fact-checker" in the first line is also the marker test mocks dispatch on.
  * The date rule exists because the local model rejected source-stated dates as
- * "in the future" (stories 57 on 2026-11-29 and 68 on 2026-11-30).
+ * "in the future" (stories 57 on 2026-11-29 and 68 on 2026-11-30). The title,
+ * own-knowledge and quote rules exist because on 2026-11-30 it rejected a
+ * title-stated figure, doubted a source-named model as "likely a hallucination",
+ * and listed its own working notes as problems (stories 60 and 64).
  */
 export function buildCheckPrompt(
   articles: ArticleExcerpt[],
@@ -117,11 +123,20 @@ export function buildCheckPrompt(
     '- a cause or result the sources do not state, presented as fact;',
     '- the English and Chinese versions saying different things.',
     '',
-    'These are NOT problems: paraphrase, translation, condensing, an obvious equivalent ("halt" for "pause"), leaving details out, or wording and style.',
+    'These are NOT problems: paraphrase, translation, condensing, an obvious equivalent ("halt" for "pause"), a close translation of a name or term ("Embodied AI" for 具身智能), leaving details out (naming some items of a list, not all), or wording and style.',
+    "Each source's title is part of that source: a fact stated only in a title is stated by the sources.",
+    'Judge only against the sources, never against your own knowledge: a product, model, version or event the sources name exists for this check, however unfamiliar it is to you.',
     "Judge dates only against the sources. Do not compare them with today's date or with what you believe has happened yet: a date that seems to be in the future is correct if the sources state it. The tense and certainty around a date must still match the sources: a plan to ship on a date is not a release on it.",
     'The "why" lines are editorial analysis. Accept reasonable, modest implications of the stated facts; report them only if they introduce a new fact or an unsupported strong claim.',
     '',
-    'If there are no real errors, answer ok=true with an empty problems list. Otherwise answer ok=false and list each error, quoting the claim and what the sources say instead.',
+    'Answer with a problems list. List only real errors; do not list claims you checked and found supported, and do not think aloud in the list. For each error give:',
+    '- claim: the wrong words copied exactly from the summary (a problem that does not quote the summary is ignored);',
+    '- sourceSays: what the sources say instead, or "not stated in the sources";',
+    '- mismatch: in a few words, how the claim differs from what the sources say. If you find no difference, write "none": the claim is supported, so leave it out or mark it false;',
+    '- kind: not-stated, contradicts, overstated (more certainty than the source), wrong-actor, or languages-differ;',
+    '- isError: true only when mismatch names a real difference.',
+    'A source saying the same thing in other words or in the other language is not a difference.',
+    'If the summary is faithful, answer with an empty problems list.',
     '',
     'Sources:',
     formatSources(articles),
@@ -401,13 +416,13 @@ export function llmActivities(deps: ActivityDeps) {
       const { object } = await generateStructured({
         db,
         chain: chainFor(deps, 'checker'),
-        schema: SummaryCheck,
+        schema: SummaryCheckAnswer,
         prompt: buildCheckPrompt(articlesForStory(storyId), summary),
         purpose: 'check',
         storyId,
         temperature: 0,
       });
-      return object;
+      return verdictFromCheck(object, Object.values(summary).join('\n'));
     },
 
     /**

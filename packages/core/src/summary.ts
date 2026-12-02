@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** Bump when the summarization prompt changes: summaries are keyed on (story, prompt version). */
-export const PROMPT_VERSION = 'v4';
+export const PROMPT_VERSION = 'v5';
 
 /** The one topic each story is filed under; readers filter by it. */
 export const STORY_CATEGORIES = [
@@ -72,15 +72,111 @@ export const SummaryCheck = z
     problems: z
       .array(z.string())
       .describe('Each unsupported or invented claim, quoted or paraphrased; empty when ok is true'),
+    /** Problems the checker listed that `verdictFromCheck` set aside, kept for reports. */
+    ignored: z.array(z.string()).optional(),
   })
   // A verdict must agree with itself: ok=true with problems listed would
   // publish a summary the checker flagged, and ok=false with no problems
-  // would re-summarize with empty feedback. Rejecting the inconsistent
-  // verdict at parse time makes the check activity retry instead.
+  // would re-summarize with empty feedback.
   .refine((v) => (v.ok ? v.problems.length === 0 : v.problems.length > 0), {
     message: 'ok must be true exactly when problems is empty',
   });
 export type SummaryCheck = z.infer<typeof SummaryCheck>;
+
+export const CHECK_PROBLEM_KINDS = [
+  'not-stated',
+  'contradicts',
+  'overstated',
+  'wrong-actor',
+  'languages-differ',
+] as const;
+
+/**
+ * What the fact-check model answers. Each problem must quote the summary.
+ * Free-text problems let the local model's working notes ("This matches",
+ * "Let's re-evaluate") count as faults: on 2026-11-30 they dropped stories
+ * whose summaries were right. `verdictFromCheck` turns this into a verdict.
+ */
+export const SummaryCheckAnswer = z.object({
+  problems: z
+    .array(
+      z.object({
+        claim: z.string().describe('The wrong words, copied exactly from the summary'),
+        sourceSays: z.string().describe('What the sources say instead, or "not stated in the sources"'),
+        mismatch: z
+          .string()
+          .describe('In a few words, how the claim differs from what the sources say; "none" if they agree'),
+        kind: z.enum(CHECK_PROBLEM_KINDS),
+        isError: z.boolean().describe('False if, after checking, the claim turns out to be supported'),
+      }),
+    )
+    .describe('Only real errors; an empty list when the summary is faithful'),
+});
+export type SummaryCheckAnswer = z.infer<typeof SummaryCheckAnswer>;
+
+/** Latin words and numbers, lowercased, and single CJK characters. */
+function claimTokens(text: string): string[] {
+  return (
+    text
+      .normalize('NFKC')
+      .toLowerCase()
+      .match(/[a-z0-9]+(?:[.,][0-9]+)*|[㐀-鿿]/g) ?? []
+  );
+}
+
+/**
+ * Share of a claim's words that must appear in the summary for the claim to
+ * count as quoted from it. Below 1 so small copying slips (a dropped "the",
+ * different punctuation) do not discard a real problem.
+ */
+const QUOTE_COVERAGE = 0.8;
+
+/** True when `claim` reads as a quote from `summaryText`, allowing small copying slips. */
+export function quotesSummary(claim: string, summaryText: string): boolean {
+  const tokens = claimTokens(claim);
+  if (tokens.length === 0) return false;
+  const present = new Set(claimTokens(summaryText));
+  return tokens.filter((t) => present.has(t)).length / tokens.length >= QUOTE_COVERAGE;
+}
+
+/**
+ * A `mismatch` that names no difference. The 2026-11-30 replay (local Qwen)
+ * marked confirmations as errors: "formerly Fourth Paradigm" was flagged with
+ * 前第四范式 as what the source says. Asking for the difference first lets
+ * the model say there is none, and this catches it whatever `isError` says.
+ */
+const NO_MISMATCH =
+  /^(?:none|nothing|no (?:difference|mismatch|error|discrepancy)|n\/a|(?:it |they )?(?:agree|agrees|match|matches)|consistent|supported|无|没有|一致)$/i;
+
+function namesNoMismatch(mismatch: string): boolean {
+  return (
+    NO_MISMATCH.test(
+      mismatch
+        .trim()
+        .replace(/[.。!！]+$/, '')
+        .trim(),
+    ) || mismatch.trim() === ''
+  );
+}
+
+/**
+ * The verdict from a check answer. A problem counts only when the model marks
+ * it an error, names a difference, and its claim quotes the summary: entries
+ * that confirm a claim, think aloud, or quote only the sources are set aside
+ * in `ignored`.
+ */
+export function verdictFromCheck(answer: SummaryCheckAnswer, summaryText: string): SummaryCheck {
+  const problems: string[] = [];
+  const ignored: string[] = [];
+  for (const p of answer.problems) {
+    const line = `"${p.claim}": ${p.mismatch} (sources: ${p.sourceSays})`;
+    if (p.isError && !namesNoMismatch(p.mismatch) && quotesSummary(p.claim, summaryText)) problems.push(line);
+    else ignored.push(line);
+  }
+  return ignored.length > 0
+    ? { ok: problems.length === 0, problems, ignored }
+    : { ok: problems.length === 0, problems };
+}
 
 /**
  * LEARNING.md proposal 1 (2026-11-27): a deterministic guard against a

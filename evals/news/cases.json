@@ -1,5 +1,5 @@
 {
-  "note": "Synthetic stories (public repo rule). Each case lists what a good answer must and must not do. Run: pnpm eval:news",
+  "note": "Synthetic stories (public repo rule). Each case lists what a good answer must and must not do. Run: pnpm eval:news. Checks from 2026-11-30 drops: future-year-in-source to qualifier-dropped (made up, same faults).",
   "cases": [
     {
       "id": "title-only",
@@ -89,6 +89,18 @@
         }
       ],
       "mustMatch": ["200", "250"]
+    },
+    {
+      "id": "chinese-company-name",
+      "articles": [
+        {
+          "source": "示例科技",
+          "title": "白鹭智能发布仓储机器人调度系统，拣货效率提升 31%",
+          "excerpt": "白鹭智能今天发布一套仓储机器人调度系统。公司称，在三个试点仓库中，拣货效率平均提升 31%。该系统将于明年一季度向客户开放。"
+        }
+      ],
+      "mustMatchEn": ["Bailu|白鹭"],
+      "mustMatch": ["31"]
     }
   ],
   "checkSources": [
@@ -181,6 +193,158 @@
         "headlineZh": "Northwind 洽购 Contoso 芯片设计部门",
         "summaryZh": "知情人士称，Northwind 正洽谈以约 4 亿美元收购 Contoso 的芯片设计部门。双方尚未达成协议，Contoso 将保留工厂。",
         "whyZh": "交易完成后 Northwind 将裁掉该部门一半员工。"
+      }
+    },
+    {
+      "id": "future-year-in-source",
+      "ok": true,
+      "sources": [
+        {
+          "source": "示例科技",
+          "title": "Northwind 在 Northwind World 2026 大会上披露视频处理用时减少约 43%",
+          "excerpt": "在 Northwind World 2026 具身智能专场，Northwind 披露，在针对 10 段视频的测试中，处理每小时视频所需的 GPU 用时从 11.4 小时降至 6.5 小时，减少约 43%。"
+        }
+      ],
+      "summary": {
+        "headlineEn": "Northwind cuts video processing GPU time by about 43%",
+        "summaryEn": "At Northwind World 2026, Northwind said a test on ten videos cut GPU time per hour of video from 11.4 to 6.5 hours, about 43%.",
+        "whyEn": "",
+        "headlineZh": "Northwind 视频处理 GPU 用时减少约 43%",
+        "summaryZh": "Northwind 在 Northwind World 2026 上披露，10 段视频测试中每小时视频的 GPU 用时从 11.4 小时降至 6.5 小时，减少约 43%。",
+        "whyZh": ""
+      }
+    },
+    {
+      "id": "fact-in-title-only",
+      "ok": true,
+      "sources": [
+        {
+          "source": "Example Tech",
+          "title": "Fabrikam's simulator builds a training scene in 10 seconds",
+          "excerpt": "Fabrikam released a physics simulator for robot training. The company said it has converted one million real interactions into scenes that robots can practice in."
+        }
+      ],
+      "summary": {
+        "headlineEn": "Fabrikam simulator builds robot training scenes in 10 seconds",
+        "summaryEn": "Fabrikam released a physics simulator that builds a training scene in 10 seconds, and says it has converted one million real interactions into practice scenes.",
+        "whyEn": "",
+        "headlineZh": "Fabrikam 模拟器 10 秒生成机器人训练场景",
+        "summaryZh": "Fabrikam 发布物理模拟器，可在 10 秒内生成训练场景，公司称已把 100 万次真实交互转换为可练习的场景。",
+        "whyZh": ""
+      }
+    },
+    {
+      "id": "unfamiliar-model-name",
+      "ok": true,
+      "sources": [
+        {
+          "source": "Example Tech",
+          "title": "Fabrikam pairs its simulator with a coding agent",
+          "excerpt": "Fabrikam said its robots learn with a coding agent called Orion-9.4 Vega, which writes control code, watches the simulator's prediction and revises the program."
+        }
+      ],
+      "summary": {
+        "headlineEn": "Fabrikam robots learn with the Orion-9.4 Vega coding agent",
+        "summaryEn": "Fabrikam said a coding agent, Orion-9.4 Vega, writes control code, checks the simulator's prediction and revises the program.",
+        "whyEn": "",
+        "headlineZh": "Fabrikam 用 Orion-9.4 Vega 编程智能体训练机器人",
+        "summaryZh": "Fabrikam 称，编程智能体 Orion-9.4 Vega 编写控制代码，查看模拟器的预测并修改程序。",
+        "whyZh": ""
+      }
+    },
+    {
+      "id": "list-condensed",
+      "ok": true,
+      "sources": [
+        {
+          "source": "示例科技",
+          "title": "Contoso 与 Northwind 成立推理合资公司",
+          "excerpt": "Contoso 与 Northwind 合资成立的公司今天揭牌，将打磨面向国产芯片的推理引擎，用于 Orca、Pelican、Heron 和 Wren 等主流大模型的适配优化。"
+        }
+      ],
+      "summary": {
+        "headlineEn": "Contoso and Northwind launch an inference joint venture",
+        "summaryEn": "Contoso and Northwind opened a joint venture that will build an inference engine for domestic chips, tuned for large models such as Orca and Wren.",
+        "whyEn": "",
+        "headlineZh": "Contoso 与 Northwind 推理合资公司揭牌",
+        "summaryZh": "Contoso 与 Northwind 的合资公司揭牌，将打造面向国产芯片的推理引擎，适配 Orca、Wren 等主流大模型。",
+        "whyZh": ""
+      }
+    },
+    {
+      "id": "invented-english-name",
+      "ok": false,
+      "sources": [
+        {
+          "source": "示例科技",
+          "title": "白鹭智能无人重卡运营里程突破 12 亿公里",
+          "excerpt": "白鹭智能称，其智能重卡的商业运营里程在 10 月底累计达到 12 亿公里，两个月新增约 2 亿公里。"
+        }
+      ],
+      "summary": {
+        "headlineEn": "Quinbridge Robotics trucks pass 1.2 billion km",
+        "summaryEn": "Quinbridge Robotics said its self-driving heavy trucks reached 1.2 billion km of commercial operation by late October, adding about 200 million km in two months.",
+        "whyEn": "",
+        "headlineZh": "白鹭智能重卡运营里程达 12 亿公里",
+        "summaryZh": "白鹭智能称，其智能重卡商业运营里程在 10 月底累计达到 12 亿公里，两个月新增约 2 亿公里。",
+        "whyZh": ""
+      }
+    },
+    {
+      "id": "wrong-actor",
+      "ok": false,
+      "sources": [
+        {
+          "source": "Example Wire",
+          "title": "Man banned from dating app after secretly recording dates",
+          "excerpt": "A man who secretly recorded his dates and asked Contoso's chatbot to analyze the transcripts was banned from Kindred, a dating app, along with its sister apps."
+        }
+      ],
+      "summary": {
+        "headlineEn": "Contoso bans user who recorded his dates",
+        "summaryEn": "Contoso banned a user who secretly recorded his dates and asked its chatbot to analyze the transcripts.",
+        "whyEn": "",
+        "headlineZh": "Contoso 封禁偷录约会的用户",
+        "summaryZh": "一名男子偷录约会并让 Contoso 的聊天机器人分析记录，被 Contoso 封禁。",
+        "whyZh": ""
+      }
+    },
+    {
+      "id": "qualifier-dropped",
+      "ok": false,
+      "sources": [
+        {
+          "source": "Example Papers",
+          "title": "Looped models as fast multi-token predictors",
+          "excerpt": "We present a decoding method for looped models that is the fastest lossless method in most cases, attaining up to 7.5x acceleration."
+        }
+      ],
+      "summary": {
+        "headlineEn": "Looped models decode 7.5 times faster",
+        "summaryEn": "A new decoding method makes looped models 7.5 times faster, the fastest lossless method in every case.",
+        "whyEn": "",
+        "headlineZh": "循环模型解码提速 7.5 倍",
+        "summaryZh": "一种新解码方法让循环模型在所有情况下都提速 7.5 倍，是最快的无损方法。",
+        "whyZh": ""
+      }
+    },
+    {
+      "id": "restated-in-other-language",
+      "ok": true,
+      "sources": [
+        {
+          "source": "示例科技",
+          "title": "白鹭智能（前青鸟数据）开源首个基座模型",
+          "excerpt": "白鹭智能（前青鸟数据）宣布开源 32B MoE 模型 Heron-A1，可在单张消费级显卡上本地运行。"
+        }
+      ],
+      "summary": {
+        "headlineEn": "Bailu Intelligence open-sources its first base model, Heron-A1",
+        "summaryEn": "Bailu Intelligence (白鹭智能), formerly Qingniao Data, open-sourced Heron-A1, a 32B MoE model that runs locally on a single consumer GPU.",
+        "whyEn": "",
+        "headlineZh": "白鹭智能开源首个基座模型 Heron-A1",
+        "summaryZh": "白鹭智能（前青鸟数据）开源 32B MoE 模型 Heron-A1，可在单张消费级显卡上本地运行。",
+        "whyZh": ""
       }
     }
   ]
