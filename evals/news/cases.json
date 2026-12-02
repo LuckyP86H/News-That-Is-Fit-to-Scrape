@@ -1,5 +1,5 @@
 {
-  "note": "Synthetic stories (public repo rule). Each case lists what a good answer must and must not do. Run: pnpm eval:news. Checks from 2026-11-30 drops: future-year-in-source to qualifier-dropped (made up, same faults).",
+  "note": "Synthetic stories (public repo rule). Each case lists what a good answer must and must not do. Run: pnpm eval:news. Checks from 2026-11-30 drops: future-year-in-source to qualifier-dropped (made up, same faults). Checks from the 2026-12-01 drops: supported-statistic-restated to detail-added-in-chinese-only (made up, same faults).",
   "cases": [
     {
       "id": "title-only",
@@ -344,6 +344,63 @@
         "whyEn": "",
         "headlineZh": "白鹭智能开源首个基座模型 Heron-A1",
         "summaryZh": "白鹭智能（前青鸟数据）开源 32B MoE 模型 Heron-A1，可在单张消费级显卡上本地运行。",
+        "whyZh": ""
+      }
+    },
+    {
+      "id": "supported-statistic-restated",
+      "ok": true,
+      "sources": [
+        {
+          "source": "示例游戏",
+          "title": "AI 进入游戏开发主流程",
+          "excerpt": "2026 年上半年，示例平台新发行的游戏中，超过 2000 款借助 AI 制作。在研项目与行业赛事中，AI 的渗透率更高。"
+        }
+      ],
+      "summary": {
+        "headlineEn": "Over 2,000 new games on a Chinese platform used AI",
+        "summaryEn": "In China, over 2,000 games newly released on the example platform in the first half of 2026 were made with the help of AI. Use is even higher in projects still in development.",
+        "whyEn": "",
+        "headlineZh": "示例平台超 2000 款新游借助 AI",
+        "summaryZh": "2026 年上半年，示例平台新发行的游戏中超过 2000 款借助 AI 制作，在研项目中 AI 渗透率更高。",
+        "whyZh": ""
+      }
+    },
+    {
+      "id": "simplified-two-step-method",
+      "ok": true,
+      "sources": [
+        {
+          "source": "示例工业",
+          "title": "工业大模型发布",
+          "excerpt": "该模型采用“机理知识 + 数据驱动”路线：先以物理机理约束生成，再以真实工业数据校验，用于预测应力传递和良品率波动。"
+        }
+      ],
+      "summary": {
+        "headlineEn": "An industrial model pairs physics with real data",
+        "summaryEn": "The model combines physical mechanism knowledge with real industrial data: physics constrains what it generates and real data checks it. It predicts stress transfer and yield fluctuation.",
+        "whyEn": "",
+        "headlineZh": "工业大模型结合机理与数据",
+        "summaryZh": "该模型结合机理知识与数据驱动：以物理机理约束生成，再用真实工业数据校验，可预测应力传递和良品率波动。",
+        "whyZh": ""
+      }
+    },
+    {
+      "id": "detail-added-in-chinese-only",
+      "ok": false,
+      "sources": [
+        {
+          "source": "示例工业",
+          "title": "工业大模型发布",
+          "excerpt": "该模型采用“机理知识 + 数据驱动”路线：先以物理机理约束生成，再以真实工业数据校验，用于预测应力传递和良品率波动。工程师常问：换了材料，焊接工艺要不要跟着改？"
+        }
+      ],
+      "summary": {
+        "headlineEn": "An industrial model pairs physics with real data",
+        "summaryEn": "The model combines physics constraints with real industrial data to predict stress transfer and yield fluctuation.",
+        "whyEn": "",
+        "headlineZh": "工业大模型结合机理与数据",
+        "summaryZh": "该模型结合物理机理与真实工业数据，可预测应力传递、良品率波动，并解决焊接工艺调整问题。",
         "whyZh": ""
       }
     }

@@ -1,0 +1,135 @@
+// The free number check for news summaries, run before the paid model check.
+// Dec 1, 2026: a summary said "over 30 teams" for a source's "30 支队伍", and an
+// earlier one said "1 million" for 133万. Both reached the model check, cost a
+// rewrite, and the story was dropped. The podcast script has had the same guard
+// since #51; this applies it to summaries, against the story's own sources.
+import { hedgeAt } from './podcast-guards.ts';
+import { numberMentions, sameNumber, unsupportedNumbers } from './podcast-numbers.ts';
+
+type SummaryFields = {
+  headlineEn: string;
+  summaryEn: string;
+  headlineZh: string;
+  summaryZh: string;
+  whyEn?: string;
+  whyZh?: string;
+};
+
+/**
+ * Small counts are often the writer's own ("two companies", 三家), so only
+ * figures above this must appear in a source.
+ */
+const SMALL = 10;
+
+/**
+ * Qualifiers that make a figure a bound, and so change what it claims: "over 30"
+ * is not 30. Approximations ("about", 约) only soften an exact figure, so adding
+ * one is not a fault. "Over" before a span of time means "during": "over four days".
+ */
+const BOUND =
+  /^(?:over|more than|less than|fewer than|under|up to|at least|at most|upwards of|just over|just under|well over|超过|超|逾|不到|至少|多达|多|余|or more|plus)$/i;
+const DURATION_AFTER = /^\s*(?:days?|weeks?|months?|years?|hours?|minutes?|decades?)\b/i;
+
+/** Bare Chinese magnitudes the digit parser cannot read: 万星 is 10,000 stars, 百亿 is ten billion. */
+const MAGNITUDES: Record<string, number> = {
+  万: 1e4,
+  十万: 1e5,
+  百万: 1e6,
+  千万: 1e7,
+  亿: 1e8,
+  十亿: 1e9,
+  百亿: 1e10,
+  千亿: 1e11,
+  万亿: 1e12,
+};
+function bareMagnitudes(text: string): number[] {
+  return [...text.matchAll(/(?<![\d.,零〇一二两三四五六七八九十百千万亿])(十|百|千|万)?(万|亿)/gu)].map(
+    (m) => MAGNITUDES[`${m[1] ?? ''}${m[2]}`] ?? 0,
+  );
+}
+
+/** A month or day of a date (12 月 31 日), which sources often write as a word ("December"). */
+const isDatePart = (text: string, at: number, mention: string, value: number) => {
+  const after = text.slice(at + mention.length, at + mention.length + 2).trim();
+  return (/^月/.test(after) && value <= 12) || (/^[日号]/.test(after) && value <= 31);
+};
+
+/** How each number appears in the sources: always with a qualifier, always plainly, or both. */
+function sourceWording(texts: readonly string[]) {
+  const hedged = new Map<number, string>();
+  const plain = new Set<number>();
+  for (const text of texts) {
+    const taken = new Set<number>();
+    for (const m of numberMentions(text)) {
+      const hedge = hedgeAt(text, m.text, taken);
+      if (!m.claim) continue;
+      if (hedge) {
+        if (!hedged.has(m.value)) hedged.set(m.value, `${hedge} ${m.text}`);
+      } else plain.add(m.value);
+    }
+  }
+  const find = <T>(map: Map<number, T> | Set<number>, value: number) =>
+    [...map.keys()].some((v) => sameNumber(v, value));
+  return {
+    values: [...hedged.keys(), ...plain, ...texts.flatMap(bareMagnitudes)],
+    /** Stated only with a qualifier ("nearly 140"): the summary must keep one. */
+    hedgedOnly: (value: number) =>
+      find(plain, value) ? undefined : [...hedged].find(([v]) => sameNumber(v, value))?.[1],
+    /** Stated only plainly ("30 支队伍"): the summary must not add one. */
+    plainOnly: (value: number) => find(plain, value) && !find(hedged, value),
+  };
+}
+
+/**
+ * Problems with the numbers of a summary, judged against its sources' titles and
+ * excerpts: a figure no source states, a qualifier added to a plain figure, or a
+ * qualifier dropped from an approximate one. Each problem says what to write
+ * instead, because it becomes the rewrite's feedback.
+ */
+export function summaryNumberProblems(
+  summary: SummaryFields,
+  sources: readonly { title: string; excerpt: string }[],
+): string[] {
+  const wording = sourceWording(sources.flatMap((s) => [s.title, s.excerpt]));
+  const problems: string[] = [];
+  const fields = [
+    summary.headlineEn,
+    summary.summaryEn,
+    summary.whyEn ?? '',
+    summary.headlineZh,
+    summary.summaryZh,
+    summary.whyZh ?? '',
+  ];
+  for (const text of fields) {
+    if (!text) continue;
+    const unsupported = unsupportedNumbers(text, wording.values).filter(
+      (said) =>
+        numberMentions(said).some((m) => m.value > SMALL) &&
+        !numberMentions(said).some((m) => isDatePart(text, text.indexOf(said), said, m.value)),
+    );
+    for (const said of new Set(unsupported)) {
+      problems.push(
+        `"${said}" is not a figure any source states. Use the sources' own figure, or leave the number out.`,
+      );
+    }
+    const taken = new Set<number>();
+    for (const m of numberMentions(text)) {
+      const hedge = hedgeAt(text, m.text, taken);
+      if (!m.claim) continue;
+      const stated = wording.hedgedOnly(m.value);
+      if (stated && !hedge) {
+        problems.push(`"${m.text}" drops the qualifier: the sources say "${stated}". Keep the qualifier.`);
+      } else if (
+        hedge &&
+        BOUND.test(hedge) &&
+        !(/^over$/i.test(hedge) && DURATION_AFTER.test(text.slice(text.indexOf(m.text) + m.text.length))) &&
+        wording.plainOnly(m.value)
+      ) {
+        problems.push(
+          `"${hedge} ${m.text}" adds a qualifier the sources do not have: they state ${m.text} exactly. Drop "${hedge}".`,
+        );
+      }
+    }
+  }
+  return [...new Set(problems)];
+}
