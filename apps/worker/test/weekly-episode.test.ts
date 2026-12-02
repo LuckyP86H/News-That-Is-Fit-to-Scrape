@@ -114,8 +114,11 @@ describe('who may make an episode', () => {
     });
   });
 
-  test('Mandarin is off for schedules, but a make started by hand gets past the switch', async () => {
-    const acts = createActivities(testDeps());
+  test('a language switched off for schedules still gets past the switch when made by hand', async () => {
+    // An explicit config, not the shipped one: whether zh is on there is a setting, not this behaviour.
+    const file = loadPodcastConfig();
+    const off = { ...file, languages: { ...file.languages, zh: { ...file.languages.zh, enabled: false } } };
+    const acts = createActivities({ ...testDeps(), podcastConfig: off });
     const run = (ref: object) => new MockActivityEnvironment().run(acts.writeEpisodeScript, ref as never);
     await expect(run({ editionDate: TO, language: 'zh' })).rejects.toMatchObject({
       type: 'PodcastLanguageDisabled',

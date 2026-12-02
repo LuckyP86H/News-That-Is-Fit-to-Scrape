@@ -1,4 +1,4 @@
-Version: 8
+Version: 9
 
 # Show bible: the English show
 

@@ -104,7 +104,7 @@ pnpm podcast:make 2026-11-28 en --week   # the weekly show for Nov 22 to 28 (nee
 node apps/worker/scripts/podcast-listen.ts <episode.mp3> <episodes/date-lang.json>   # a model's review
 ```
 
-Mandarin is switched off for schedules (`languages.zh.enabled` in `config/podcast.json`). A make you start by hand is on demand and works anyway (`pnpm podcast:make 2026-11-28 zh --week`); it still needs published editions and stays within the speech budget. `apps/worker/scripts/podcast-script.ts <date> <lang> [--week]` writes a script as text without speech; it refuses hosted (paid) models unless you add `--paid`.
+A language switched off (`languages.<lang>.enabled: false` in `config/podcast.json`) is skipped by schedules and the backfill. A make you start by hand is on demand and works anyway (`pnpm podcast:make 2026-11-28 zh --week`); it still needs published editions and stays within the speech budget. `apps/worker/scripts/podcast-script.ts <date> <lang> [--week]` writes a script as text without speech; it refuses hosted (paid) models unless you add `--paid`.
 
 ### Make missing episodes (backfill), step by step
 
