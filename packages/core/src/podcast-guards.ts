@@ -51,6 +51,11 @@ const BANNED: Record<PodcastLanguage, readonly Banned[]> = {
     { pattern: /\bas an AI\b|\blanguage model like me\b/i, why: 'the hosts never talk about being a model mid-show' },
     {
       pattern:
+        /\b(?:we(?:'re| are)|I'm|I am|both)(?: both)? AI(?:[- ]generated)? voices\b|\bAI[- ](?:written|generated) (?:digest|show|episode|podcast)\b/i,
+      why: 'the AI disclosure is in the show notes and on the site, not spoken',
+    },
+    {
+      pattern:
         /\b(?:the )?report (?:only|doesn't|does not|didn't|did not)\b|\bno word (?:on|yet)\b|\b(?:doesn't|does not|didn't|did not|don't|do not|won't) (?:tell|show|explain|mention) (?:me|us|you|anyone)\b|\b(?:isn't|wasn't|aren't|weren't|is not|was not) (?:mentioned|stated|specified|disclosed)\b|\b(?:leaves|left) (?:that|it|this) out\b|\b(?:hasn't|haven't|didn't|has not|did not) (?:said|say|specified|specify|disclosed|disclose|commented|comment)\b|\bwe (?:have )?(?:got )?(?:zero|no) (?:numbers|details|information)\b/i,
       why: 'claims about what the reporting leaves out; ask it as your own question instead',
     },
@@ -80,6 +85,7 @@ const BANNED: Record<PodcastLanguage, readonly Banned[]> = {
     },
     { pattern: /各位听众|听众朋友|欢迎收听|本台|下面播报|据悉|(?:^|[。！？])据报道/, why: '播音腔' },
     { pattern: /作为(?:一个)?(?:AI|人工智能)/, why: '节目里不以模型身份说话' },
+    { pattern: /AI ?合成的声音|(?:由|是) ?AI ?(?:整理|生成|写)/, why: 'AI 声明在节目简介和网站上，节目里不说' },
     { pattern: /我(?:自己)?(?:试(?:了|过)|用过|亲测|测过|装过|跑过)|我(?:昨天|上周|前几天)/, why: '虚构个人经历' },
     {
       pattern: /(?:报道|消息|官方|他们|公司)(?:里|中)?(?:并)?(?:没有?|未)(?:提|说|透露|公布|说明|回应|给出)/,

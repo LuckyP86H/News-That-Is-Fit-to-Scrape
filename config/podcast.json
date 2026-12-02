@@ -22,20 +22,20 @@
       ]
     },
     "zh": {
-      "enabled": false,
+      "enabled": true,
       "feedTitle": "Cicada 通勤版",
       "feedDescription": "两位主播聊聊当天的 AI 消息。主播是 AI 合成的声音，内容基于 AI 整理的摘要。",
-      "voice": { "adapter": "gemini-dialogue", "model": "gemini-3.8-flash-tts" },
+      "voice": { "adapter": "minimax", "model": "speech-2.8-turbo" },
       "hosts": [
         {
           "name": "小雨",
-          "voiceId": "Sulafat",
+          "voiceId": "Chinese (Mandarin)_Warm_Bestie",
           "apiName": "Xiaoyu",
           "style": "自然口语的普通话，朋友间轻松聊天，温暖，不要播音腔"
         },
         {
           "name": "阿哲",
-          "voiceId": "Achird",
+          "voiceId": "Chinese (Mandarin)_Straightforward_Boy",
           "apiName": "Azhe",
           "style": "自然口语的普通话，朋友间轻松聊天，好奇亲切，不要播音腔"
         }
