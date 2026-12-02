@@ -13,7 +13,7 @@ import {
 import type { LanguageConfig } from './config.ts';
 
 /** Bump when a prompt here changes: scripts are keyed on it and the show bible's version. */
-export const PODCAST_PROMPT_VERSION = 'p1';
+export const PODCAST_PROMPT_VERSION = 'p2';
 
 export const PRODUCER_MARKER = 'podcast producer';
 export const WRITER_MARKER = 'podcast scriptwriter';
@@ -89,11 +89,6 @@ function dayFacts(context: ShowContext): string {
           `earlier episodes (a callback is allowed only to these, and only by their title): ${material.recentEpisodes.map((e) => `${e.date} "${e.title}"`).join('; ')}`,
         ]
       : ['earlier episodes: none, so no callbacks to past shows']),
-    ...(material.firstEpisode
-      ? [
-          'This is the first episode: say once, lightly, in the opening, that both hosts are AI voices and the digest is AI-written.',
-        ]
-      : []),
   ].join('\n');
 }
 
@@ -247,8 +242,7 @@ export function checkerPrompt(context: ShowContext, script: EpisodeScript): stri
     '- questions, doubts, hypotheticals and opinions that are clearly the host’s own ("I wonder whether...", "if that holds up...", "what I would measure is...");',
     '- correct general knowledge used to explain a term, with nothing added about the event;',
     '- plain paraphrase, translation, or a casual restatement that keeps the meaning;',
-    '- naming the outlet, greetings, reactions, transitions, the date, the day of the week and the number of stories;',
-    '- the hosts saying that they are AI voices and that the digest is AI-written (this is true).',
+    '- naming the outlet, greetings, reactions, transitions, the date, the day of the week and the number of stories.',
     '',
     'Return every violation with its turn number, the offending words and one sentence saying why. Return an empty list when there is none. An opinion or question is not a violation; a general-knowledge assertion dressed up as one is.',
     '',

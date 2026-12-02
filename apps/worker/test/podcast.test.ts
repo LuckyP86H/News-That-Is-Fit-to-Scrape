@@ -319,10 +319,11 @@ describe.skipIf(!hasFfmpeg)('synthesis and export (fake voice)', () => {
 });
 
 describe('hardening (PR #35 review)', () => {
-  test('Mandarin is switched off, and every episode activity refuses it', async () => {
-    const config = loadPodcastConfig();
-    expect([config.languages.en.enabled, config.languages.zh.enabled]).toEqual([true, false]);
-    const acts = createActivities(testDeps());
+  test('a switched-off language is refused by every episode activity', async () => {
+    const file = loadPodcastConfig();
+    expect([file.languages.en.enabled, file.languages.zh.enabled]).toEqual([true, true]);
+    const off = { ...file, languages: { ...file.languages, zh: { ...file.languages.zh, enabled: false } } };
+    const acts = createActivities({ ...testDeps(), podcastConfig: off });
     const ref = { editionDate: DATE, language: 'zh' as const, scriptVersion: 'v' };
     const env = () => new MockActivityEnvironment();
 

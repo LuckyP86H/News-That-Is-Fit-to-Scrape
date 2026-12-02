@@ -117,3 +117,43 @@ describe('hosts do not say what the reporting leaves out', () => {
     expect(turnProblems(text, summary).filter((p) => /leaves out/.test(p))).toEqual([]);
   });
 });
+
+describe('hosts do not announce that they are AI (2026-12-01: disclosed in the show notes and on the site)', () => {
+  const summary = 'A lab rated a new chip for local inference.';
+
+  test.each([
+    "Quick note, first episode: we're both AI voices, and this digest is AI-written.",
+    "I'm Mia, that's Leo, and we're both AI voices.",
+    'One thing up front: this is an AI-generated podcast.',
+  ])('flags "%s"', (text) => {
+    expect(turnProblems(text, summary).join('\n')).toMatch(/disclosure/);
+  });
+
+  test('flags the Chinese line from the 2026-11-30 episode', () => {
+    const script: EpisodeScript = {
+      language: 'zh',
+      date: DATE,
+      title: '测试',
+      description: '测试',
+      segments: [
+        {
+          kind: 'open',
+          title: '开场',
+          turns: [{ speaker: '小雨', kind: 'react', text: '我们俩是 AI 合成的声音，今天的内容也由 AI 整理。' }],
+        },
+      ],
+    };
+    const found = scriptProblems(script, {
+      language: 'zh',
+      date: DATE,
+      hosts: ['小雨', '阿哲'],
+      material: material(summary),
+      shape: { deepStories: 0, briefStories: 1, targetMinutes: 1 },
+    });
+    expect(found.join('\n')).toMatch(/AI 声明/);
+  });
+
+  test('talking about AI voices as a news topic is fine', () => {
+    expect(turnProblems('The lab says its AI voices now run offline on a phone.', summary)).toEqual([]);
+  });
+});
