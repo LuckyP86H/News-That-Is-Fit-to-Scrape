@@ -17,4 +17,5 @@ export * from './publish.ts';
 export * from './render.ts';
 export * from './sources.ts';
 export * from './summary.ts';
+export * from './summary-numbers.ts';
 export * from './vocabulary.ts';

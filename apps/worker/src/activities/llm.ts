@@ -10,6 +10,7 @@ import {
   type SummaryCheck,
   SummaryCheckAnswer,
   sourceMaterialProblems,
+  summaryNumberProblems,
   VocabularyCheck,
   type VocabularyItem,
   verdictFromCheck,
@@ -412,6 +413,9 @@ export function llmActivities(deps: ActivityDeps) {
       // faithful to an empty excerpt. No llm_calls row: nothing was called.
       const metaProblems = sourceMaterialProblems(summary);
       if (metaProblems.length > 0) return { ok: false, problems: metaProblems };
+      // Numbers are checked for free too (2026-12-01: "over 30" for a plain 30).
+      const numberProblems = summaryNumberProblems(summary, articlesForStory(storyId));
+      if (numberProblems.length > 0) return { ok: false, problems: numberProblems };
 
       const { object } = await generateStructured({
         db,

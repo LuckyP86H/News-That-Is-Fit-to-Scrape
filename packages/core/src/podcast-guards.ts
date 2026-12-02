@@ -104,7 +104,7 @@ const BANNED: Record<PodcastLanguage, readonly Banned[]> = {
       why: '在谈论资料本身；直接说发生了什么，或说成你自己的疑问',
     },
     {
-      pattern: /马甲|滑跪|脑抽|摆烂|下绊子|内鬼|下黑手|炸毛|招谁惹谁|吊打|硬刚|绝绝子|干翻|缺肉/,
+      pattern: /马甲|滑跪|脑抽|摆烂|下绊子|内鬼|下黑手|炸毛|招谁惹谁|吊打|硬刚|绝绝子|干翻|缺肉|刷榜|刷分|刷基准|刷爆/,
       why: '网络流行语或夸张说法，换成平常的说法',
     },
   ],
@@ -136,7 +136,7 @@ function materialTexts(material: EpisodeMaterial): string[] {
 
 /** Words before a number that make it approximate or a bound: "nearly 140", "over a million", 近 140. */
 const HEDGE_BEFORE =
-  /(?:\b(?:nearly|almost|about|around|roughly|approximately|some|over|more than|less than|fewer than|under|up to|at least|at most|close to|upwards of|just over|just under|well over)|近|将近|接近|约|大约|大概|超过|逾|不到|至少|多达)\s*$/i;
+  /(?:\b(?:nearly|almost|about|around|roughly|approximately|some|over|more than|less than|fewer than|under|up to|at least|at most|close to|upwards of|just over|just under|well over)|近|将近|接近|约|大约|大概|超过|超|逾|不到|至少|多达)\s*$/i;
 /** Words after a number that do the same: 140 左右, 140 多, "140 or so", "140-odd". */
 const HEDGE_AFTER = /^\s*(?:左右|多|余|上下|(?:[A-Za-z]+\s+)?(?:or so|-?odd|or more|plus)\b)/i;
 
@@ -145,7 +145,7 @@ const HEDGE_AFTER = /^\s*(?:左右|多|余|上下|(?:[A-Za-z]+\s+)?(?:or so|-?od
  * do not arrive in text order (digits first, then words), so each occurrence is
  * claimed once instead of scanning forward.
  */
-function hedgeAt(text: string, mention: string, taken: Set<number>): string | undefined {
+export function hedgeAt(text: string, mention: string, taken: Set<number>): string | undefined {
   let at = text.indexOf(mention);
   while (at >= 0 && taken.has(at)) at = text.indexOf(mention, at + 1);
   if (at < 0) return undefined;

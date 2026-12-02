@@ -157,3 +157,26 @@ describe('hosts do not announce that they are AI (2026-12-01: disclosed in the s
     expect(turnProblems('The lab says its AI voices now run offline on a phone.', summary)).toEqual([]);
   });
 });
+
+describe('Chinese hosts do not use loaded slang the material does not support', () => {
+  test.each(['20 个 agent 刷榜', '20 个 agent 自己刷基准', '这个模型把分数刷爆了'])(
+    'the 2026-12-02 zh backfill fault: "%s"',
+    (text) => {
+      const script: EpisodeScript = {
+        language: 'zh',
+        date: DATE,
+        title: '测试',
+        description: '测试',
+        segments: [{ kind: 'open', title: '开场', turns: [{ speaker: '小雨', kind: 'react', text }] }],
+      };
+      const found = scriptProblems(script, {
+        language: 'zh',
+        date: DATE,
+        hosts: ['小雨', '阿哲'],
+        material: material('20 个智能体跑了 350 次实验，超过最佳公开成绩。'),
+        shape: { deepStories: 0, briefStories: 1, targetMinutes: 1 },
+      });
+      expect(found.join('\n')).toMatch(/网络流行语/);
+    },
+  );
+});
