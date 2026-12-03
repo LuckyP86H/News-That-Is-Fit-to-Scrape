@@ -2,11 +2,15 @@
 // the configured chains; everything decided in code is decided here.
 import { createHash } from 'node:crypto';
 import {
+  applyScriptPatch,
   EpisodePlan,
   type EpisodeScript,
   type PodcastLanguage,
+  parseTargetedProblems,
   SCRIPT_MODEL_TIMEOUT_MS,
   ScriptDraft,
+  ScriptPatch,
+  type ScriptRepairTarget,
   ScriptVerdict,
   scriptFromDraft,
   scriptProblems,
@@ -19,7 +23,14 @@ import { type ActivityDeps, chainFor } from '../activities/deps.ts';
 import { generateStructured, type ModelChoice, thinkingOptions } from '../models.ts';
 import { loadShowBible, type PodcastConfig } from './config.ts';
 import { loadEpisodeMaterial } from './material.ts';
-import { checkerPrompt, PODCAST_PROMPT_VERSION, producerPrompt, type ShowContext, writerPrompt } from './prompts.ts';
+import {
+  checkerPrompt,
+  PODCAST_PROMPT_VERSION,
+  producerPrompt,
+  repairPrompt,
+  type ShowContext,
+  writerPrompt,
+} from './prompts.ts';
 
 /** A whole script takes a hosted model well over the usual per-attempt limit. */
 const SCRIPT_TIMEOUT_MS = SCRIPT_MODEL_TIMEOUT_MS;
@@ -129,6 +140,46 @@ export async function writeScript(
     purpose: revision ? 'episode-rewrite' : 'episode-script',
   });
   return { script: scriptFromDraft(object, context.language, context.material.date), modelName };
+}
+
+export async function repairScript(
+  deps: ActivityDeps,
+  config: PodcastConfig,
+  context: ShowContext,
+  script: EpisodeScript,
+  problems: string,
+  target: ScriptRepairTarget,
+) {
+  const { object, modelName } = await generateStructured({
+    db: deps.db,
+    chain: scriptChain(deps, config),
+    schema: ScriptPatch,
+    prompt: repairPrompt(context, script, problems, target),
+    purpose: 'episode-rewrite',
+  });
+  return { ...applyScriptPatch(script, object, target), modelName };
+}
+
+/**
+ * Revises an existing script against checker or guard findings. When every
+ * current finding names specific turns or metadata, patches only those turns
+ * so the rest of the script stays byte-for-byte unchanged; falls back to a
+ * full rewrite for whole-show problems or if the patch made no change.
+ */
+export async function reviseScript(
+  deps: ActivityDeps,
+  config: PodcastConfig,
+  context: ShowContext,
+  plan: EpisodePlan,
+  revision: { script: EpisodeScript; problems: string },
+) {
+  const turnCount = revision.script.segments.reduce((sum, s) => sum + s.turns.length, 0);
+  const target = parseTargetedProblems(revision.problems, turnCount);
+  if (target) {
+    const repaired = await repairScript(deps, config, context, revision.script, revision.problems, target);
+    if (repaired.changed) return { script: repaired.script, modelName: repaired.modelName };
+  }
+  return writeScript(deps, config, context, plan, revision);
 }
 
 /** The deterministic guards alone: free, so they run after every draft. */

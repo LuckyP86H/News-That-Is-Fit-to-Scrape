@@ -134,11 +134,21 @@ function materialTexts(material: EpisodeMaterial): string[] {
   return texts;
 }
 
-/** Words before a number that make it approximate or a bound: "nearly 140", "over a million", 近 140. */
-const HEDGE_BEFORE =
-  /(?:\b(?:nearly|almost|about|around|roughly|approximately|some|over|more than|less than|fewer than|under|up to|at least|at most|close to|upwards of|just over|just under|well over)|近|将近|接近|约|大约|大概|超过|超|逾|不到|至少|多达)\s*$/i;
-/** Words after a number that do the same: 140 左右, 140 多, "140 or so", "140-odd". */
-const HEDGE_AFTER = /^\s*(?:左右|多|余|上下|(?:[A-Za-z]+\s+)?(?:or so|-?odd|or more|plus)\b)/i;
+/** Words before a number that make it approximate or a bound: "nearly 140", "over a million", 近 140, 最高可达 2200. */
+const HEDGE_BEFORE_DIRECT =
+  /(?:\b(nearly|almost|about|around|roughly|approximately|circa|some|over|more than|less than|fewer than|under|below|beneath|above|beyond|exceeding|up to|down to|at least|at most|no more than|no less than|as many as|as much as|as low as|as high as|as few as|as little as|close to|upwards of|just over|just under|well over|well under)\s*$|\b(sub-)\s*$|(最高可达|最高可实现|最高达|最高|最多|至多|高达|可达|不超过|不高于|不大于|不少于|不低于|不小于|不到|不足|低于|少于|小于|未满|逼近|突破|超过|超|逾|高于|大于|多于|至少|起码|最低|多达|近|将近|接近|约莫|约|大约|大概|差不多)\s*$)/i;
+/** Multi-character Chinese qualifiers that may sit before a short comparison modifier: 最高可达同类模型的 5 倍, 高达其 10 倍. */
+const HEDGE_BEFORE_CLAUSE =
+  /(最高可达|最高可实现|最高达|高达|可达|超过|不超过|不高于|不大于|不少于|不低于|不小于|低于|少于|小于|高于|大于|多于|逼近|突破|将近|接近)(?:[^\d,，。；;！？!?\n]{1,10}的|其)\s*$/;
+/** Words after a number that do the same: 140 左右, 140 多, 30B 以上, 250 吨以下, "140 or so", "30B+". */
+const HEDGE_AFTER_DIRECT =
+  /^\s*(?:(左右|多|余|上下|以上|以下|以内|开外|出头)|(?:[A-Za-z]+\s+)?(or so|-?odd|or more|or less|or fewer|or higher|or lower|plus)\b|(\+)(?![0-9]))/i;
+/** Unambiguous Chinese post-qualifiers that may follow a short unit: 250 吨以下, 50 万元以上, 140 年左右. */
+const HEDGE_AFTER_WITH_UNIT =
+  /^\s*(?:[%％]|[A-Za-z/]{1,10}|[\u4e00-\u9fff]{1,3})\s*(以上|以下|以内|开外|出头|左右|上下)/;
+/** Threshold/limit nouns that preserve a source bound: "250-ton threshold", "250 吨上限". */
+const HEDGE_AFTER_THRESHOLD =
+  /^\s*(?:(?:-[A-Za-z]+|\s+[A-Za-z]+)?\s*(threshold|limit|cap|ceiling|floor)\b|[\u4e00-\u9fff]{0,2}(门槛|上限|下限|红线|限额|阈值))/i;
 
 /**
  * The qualifier around the first occurrence of `mention` not yet taken. Mentions
@@ -150,9 +160,28 @@ export function hedgeAt(text: string, mention: string, taken: Set<number>): stri
   while (at >= 0 && taken.has(at)) at = text.indexOf(mention, at + 1);
   if (at < 0) return undefined;
   taken.add(at);
-  const before = text.slice(Math.max(0, at - 24), at).match(HEDGE_BEFORE)?.[0];
-  const after = text.slice(at + mention.length, at + mention.length + 12).match(HEDGE_AFTER)?.[0];
-  return before?.trim() || after?.trim() || undefined;
+  // The digit parser consumes "多"/"余" inside Chinese scaled figures like "20 多万".
+  const embedded = /[多余]/.exec(mention)?.[0];
+  if (embedded) return embedded;
+  const beforeClause =
+    text
+      .slice(Math.max(0, at - 24), at)
+      .split(/[,，。；;！？!?\n]/)
+      .at(-1) ?? '';
+  const beforeDirect = beforeClause.match(HEDGE_BEFORE_DIRECT);
+  const before =
+    (beforeDirect?.[1] ?? beforeDirect?.[2] ?? beforeDirect?.[3]) || beforeClause.match(HEDGE_BEFORE_CLAUSE)?.[1];
+  if (before) return before.trim();
+  const tail = text.slice(at + mention.length, at + mention.length + 20);
+  const afterDirect = tail.match(HEDGE_AFTER_DIRECT);
+  const after =
+    (afterDirect?.[1] ?? afterDirect?.[2] ?? afterDirect?.[3]) ||
+    tail.match(HEDGE_AFTER_WITH_UNIT)?.[1] ||
+    (() => {
+      const m = tail.match(HEDGE_AFTER_THRESHOLD);
+      return m?.[1] ?? m?.[2];
+    })();
+  return after?.trim() || undefined;
 }
 
 /**

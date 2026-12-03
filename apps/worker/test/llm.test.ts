@@ -231,6 +231,90 @@ describe('checkSummary (Step 8 self-check)', () => {
     await env.run(acts.discardSummary, { storyId });
     expect(deps.db.select().from(schema.summaries).all()).toHaveLength(0);
   });
+
+  test('summarizeStory repairs a number-guard fault in place before checkSummary runs (2026-12-02 drops)', async () => {
+    const badNumbers = mockModel(
+      JSON.stringify({
+        ...JSON.parse(GOOD_SUMMARY),
+        summaryEn: 'Nvidia reported 84 million in quarterly revenue.',
+        summaryZh: '英伟达公布季度营收 8400 万美元。',
+      }),
+    );
+    const fixed = mockModel(
+      JSON.stringify({
+        ...JSON.parse(GOOD_SUMMARY),
+        summaryEn: 'Nvidia reported 840 million in quarterly revenue.',
+        summaryZh: '英伟达公布季度营收 8.4 亿美元。',
+      }),
+    );
+    let summarizeCalls = 0;
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) => {
+        summarizeCalls++;
+        return summarizeCalls === 1 ? badNumbers.doStream(options) : fixed.doStream(options);
+      },
+    });
+    const deps = testDeps({ model });
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const storyId = seedStory(deps);
+    deps.db.update(schema.articles).set({ excerpt: 'Nvidia said quarterly revenue reached 8.4 亿美元.' }).run();
+
+    await new MockActivityEnvironment().run(acts.summarizeStory, { storyId });
+
+    expect(summarizeCalls).toBe(2);
+    expect(deps.db.select().from(schema.summaries).all()[0]?.summaryEn).toContain('840 million');
+  });
+
+  test('checkSummary combines lingering number findings with the model check instead of skipping the model', async () => {
+    const badSummary = mockModel(
+      JSON.stringify({
+        ...JSON.parse(GOOD_SUMMARY),
+        summaryEn: 'Nvidia reported 999 million in quarterly revenue.',
+        summaryZh: '英伟达公布季度营收。',
+      }),
+    );
+    const checkFail = mockModel(
+      JSON.stringify({
+        problems: [
+          {
+            claim: 'quarterly revenue',
+            sourceSays: 'annual revenue',
+            mismatch: 'source says annual, not quarterly',
+            kind: 'contradicts',
+            isError: true,
+          },
+        ],
+      }),
+    );
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) =>
+        JSON.stringify(options.prompt).includes('fact-checker')
+          ? checkFail.doStream(options)
+          : badSummary.doStream(options),
+    });
+    const deps = testDeps({ model });
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const storyId = seedStory(deps);
+    const env = new MockActivityEnvironment();
+    await env.run(acts.summarizeStory, { storyId });
+
+    const verdict = await env.run(acts.checkSummary, { storyId });
+    expect(verdict.ok).toBe(false);
+    expect(verdict.problems).toHaveLength(2);
+    expect(verdict.problems[0]).toContain('"999 million"');
+    expect(verdict.problems[1]).toContain('"quarterly revenue"');
+    expect(
+      deps.db
+        .select()
+        .from(schema.llmCalls)
+        .all()
+        .filter((c) => c.purpose === 'check'),
+    ).toHaveLength(1);
+  });
 });
 
 test('the check prompt tells the checker to judge dates against the sources, not today', () => {

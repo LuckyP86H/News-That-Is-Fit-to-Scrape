@@ -27,7 +27,7 @@ const SMALL = 10;
  * one is not a fault. "Over" before a span of time means "during": "over four days".
  */
 const BOUND =
-  /^(?:over|more than|less than|fewer than|under|up to|at least|at most|upwards of|just over|just under|well over|超过|超|逾|不到|至少|多达|多|余|or more|plus)$/i;
+  /^(?:over|more than|less than|fewer than|under|below|beneath|above|beyond|exceeding|up to|down to|at least|at most|no more than|no less than|as many as|as much as|as low as|as high as|as few as|as little as|upwards of|just over|just under|well over|well under|sub-|最高可达|最高可实现|最高达|最高|最多|至多|高达|可达|不超过|不高于|不大于|不少于|不低于|不小于|不到|不足|低于|少于|小于|未满|超过|超|逾|高于|大于|多于|至少|起码|最低|多达|多|余|以上|以下|以内|开外|出头|or more|or less|or fewer|or higher|or lower|plus|\+)$/i;
 const DURATION_AFTER = /^\s*(?:days?|weeks?|months?|years?|hours?|minutes?|decades?)\b/i;
 
 /** Bare Chinese magnitudes the digit parser cannot read: 万星 is 10,000 stars, 百亿 is ten billion. */
@@ -126,7 +126,7 @@ export function summaryNumberProblems(
         wording.plainOnly(m.value)
       ) {
         problems.push(
-          `"${hedge} ${m.text}" adds a qualifier the sources do not have: they state ${m.text} exactly. Drop "${hedge}".`,
+          `"${hedge} ${m.text}" adds a qualifier the sources do not have for ${m.text}. Drop "${hedge}" and match the sources' wording.`,
         );
       }
     }

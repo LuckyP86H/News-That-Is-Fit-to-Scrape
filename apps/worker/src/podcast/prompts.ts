@@ -6,6 +6,7 @@ import {
   type EpisodeScript,
   type EpisodeStory,
   type PodcastLanguage,
+  type ScriptRepairTarget,
   type ShowShape,
   storyDepth,
   UNITS_PER_MINUTE,
@@ -17,6 +18,7 @@ export const PODCAST_PROMPT_VERSION = 'p2';
 
 export const PRODUCER_MARKER = 'podcast producer';
 export const WRITER_MARKER = 'podcast scriptwriter';
+export const REPAIR_MARKER = 'podcast script editor';
 export const CHECKER_MARKER = 'podcast script checker';
 
 export interface ShowContext {
@@ -221,6 +223,108 @@ export function writerPrompt(
       JSON.stringify(revision.script),
     );
   }
+  return lines.join('\n');
+}
+
+/**
+ * Surgical turn-level repair prompt: shows only the flagged turns (with brief
+ * surrounding context) and asks for a `ScriptPatch` covering only those turns
+ * (and metadata when Turn 0 was flagged). Unflagged turns are untouched by code.
+ */
+export function repairPrompt(
+  context: ShowContext,
+  script: EpisodeScript,
+  problems: string,
+  target: ScriptRepairTarget,
+): string {
+  const { show, material, language } = context;
+  const [a, b] = show.hosts;
+  const flagged = new Set(target.turns);
+  const flat: {
+    n: number;
+    segmentIndex: number;
+    segmentKind: string;
+    segmentTitle: string;
+    storyId?: number;
+    speaker: string;
+    kind: string;
+    text: string;
+  }[] = [];
+  let n = 0;
+  script.segments.forEach((segment, segmentIndex) => {
+    for (const turn of segment.turns) {
+      n++;
+      flat.push({
+        n,
+        segmentIndex,
+        segmentKind: segment.kind,
+        segmentTitle: segment.title,
+        storyId: turn.storyId ?? segment.storyId,
+        speaker: turn.speaker,
+        kind: turn.kind,
+        text: turn.text,
+      });
+    }
+  });
+
+  // Show ±2 turns of read-only context around each flagged turn, merged in order.
+  const shown = new Set<number>();
+  for (const t of target.turns) {
+    for (let k = Math.max(1, t - 2); k <= Math.min(flat.length, t + 2); k++) shown.add(k);
+  }
+  const excerpts: string[] = [];
+  let lastShown = 0;
+  let lastSeg = -1;
+  for (const item of flat) {
+    if (!shown.has(item.n)) continue;
+    if (lastShown > 0 && item.n > lastShown + 1) excerpts.push('...');
+    if (item.segmentIndex !== lastSeg) {
+      excerpts.push(
+        `-- segment ${item.segmentIndex}: ${item.segmentKind}${item.storyId ? ` (story ${item.storyId})` : ''}, chapter title: ${item.segmentTitle}`,
+      );
+      lastSeg = item.segmentIndex;
+    }
+    const tag = flagged.has(item.n) ? '[FIX]' : '[context]';
+    excerpts.push(
+      `${tag} ${item.n}. [${item.kind}${item.storyId ? ` story ${item.storyId}` : ''}] ${item.speaker}: ${item.text}`,
+    );
+    lastShown = item.n;
+  }
+
+  const mentioned = new Set(script.segments.flatMap((s) => [s.storyId, ...s.turns.map((t) => t.storyId)]));
+  const lines = [
+    `Role: ${REPAIR_MARKER}. Fix only the flagged lines of this ${language === 'en' ? 'English' : 'Mandarin Chinese'} podcast script between ${a.name} and ${b.name}.`,
+    'Every other turn stays byte-for-byte unchanged, so your replacements must fit naturally with the surrounding [context] lines.',
+    '',
+    'Rules:',
+    '- Return replacements ONLY for the turns marked [FIX] (and title, description or segmentTitles only if Turn 0 / title / description / chapter title was flagged).',
+    '- Fix each flagged line by stating only facts explicitly in the material below, turning an unsupported assertion into an honest host question or hedged opinion, or setting text to "" to delete an unnecessary offending aside/reaction.',
+    '- Never replace a flagged claim with a new unstated fact, comparison, cause or number, and never bring back anything rejected earlier.',
+    '- Keep the natural spoken style and language of the show.',
+    '',
+    'Problems to fix:',
+    problems,
+  ];
+  if (target.allowMeta) {
+    lines.push(
+      '',
+      'Current titles and description (Turn 0):',
+      `Episode title: ${script.title}`,
+      `Episode description: ${script.description}`,
+      ...script.segments.map((s, i) => `Segment ${i} (${s.kind}) title: ${s.title}`),
+    );
+  }
+  if (excerpts.length > 0) {
+    lines.push('', 'Flagged turns with surrounding context:', ...excerpts);
+  }
+  lines.push(
+    '',
+    `Date: ${material.date} (${spokenDate(material.date, language)}).`,
+    ...material.words.map((w) => `Checked vocabulary card: ${w.term}: ${w.definitionEn} / ${w.glossZh}`),
+    '',
+    'Material:',
+    ...material.stories.filter((s) => mentioned.has(s.storyId)).map((s) => storyBlock(s, language)),
+  );
   return lines.join('\n');
 }
 

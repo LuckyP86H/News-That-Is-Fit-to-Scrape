@@ -15,6 +15,7 @@ import { schema } from '@newsroom/core/db';
 import { ApplicationFailure } from '@temporalio/activity';
 import { MockActivityEnvironment, TestWorkflowEnvironment } from '@temporalio/testing';
 import { Worker } from '@temporalio/worker';
+import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { createActivities } from '../src/activities/index.ts';
 import { chunkTurns, quotaRetryDelayMs, splitText } from '../src/activities/podcast.ts';
@@ -24,12 +25,13 @@ import { applyLexicon, loadPodcastConfig } from '../src/podcast/config.ts';
 import { buildPodcastFeed, type FeedEpisode } from '../src/podcast/feed.ts';
 import { resolveFfmpeg } from '../src/podcast/ffmpeg.ts';
 import { loadEpisodeMaterial } from '../src/podcast/material.ts';
-import { scriptVersionFor, showContext } from '../src/podcast/script.ts';
+import { REPAIR_MARKER, WRITER_MARKER } from '../src/podcast/prompts.ts';
+import { reviseScript, scriptVersionFor, showContext } from '../src/podcast/script.ts';
 import { fakeVoice } from '../src/voice/fake.ts';
 import { lineByLineVoice } from '../src/voice/line-by-line.ts';
 import type { DialogueVoice } from '../src/voice/port.ts';
 import { dailyEditionWorkflow, episodeWorkflow } from '../src/workflows/index.ts';
-import { aiSdkTestPlugin, NOW, recordingExportUploader, testDeps } from './helpers.ts';
+import { aiSdkTestPlugin, mockModel, NOW, recordingExportUploader, testDeps } from './helpers.ts';
 
 const WORKFLOWS_PATH = fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url));
 const DATE = '2026-11-22';
@@ -608,4 +610,73 @@ describe('Mandarin guards', () => {
       expect(problemsFor(text)).toEqual([]);
     },
   );
+});
+
+describe('reviseScript surgical repair', () => {
+  const plan = {
+    coldOpen: 'Hook',
+    deep: [],
+    brief: [],
+    thread: '',
+    callbacks: '',
+    closing: { strategy: 'takeaway' as const, recap: 'Recap', idea: 'Idea' },
+  };
+
+  test('patches only flagged turns via REPAIR_MARKER and falls back to WRITER_MARKER on whole-show findings', async () => {
+    const prompts: string[] = [];
+    const patchReply = mockModel(
+      JSON.stringify({ segmentTitles: [], turns: [{ turn: 3, text: 'Fixed turn three.' }] }),
+    );
+    const fullReply = mockModel(
+      JSON.stringify({
+        title: 'Rewritten',
+        description: 'Rewritten description.',
+        segments: [
+          { kind: 'open', title: 'Open', turns: [{ speaker: 'Mia', kind: 'greeting', text: 'Full rewrite open.' }] },
+          {
+            kind: 'close',
+            title: 'Close',
+            turns: [
+              { speaker: 'Leo', kind: 'reflect', text: 'Full rewrite recap.' },
+              { speaker: 'Mia', kind: 'signoff', text: 'Bye.' },
+            ],
+          },
+        ],
+      }),
+    );
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) => {
+        const prompt = JSON.stringify(options.prompt);
+        prompts.push(prompt);
+        return prompt.includes(REPAIR_MARKER) ? patchReply.doStream(options) : fullReply.doStream(options);
+      },
+    });
+    const deps = testDeps({ model });
+    const config = loadPodcastConfig();
+    const { script } = seedScript(deps);
+    const context = showContext(deps.db, config, DATE, 'en');
+    const env = new MockActivityEnvironment();
+
+    const patched = await env.run(() =>
+      reviseScript(deps, config, context, plan, {
+        script,
+        problems: '- Turn 3: "the odd part" — unsupported claim.',
+      }),
+    );
+    expect(prompts[0]).toContain(REPAIR_MARKER);
+    expect(patched.script.segments[1]?.turns[0]?.text).toBe('Fixed turn three.');
+    // Untouched turns stay identical.
+    expect(patched.script.segments[0]?.turns).toEqual(script.segments[0]?.turns);
+    expect(patched.script.segments[2]?.turns).toEqual(script.segments[2]?.turns);
+
+    const rewritten = await env.run(() =>
+      reviseScript(deps, config, context, plan, {
+        script,
+        problems: '- The show runs about 2.0 minutes; aim for 9 minutes.',
+      }),
+    );
+    expect(prompts[1]).toContain(WRITER_MARKER);
+    expect(rewritten.script.title).toBe('Rewritten');
+  });
 });

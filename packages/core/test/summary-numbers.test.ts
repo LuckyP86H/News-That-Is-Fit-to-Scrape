@@ -93,4 +93,60 @@ describe('numbers in a summary match the sources', () => {
       [],
     );
   });
+
+  test('Chinese upper/lower bounds and post-qualifiers are recognized (2026-12-02 drops)', () => {
+    // 最高可达 + plain lead mention (story 100 shape): "up to 2,200" is faithful.
+    expect(
+      summaryNumberProblems(
+        summary('Inference speed reaches up to 2,200 tokens/s.', '推理速度最高可达 2200 Token/s。'),
+        source('2200 Token/s。新模型推理速度最高可达 2200 Token/s。'),
+      ),
+    ).toEqual([]);
+    // 最高可达同类模型的 5 倍 / 最高可实现 5 倍 (story 105 shape): "up to 5x" is faithful.
+    expect(
+      summaryNumberProblems(
+        summary('Throughput is up to 5 times higher than peers.', '吞吐量最高可达同类模型的 5 倍。'),
+        source('Super 版本的 Token 吞吐量最高可达同类模型的 5 倍，基准测试中最高可实现 5 倍吞吐量。'),
+      ),
+    ).toEqual([]);
+    // 30B以上 (story 101 shape): "over 30B" and "超 30B" are faithful.
+    expect(
+      summaryNumberProblems(
+        summary('A 3B model beat models with over 30B parameters.', '3B 模型超越多款超 30B 模型。'),
+        source('以 3B 参数规模超越多款 30B 以上国际大模型。'),
+      ),
+    ).toEqual([]);
+    // "less than 250 tons" matched by Chinese lower-bound phrases and threshold wording (story 115 shape).
+    const limitSource = source('Rules are lighter for projects that emit less than 250 tons of pollutants.');
+    for (const zh of [
+      '排放低于 250 吨的项目适用较宽松规则。',
+      '排放少于 250 吨的项目适用较宽松规则。',
+      '排放不足 250 吨的项目适用较宽松规则。',
+      '排放 250 吨以下的项目适用较宽松规则。',
+      '排放 250 吨以内的项目适用较宽松规则。',
+      '项目试图规避 250 吨上限。',
+    ]) {
+      expect(
+        summaryNumberProblems(summary('Projects under the 250-ton threshold face lighter rules.', zh), limitSource),
+        zh,
+      ).toEqual([]);
+    }
+    // Embedded 多/余 inside Chinese scaled figures ("20 多万") counts as hedged.
+    expect(
+      summaryNumberProblems(summary('Over 200,000 units shipped.', '出货超 20 万台。'), source('出货 20 多万台。')),
+    ).toEqual([]);
+    // English "sub-" matches Chinese "以下" ("sub-1T" for "1T 以下").
+    expect(
+      summaryNumberProblems(
+        summary('Ranks first among sub-1T models.', '1T 以下模型排名第一。'),
+        source('1T 以下全球第一！'),
+      ),
+    ).toEqual([]);
+  });
+
+  test('added-qualifier feedback never tells the writer the source states the figure "exactly"', () => {
+    const found = summaryNumberProblems(summary('Over 30 teams entered the contest.'), source('共有 30 支队伍参赛。'));
+    expect(found).toHaveLength(1);
+    expect(found[0]).not.toMatch(/\bexactly\b/i);
+  });
 });

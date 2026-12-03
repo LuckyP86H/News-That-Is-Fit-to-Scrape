@@ -86,7 +86,7 @@ export function buildPrompt(articles: ArticleExcerpt[], audience: string, feedba
   if (feedback) {
     parts.push(
       '',
-      'A fact-check of your previous version found these problems. Write a corrected version that fixes every one, still using only facts stated in the sources:',
+      'A fact-check of your previous version found these problems. Write a corrected version that fixes every one, still using only facts stated in the sources (do not add negative claims or speculation from the checker notes):',
       feedback,
     );
   }
@@ -124,7 +124,7 @@ export function buildCheckPrompt(
     '- a cause or result the sources do not state, presented as fact;',
     '- the English and Chinese versions saying different things.',
     '',
-    'These are NOT problems: paraphrase, translation, condensing, an obvious equivalent ("halt" for "pause"), a close translation of a name or term ("Embodied AI" for 具身智能), leaving details out (naming some items of a list, not all), or wording and style.',
+    'These are NOT problems: paraphrase, translation, condensing, an obvious equivalent ("halt" for "pause"), a close translation of a name or term ("Embodied AI" for 具身智能), leaving details out (omitting a count, a name, or some items of a list), or wording and style.',
     "Each source's title is part of that source: a fact stated only in a title is stated by the sources.",
     'Judge only against the sources, never against your own knowledge: a product, model, version or event the sources name exists for this check, however unfamiliar it is to you.',
     "Judge dates only against the sources. Do not compare them with today's date or with what you believe has happened yet: a date that seems to be in the future is correct if the sources state it. The tense and certainty around a date must still match the sources: a plan to ship on a date is not a release on it.",
@@ -268,16 +268,33 @@ export function llmActivities(deps: ActivityDeps) {
       if (done) return { storyId, skipped: true };
 
       const articles = articlesForStory(storyId);
-      const { object, modelName } = await generateStructured({
-        db,
-        chain: chainFor(deps, 'writer'),
-        schema: StorySummary,
-        prompt: buildPrompt(articles, readFileSync(AUDIENCE_PATH, 'utf8'), feedback),
-        purpose: 'summarize',
-        storyId,
-      });
-      const limited = isTitleOnly(articles) ? limitToTitle(object) : object;
-      const summary = withNamesRestored({ ...limited, vocabulary: limited.vocabulary.slice(0, MAX_VOCABULARY_CARDS) });
+      const audience = readFileSync(AUDIENCE_PATH, 'utf8');
+      const draft = async (notes?: string) => {
+        const { object, modelName } = await generateStructured({
+          db,
+          chain: chainFor(deps, 'writer'),
+          schema: StorySummary,
+          prompt: buildPrompt(articles, audience, notes),
+          purpose: 'summarize',
+          storyId,
+        });
+        const limited = isTitleOnly(articles) ? limitToTitle(object) : object;
+        return {
+          summary: withNamesRestored({ ...limited, vocabulary: limited.vocabulary.slice(0, MAX_VOCABULARY_CARDS) }),
+          modelName,
+        };
+      };
+      let { summary, modelName } = await draft(feedback);
+      // Repair deterministic number faults inside summarizeStory so they do not
+      // consume storyWorkflow's single rewrite before the model check runs.
+      const numberProblems = summaryNumberProblems(summary, articles);
+      if (numberProblems.length > 0) {
+        const repairFeedback = [
+          ...numberProblems.map((p) => `- ${p}`),
+          ...(feedback ? ['', 'Keep these fixes from the earlier check too:', feedback] : []),
+        ].join('\n');
+        ({ summary, modelName } = await draft(repairFeedback));
+      }
       db.insert(schema.summaries)
         .values({ storyId, promptVersion, model: modelName, ...summary })
         .onConflictDoNothing()
@@ -413,20 +430,25 @@ export function llmActivities(deps: ActivityDeps) {
       // faithful to an empty excerpt. No llm_calls row: nothing was called.
       const metaProblems = sourceMaterialProblems(summary);
       if (metaProblems.length > 0) return { ok: false, problems: metaProblems };
-      // Numbers are checked for free too (2026-12-01: "over 30" for a plain 30).
-      const numberProblems = summaryNumberProblems(summary, articlesForStory(storyId));
-      if (numberProblems.length > 0) return { ok: false, problems: numberProblems };
+      const articles = articlesForStory(storyId);
+      // Run both the free number check and the model check together so any
+      // workflow rewrite receives every finding at once instead of spending its
+      // only retry before the model checker has seen the summary.
+      const numberProblems = summaryNumberProblems(summary, articles);
 
       const { object } = await generateStructured({
         db,
         chain: chainFor(deps, 'checker'),
         schema: SummaryCheckAnswer,
-        prompt: buildCheckPrompt(articlesForStory(storyId), summary),
+        prompt: buildCheckPrompt(articles, summary),
         purpose: 'check',
         storyId,
         temperature: 0,
       });
-      return verdictFromCheck(object, Object.values(summary).join('\n'));
+      const verdict = verdictFromCheck(object, Object.values(summary).join('\n'));
+      if (numberProblems.length === 0) return verdict;
+      const problems = [...numberProblems, ...verdict.problems];
+      return verdict.ignored ? { ok: false, problems, ignored: verdict.ignored } : { ok: false, problems };
     },
 
     /**
