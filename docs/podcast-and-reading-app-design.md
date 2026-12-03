@@ -184,13 +184,13 @@ This replaces the phase plan's rule that the script invents nothing. Every turn 
 - No claims about what a source didn't say ("no answer yet").
 
 **Deterministic guards** (cheap, in code, run before the model check):
-- Every number in any turn, written as digits or as words, must appear in one of that day's stories, or be episode metadata from the edition record (the date, the story count).
+- Every number in any turn, written as digits or as words, must match a numeric value in one of that day's stories, or be episode metadata from the edition record (the date, the story count). Code checks *numeric value existence* only — natural-language qualifiers ("over", "nearly", "about", "超过", "近") are not regex-enumerated; instead, code extracts each claimed number alongside its source clause so the model checker judges qualifier accuracy semantically.
 - The Proposal 1 `sourceMaterialProblems` phrases are rejected.
 - Banned phrases, turn length, and the total length of the episode are checked.
 
 **Failure policy:**
-- A failed script is rewritten once, with the problems as feedback.
-- If it fails again, that language has **no episode that day**: the edition and the other language's episode are unaffected, and the console shows why.
+- A failed script is repaired with the problems as feedback (up to two revisions). When all findings point to specific turns, a surgical turn-level repair edits only those turns while code keeps untouched turns byte-for-byte identical; whole-show findings or incomplete patches fall back to a full rewrite.
+- If it still fails, that language has **no episode that day**: the edition and the other language's episode are unaffected, and the console shows why.
 - There's no robotic fallback, as you asked.
 
 **Found while writing this design** *(verified)*: on 2026-11-27 the local model's vocabulary card defined ClickBench as a benchmark "for generating click-worthy headlines". It's actually a database benchmark. The Step 8 self-check covers headlines and summaries, but not vocabulary.
@@ -298,7 +298,48 @@ prices:   # USD per unit, used by the budget guard; free tier = 0
   - Cost: $0 on the free tier, and well under $1 a month paid *(estimate)*.
 - **Input:** the day's stored stories, the show bible for that language, the lexicon, the transition library, and up to two recent episode topics for grounded callbacks ("we covered this on Tuesday", only when the database says so).
 - **Output:** a typed JSON script `{ language, turns: [{ speaker, kind, text, storyId?, style? }] }`, stored in SQLite and keyed on (date, language, script version).
-- **Checker:** the deterministic guards from Section 4.4, then a strict model check that receives each turn together with its sources. The checker model is configurable; the default is the same Flash model with the fact-checker prompt.
+- **Checker:** the deterministic guards from Section 4.4, then a strict model check that receives each turn together with its sources and a side-by-side list of every claimed number paired with its matching source clause. The daily summary pipeline uses the same split between deterministic code rules and semantic model verification (with a conditional per-number check schema for the lightweight local model).
+
+```mermaid
+flowchart TD
+    subgraph Core["Shared Pure Rules (Deterministic Code)"]
+        direction LR
+        ValGate["Numeric Value Checker - catches invented numbers & math"]
+        Aligner["Number Context Aligner - pairs claim & source snippets"]
+        Patcher["Surgical Script Patcher - locks untouched turns byte-for-byte"]
+    end
+
+    subgraph News["Daily News Summary Agent (Local Model)"]
+        SW["Summary Writer - writes & auto-fixes numeric faults"]
+        SC["Summary Fact-Checker - judges general facts & qualifier meaning"]
+    end
+
+    subgraph Podcast["Podcast Script Agent (Hosted Model)"]
+        PW["Script Writer & Repairer - drafts show or patches flagged turns"]
+        PC["Script Fact-Checker - flags turn-level or whole-show issues"]
+    end
+
+    SW -- "1. Checks numeric values" --> ValGate
+    SC -- "2. Gets paired number snippets" --> Aligner
+    PW -- "3. Merges targeted turn edits" --> Patcher
+    PC -- "4. Gets value faults & paired snippets" --> ValGate
+    PC --> Aligner
+```
+
+```mermaid
+flowchart TD
+    Start["Checker flags script problems"] --> CheckScope{"All issues tied to specific turns?"}
+
+    CheckScope -- "No (Whole-show issue)" --> FullRewrite["Full Rewrite - regenerate whole script"]
+    CheckScope -- "Yes (Turn-scoped issues)" --> Surgical["Surgical Turn Repair - edit flagged turns only"]
+
+    Surgical --> Apply["Pure Code Patcher - lock untouched turns byte-for-byte"]
+    Apply --> PatchOK{"Valid & complete patch applied?"}
+
+    PatchOK -- "No (Empty, partial, or bad JSON)" --> FullRewrite
+    PatchOK -- "Yes" --> Guards["Run Deterministic Guards & Save"]
+    FullRewrite --> Guards
+```
 
 ### 5.4 Budget, cache, resume
 
