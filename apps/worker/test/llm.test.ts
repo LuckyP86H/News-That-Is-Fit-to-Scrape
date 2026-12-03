@@ -403,20 +403,61 @@ describe('checkSummary (Step 8 self-check)', () => {
     expect(verdict.problems).toHaveLength(1);
     expect(verdict.problems[0]).toContain('"999 million"');
   });
+
+  test('checkSummary fails on a numberChecks qualifier mismatch returned by the model', async () => {
+    const summaryWithBound = mockModel(
+      JSON.stringify({
+        ...JSON.parse(GOOD_SUMMARY),
+        summaryEn: 'Over 30 teams entered the robotics contest.',
+        summaryZh: '超 30 支队伍参加了机器人比赛。',
+      }),
+    );
+    const checkReply = mockModel(
+      JSON.stringify({
+        problems: [],
+        numberChecks: [{ number: '30', summaryQualifier: 'Over', sourceQualifier: 'none', verdict: 'added-bound' }],
+      }),
+    );
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) =>
+        JSON.stringify(options.prompt).includes('fact-checker')
+          ? checkReply.doStream(options)
+          : summaryWithBound.doStream(options),
+    });
+    const deps = testDeps({ model });
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const storyId = seedStory(deps);
+    deps.db.update(schema.articles).set({ excerpt: '共有 30 支队伍参赛。' }).run();
+    const env = new MockActivityEnvironment();
+    await env.run(acts.summarizeStory, { storyId });
+
+    const verdict = await env.run(acts.checkSummary, { storyId });
+    expect(verdict.ok).toBe(false);
+    expect(verdict.problems).toHaveLength(1);
+    expect(verdict.problems[0]).toContain('Number "30": summary adds qualifier "Over"');
+  });
 });
 
-test('the check prompt tells the checker to judge dates against the sources, not today', () => {
-  const prompt = buildCheckPrompt([{ title: 'T', excerpt: 'On 25 November 2026 the lab shipped it.', source: 'S' }], {
-    headlineEn: 'H',
-    summaryEn: 'On 25 November 2026 the lab shipped it.',
-    whyEn: '',
-    headlineZh: 'H',
-    summaryZh: 'S',
-    whyZh: '',
-  });
+test('the check prompt tells the checker to judge dates against the sources and pairs numbers side by side', () => {
+  const prompt = buildCheckPrompt(
+    [{ title: 'T', excerpt: 'On 25 November 2026 the lab hit up to 2,200 tokens/s.', source: 'S' }],
+    {
+      headlineEn: 'H',
+      summaryEn: 'On 25 November 2026 the lab reached up to 2,200 tokens/s.',
+      whyEn: '',
+      headlineZh: 'H',
+      summaryZh: '该实验室推理速度最高可达 2200 Token/s。',
+      whyZh: '',
+    },
+  );
   expect(prompt).toContain('Judge dates only against the sources');
   expect(prompt).toContain('a date that seems to be in the future is correct if the sources state it');
   expect(prompt).toContain('leaving details out (omitting a count, a name, or some items of a list)');
+  expect(prompt).toContain('Numbers to verify');
+  expect(prompt).toContain('2,200');
+  expect(prompt).toContain('最高可达 2200 Token/s');
 });
 
 test('the rewrite prompt tells the writer not to echo checker speculation as negative claims', () => {

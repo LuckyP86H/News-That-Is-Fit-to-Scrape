@@ -6,6 +6,7 @@ import {
   type EpisodePlan,
   type EpisodeScript,
   type EpisodeStory,
+  numberContextLines,
   type PodcastLanguage,
   type ScriptRepairTarget,
   type ShowShape,
@@ -343,6 +344,29 @@ export function checkerPrompt(context: ShowContext, script: EpisodeScript): stri
     }),
   ]);
   const mentioned = new Set(script.segments.flatMap((s) => [s.storyId, ...s.turns.map((t) => t.storyId)]));
+  const mentionedStories = material.stories.filter((s) => mentioned.has(s.storyId));
+  const scriptClaims: { label: string; text: string }[] = [
+    { label: 'Turn 0 (title)', text: script.title },
+    { label: 'Turn 0 (description)', text: script.description },
+  ];
+  let turnIndex = 0;
+  for (const segment of script.segments) {
+    scriptClaims.push({ label: 'Turn 0 (chapter)', text: segment.title });
+    for (const t of segment.turns) {
+      turnIndex++;
+      scriptClaims.push({ label: `Turn ${turnIndex}`, text: t.text });
+    }
+  }
+  const sourceTexts = mentionedStories.flatMap((s) => [
+    s.headlineEn,
+    s.summaryEn,
+    s.whyEn,
+    s.headlineZh,
+    s.summaryZh,
+    s.whyZh,
+    ...s.sources.flatMap((src) => [src.title, src.excerpt]),
+  ]);
+  const numberContexts = numberContextLines(scriptClaims, sourceTexts);
   return [
     `Role: ${CHECKER_MARKER}. You verify a ${language === 'en' ? 'English' : 'Mandarin'} two-host news podcast script against the only material it was allowed to use. Be strict about facts and fair about conversation.`,
     '',
@@ -357,7 +381,7 @@ export function checkerPrompt(context: ShowContext, script: EpisodeScript): stri
     'Report a violation when a turn:',
     '- states or implies anything about an event, company, product or person that the material does not state (a new number, name, date, cause, motive, outcome, quote, comparison or capability), in any kind of turn, including reactions and questions that assume it;',
     '- gets a stated fact wrong, swaps who did what, or makes it stronger than the material ("may" becoming "will", one benchmark becoming "all benchmarks");',
-    '- does arithmetic on the numbers or rounds them;',
+    '- does arithmetic on the numbers or rounds them, or changes a number’s qualifier, bound or direction (dropping "nearly" / "over" / "up to", adding a bound the material lacks, or reversing direction);',
     '- links two stated facts with a cause or purpose the material does not state (because, in order to, so that, 因为, 为了, 配合): "happens as" or "时间上赶上" is not "because";',
     '- offers a comparison point the material does not have ("normally you would get only...", "平时能提升…就不错了");',
     '- in an "explain" turn, adds anything about this particular event, gives a general definition that is wrong, or guesses what a named thing is from its name;',
@@ -380,11 +404,18 @@ export function checkerPrompt(context: ShowContext, script: EpisodeScript): stri
     ...material.words.map((w) => `Checked vocabulary card: ${w.term}: ${w.definitionEn} / ${w.glossZh}`),
     '',
     'Material:',
-    ...material.stories.filter((s) => mentioned.has(s.storyId)).map((s) => storyBlock(s, language)),
+    ...mentionedStories.map((s) => storyBlock(s, language)),
     '',
     'Script:',
     `Episode title: ${script.title}`,
     `Episode description: ${script.description}`,
     ...turns,
+    ...(numberContexts.length > 0
+      ? [
+          '',
+          'Numbers to verify side by side (check whether each spoken number keeps the same qualifier, bound and direction as the material; report a violation on its turn only if it adds, drops or reverses one):',
+          ...numberContexts,
+        ]
+      : []),
   ].join('\n');
 }

@@ -153,4 +153,24 @@ describe('verdictFromCheck', () => {
   test('an empty answer is a pass with nothing set aside', () => {
     expect(verdictFromCheck({ problems: [] }, summary)).toEqual({ ok: true, problems: [] });
   });
+
+  test('failing numberChecks entries fail the summary and deduplicate overlapping problems', () => {
+    const verdict = verdictFromCheck(
+      {
+        numberChecks: [
+          { number: '43%', summaryQualifier: 'about', sourceQualifier: 'about', verdict: 'match' },
+          { number: '30', summaryQualifier: 'over', sourceQualifier: 'none', verdict: 'added-bound' },
+        ],
+        problems: [
+          problem('Over 30 teams', '30 teams', true, 'adds over'),
+          problem('Northwind World 2026', 'not named', true, 'event not stated'),
+        ],
+      },
+      `${summary}\nOver 30 teams entered.`,
+    );
+    expect(verdict.ok).toBe(false);
+    expect(verdict.problems).toHaveLength(2);
+    expect(verdict.problems[0]).toContain('Number "30": summary adds qualifier "over"');
+    expect(verdict.problems[1]).toContain('"Northwind World 2026"');
+  });
 });

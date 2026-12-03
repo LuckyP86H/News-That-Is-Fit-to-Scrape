@@ -9,7 +9,9 @@ import {
   StorySummary,
   type SummaryCheck,
   SummaryCheckAnswer,
+  SummaryCheckAnswerWithNumbers,
   sourceMaterialProblems,
+  summaryNumberContexts,
   summaryNumberProblems,
   VocabularyCheck,
   type VocabularyItem,
@@ -114,6 +116,7 @@ export function buildCheckPrompt(
     whyZh: string;
   },
 ): string {
+  const numberContexts = summaryNumberContexts(summary, articles);
   return [
     'You are a careful fact-checker verifying a news summary against its sources. The sources may be in English or Chinese.',
     '',
@@ -149,6 +152,17 @@ export function buildCheckPrompt(
     `Headline (ZH): ${summary.headlineZh}`,
     `Summary (ZH): ${summary.summaryZh}`,
     `Why (ZH): ${summary.whyZh || '(none)'}`,
+    ...(numberContexts.length > 0
+      ? [
+          '',
+          'Numbers to verify — you MUST include one entry in `numberChecks` for EVERY number listed below (do not leave `numberChecks` empty), judging `verdict` by meaning across languages:',
+          '- "match": same meaning/direction in either language ("up to 2,200" / "peaks at 2,200" / "封顶 2200" == "最高可达 2200"; "over 30B" / "超 30B" == "30B以上"; "below 250" / "低于 250" / "250-ton threshold" == "less than 250"; "sub-1T" == "1T以下"; "4.1% or less" matches a range topping out at 4.1%; "about 40%" softening exact "40%" is also "match"; a figure stated both plainly and with a qualifier in the sources allows either).',
+          '- "added-bound": summary adds a strict bound (over/more than/under/less than/up to/at least/超/以上/以下) to a figure the sources state ONLY plainly.',
+          '- "dropped-qualifier": sources state a figure ONLY with a bound or approximation ("nearly 140", "less than 250") and summary states it plainly.',
+          '- "reversed-bound": bound points the opposite way ("under 30" for "more than 30").',
+          ...numberContexts,
+        ]
+      : []),
   ].join('\n');
 }
 
@@ -439,12 +453,13 @@ export function llmActivities(deps: ActivityDeps) {
       const metaProblems = sourceMaterialProblems(summary);
       if (metaProblems.length > 0) return { ok: false, problems: [...metaProblems, ...numberProblems] };
 
+      const hasPairedNumbers = summaryNumberContexts(summary, articles).length > 0;
       let verdict: ReturnType<typeof verdictFromCheck>;
       try {
         const { object } = await generateStructured({
           db,
           chain: chainFor(deps, 'checker'),
-          schema: SummaryCheckAnswer,
+          schema: hasPairedNumbers ? SummaryCheckAnswerWithNumbers : SummaryCheckAnswer,
           prompt: buildCheckPrompt(articles, summary),
           purpose: 'check',
           storyId,

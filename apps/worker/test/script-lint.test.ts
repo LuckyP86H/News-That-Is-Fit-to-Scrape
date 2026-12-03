@@ -4,10 +4,9 @@
 // and hosts saying what a report does not tell them.
 import {
   applyScriptPatch,
-  droppedQualifiers,
   type EpisodeMaterial,
   type EpisodeScript,
-  hedgedOnlyNumbers,
+  numberContextLines,
   parseTargetedProblems,
   repeatedRejections,
   scriptProblems,
@@ -53,62 +52,24 @@ function turnProblems(text: string, summary: string): string[] {
   }).filter((p) => p.startsWith('Turn 1'));
 }
 
-describe('numbers keep the qualifier the material gives them', () => {
+describe('numbers are paired with their material context for the checker', () => {
   const summary = 'A problem that stood for nearly 140 years was solved this week.';
 
-  test('the 2026-11-27 fault: "nearly 140 years" said as "a hundred and forty years"', () => {
-    const found = turnProblems('A hundred and forty years, and it finally falls.', summary);
-    expect(found.join('\n')).toMatch(/drops the qualifier.*nearly 140/);
+  test('side-by-side number contexts surface spoken numbers next to material wording without qualifier regexes', () => {
+    const lines = numberContextLines(
+      [{ label: 'Turn 1', text: 'A hundred and forty years, and it finally falls.' }],
+      [summary],
+    );
+    const block = lines.join('\n');
+    expect(block).toContain('Turn 1: "A hundred and forty years, and it finally falls."');
+    expect(block).toContain('Sources: "A problem that stood for nearly 140 years was solved this week."');
   });
 
-  test('the same number with a qualifier passes, before or after it', () => {
-    for (const text of [
-      'Nearly a hundred and forty years, and it finally falls.',
-      'Almost a hundred and forty years, and it finally falls.',
-      'About 140 years, and it finally falls.',
-      'A hundred and forty years or so, and it finally falls.',
-    ]) {
-      expect(turnProblems(text, summary), text).toEqual([]);
-    }
-  });
-
-  test('a number the material also states plainly needs no qualifier', () => {
-    const plainToo = `${summary} The proof is 140 pages long.`;
-    expect(turnProblems('A hundred and forty pages of proof.', plainToo)).toEqual([]);
-  });
-
-  test('the same figure twice in one text is judged at each place it appears', () => {
-    // Digits are read before words, so position must not be assumed from order.
-    expect([...hedgedOnlyNumbers(['Nearly 140 years on, the 140-page proof stands.']).keys()]).toEqual([]);
-    expect(
-      droppedQualifiers(
-        'Nearly 140 years, a hundred and forty of them wasted.',
-        hedgedOnlyNumbers(['nearly 140 years']),
-      ),
-    ).toHaveLength(1);
-  });
-
-  test('a shorter figure is not claimed inside a longer one that contains it', () => {
-    // "5" must not be judged at the "5" inside "15", nor 五 inside 十五.
-    expect([...hedgedOnlyNumbers(['It is 15 times faster, over 5 times the baseline.']).keys()]).toEqual([5]);
-    expect([...hedgedOnlyNumbers(['十五倍的提升，超过五倍的基线。']).keys()]).toEqual([5]);
-  });
-
-  test('hedge forms stay recognized: units, thresholds, clause 其, plus, and 最近 is not 近', () => {
-    expect([...hedgedOnlyNumbers(['50 万元以上。']).keys()]).toEqual([500000]);
-    expect([...hedgedOnlyNumbers(['140 年左右。']).keys()]).toEqual([140]);
-    expect([...hedgedOnlyNumbers(['高达其 10 倍。']).keys()]).toEqual([10]);
-    expect([...hedgedOnlyNumbers(['30B+ parameters.']).keys()]).toEqual([30000000000]);
-    expect([...hedgedOnlyNumbers(['a 250-ton cap.']).keys()]).toEqual([250]);
-    expect(droppedQualifiers('250 tons shipped.', hedgedOnlyNumbers(['a 250-ton cap.']))).toHaveLength(1);
-    expect([...hedgedOnlyNumbers(['最近 30 天。']).keys()]).toEqual([]);
-  });
-
-  test('bounds count as qualifiers too, in English and Chinese', () => {
-    expect([...hedgedOnlyNumbers(['More than 300 teams entered.']).entries()]).toEqual([[300, 'More than 300']]);
-    expect([...hedgedOnlyNumbers(['超过 300 支队伍参赛。']).keys()]).toEqual([300]);
-    expect([...hedgedOnlyNumbers(['300 左右的队伍参赛。']).keys()]).toEqual([300]);
-    expect(droppedQualifiers('Three hundred teams entered.', hedgedOnlyNumbers(['over 300 teams']))).toHaveLength(1);
+  test('unsupported numeric values are still caught deterministically by scriptProblems', () => {
+    expect(turnProblems('A hundred and fifty years, and it finally falls.', summary).join('\n')).toMatch(
+      /not a number any of today's stories states/,
+    );
+    expect(turnProblems('Nearly a hundred and forty years, and it finally falls.', summary)).toEqual([]);
   });
 });
 
