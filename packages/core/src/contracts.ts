@@ -25,7 +25,12 @@ export const SCRIPT_MODEL_TIMEOUT_MS = 4 * 60_000;
  * Start-to-close timeout of the script activities. Writing a script is two
  * model calls (plan, then script), and each may time out on both hosted models
  * of the chain: 4 attempts, plus a few minutes for the database and files.
- * A test holds config/newsroom.json's script chains to it.
+ * A test holds config/newsroom.json's script chains to it. Note the worst
+ * case is now higher: a targeted revise can cost a repair call plus a
+ * fallback rewrite, and writeEpisodeScript may revise up to three times
+ * (initial draft plus two guard rounds) before the workflow's own rewrites.
+ * Raising this budget changes recorded activity options, so it needs a
+ * replay-compatibility decision rather than a drive-by bump.
  */
 export const SCRIPT_ACTIVITY_TIMEOUT_MS = 2 * 2 * SCRIPT_MODEL_TIMEOUT_MS + 4 * 60_000;
 

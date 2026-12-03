@@ -133,20 +133,34 @@ export function verdictProblems(verdict: ScriptVerdict): string[] {
 export interface ScriptRepairTarget {
   /** Sorted, unique 1-based flat turn numbers that may be edited or removed. */
   turns: number[];
-  /** Whether episode title, description, or chapter titles were flagged (Turn 0). */
-  allowMeta: boolean;
+  /** Whether the episode title was flagged. */
+  metaTitle: boolean;
+  /** Whether the episode description was flagged. */
+  metaDescription: boolean;
+  /** 0-based segment indices whose chapter title was flagged, or 'all' when a finding does not identify one. */
+  metaSegments: number[] | 'all';
 }
 
+/** Header above earlier-draft rejections appended to current findings. Shared by producers and the parser. */
+export const EARLIER_REJECTIONS_HEADER = 'Rejected in an earlier draft too; do not bring any of these back:';
+
 /**
- * Parses feedback lines into a turn-scoped repair target when every current
- * finding names a specific turn or metadata field. Returns null for whole-show
- * or structural problems (length, balance, missing segment, repeated openers),
- * which still need a full rewrite.
+ * Parses feedback lines into a turn-scoped repair target for the findings
+ * that name a specific turn or metadata field. Whole-show lines mixed into
+ * the same feedback do not block the surgical patch: the patched script is
+ * re-checked, and a remainder with no turn-scoped findings falls back to a
+ * full rewrite on the next round. Returns null when no current finding is
+ * turn-scoped, or when a finding names a turn outside the script.
  */
-export function parseTargetedProblems(problems: string, turnCount: number): ScriptRepairTarget | null {
+export function parseTargetedProblems(
+  problems: string,
+  turnCount: number,
+  script?: EpisodeScript,
+): ScriptRepairTarget | null {
   // Only the current check's findings are targets; earlier rejections appended
   // under "Rejected in an earlier draft too" are constraints, not current turns.
-  const currentBlock = problems.split(/\n\s*Rejected in an earlier draft too[^\n]*\n?/i)[0] ?? '';
+  const currentBlock =
+    problems.split(new RegExp(`(?:^|\\n)\\s*${EARLIER_REJECTIONS_HEADER.split(';')[0]}[^\\n]*\\n?`, 'i'))[0] ?? '';
   const lines = currentBlock
     .split('\n')
     .map((line) =>
@@ -159,13 +173,42 @@ export function parseTargetedProblems(problems: string, turnCount: number): Scri
   if (lines.length === 0) return null;
 
   const turns = new Set<number>();
-  let allowMeta = false;
+  let metaTitle = false;
+  let metaDescription = false;
+  const metaSegmentSet = new Set<number>();
+  let metaSegmentsAll = false;
+  const allowAllMeta = () => {
+    metaTitle = true;
+    metaDescription = true;
+    metaSegmentsAll = true;
+  };
+  // Scopes a quoted metadata text to the one field that holds it, when the
+  // script is available and exactly one field matches; otherwise stays broad
+  // only across the fields the finding could mean.
+  const scopeQuotedMeta = (quoted: string | undefined, fallback: () => void) => {
+    if (script && quoted) {
+      const matches: Array<() => void> = [];
+      if (script.title === quoted) matches.push(() => (metaTitle = true));
+      if (script.description === quoted) matches.push(() => (metaDescription = true));
+      script.segments.forEach((segment, i) => {
+        if (segment.title === quoted) matches.push(() => metaSegmentSet.add(i));
+      });
+      if (matches.length === 1) {
+        matches[0]?.();
+        return;
+      }
+    }
+    fallback();
+  };
+
   for (const line of lines) {
     const turnMatch = /^Turn\s+(\d+)\b/i.exec(line);
     if (turnMatch) {
       const n = Number(turnMatch[1]);
       if (n === 0) {
-        allowMeta = true;
+        // Turn 0 findings quote the offending metadata text; scope to that
+        // field when it can be identified, else allow all metadata.
+        scopeQuotedMeta(/"([^"]+)"/.exec(line)?.[1], allowAllMeta);
       } else if (n >= 1 && n <= turnCount) {
         turns.add(n);
       } else {
@@ -173,14 +216,33 @@ export function parseTargetedProblems(problems: string, turnCount: number): Scri
       }
       continue;
     }
-    if (/^(?:Title or description|The title|The description|The chapter title)\b/i.test(line)) {
-      allowMeta = true;
+    if (/^The title\b/i.test(line)) {
+      metaTitle = true;
       continue;
     }
-    return null;
+    if (/^The description\b/i.test(line)) {
+      metaDescription = true;
+      continue;
+    }
+    if (/^The chapter title\b/i.test(line)) {
+      scopeQuotedMeta(/"([^"]+)"/.exec(line)?.[1], () => (metaSegmentsAll = true));
+      continue;
+    }
+    if (/^Title or description\b/i.test(line)) {
+      scopeQuotedMeta(/"([^"]+)"/.exec(line)?.[1], () => {
+        metaTitle = true;
+        metaDescription = true;
+      });
+    }
   }
-  if (turns.size === 0 && !allowMeta) return null;
-  return { turns: [...turns].sort((a, b) => a - b), allowMeta };
+  const hasMeta = metaTitle || metaDescription || metaSegmentsAll || metaSegmentSet.size > 0;
+  if (turns.size === 0 && !hasMeta) return null;
+  return {
+    turns: [...turns].sort((a, b) => a - b),
+    metaTitle,
+    metaDescription,
+    metaSegments: metaSegmentsAll ? 'all' : [...metaSegmentSet].sort((a, b) => a - b),
+  };
 }
 
 /** Minimal structured patch returned by surgical script repair. */
@@ -224,32 +286,36 @@ export function applyScriptPatch(
   script: EpisodeScript,
   patch: ScriptPatch,
   target: ScriptRepairTarget,
-): { script: EpisodeScript; changed: boolean } {
+): { script: EpisodeScript; changed: boolean; addressedAll: boolean } {
   const editable = new Set(target.turns);
   const turnEdits = new Map<number, { text: string; kind?: (typeof TURN_KINDS)[number] | null }>();
   for (const edit of patch.turns) {
     if (editable.has(edit.turn)) turnEdits.set(edit.turn, edit);
   }
   const segTitleEdits = new Map<number, string>();
-  if (target.allowMeta) {
-    for (const st of patch.segmentTitles) {
-      const clean = st.title.trim();
-      if (clean) segTitleEdits.set(st.segmentIndex, clean);
+  for (const st of patch.segmentTitles) {
+    const clean = st.title.trim();
+    if (clean && (target.metaSegments === 'all' || target.metaSegments.includes(st.segmentIndex))) {
+      segTitleEdits.set(st.segmentIndex, clean);
     }
   }
 
   let changed = false;
+  let metaChanged = false;
   let title = script.title;
-  if (target.allowMeta && patch.title?.trim() && patch.title.trim() !== script.title) {
+  if (target.metaTitle && patch.title?.trim() && patch.title.trim() !== script.title) {
     title = patch.title.trim();
     changed = true;
+    metaChanged = true;
   }
   let description = script.description;
-  if (target.allowMeta && patch.description?.trim() && patch.description.trim() !== script.description) {
+  if (target.metaDescription && patch.description?.trim() && patch.description.trim() !== script.description) {
     description = patch.description.trim();
     changed = true;
+    metaChanged = true;
   }
 
+  const changedTurns = new Set<number>();
   let turnNum = 0;
   const segments = script.segments.map((segment, segmentIndex) => {
     let segTitle = segment.title;
@@ -257,8 +323,11 @@ export function applyScriptPatch(
     if (editedTitle && editedTitle !== segment.title) {
       segTitle = editedTitle;
       changed = true;
+      metaChanged = true;
     }
-    const reflectCount = segment.kind === 'close' ? segment.turns.filter((t) => t.kind === 'reflect').length : 0;
+    // Deletions and kind changes draw down the same budget: the close must
+    // keep at least one reflect turn however many are edited in one patch.
+    let remainingReflects = segment.kind === 'close' ? segment.turns.filter((t) => t.kind === 'reflect').length : 0;
     const proposed: typeof segment.turns = [];
     let segmentChanged = false;
     for (const turn of segment.turns) {
@@ -271,16 +340,28 @@ export function applyScriptPatch(
       const nextText = edit.text.replace(/\s+/g, ' ').trim();
       if (nextText === '') {
         const keepRequired =
-          turn.kind === 'signoff' || (segment.kind === 'close' && turn.kind === 'reflect' && reflectCount <= 1);
+          turn.kind === 'signoff' || (segment.kind === 'close' && turn.kind === 'reflect' && remainingReflects <= 1);
         if (keepRequired) {
           proposed.push(turn);
         } else {
+          if (turn.kind === 'reflect') remainingReflects--;
           segmentChanged = true;
+          changedTurns.add(turnNum);
         }
         continue;
       }
-      const nextKind = edit.kind ?? turn.kind;
-      if (nextText !== turn.text || nextKind !== turn.kind) segmentChanged = true;
+      let nextKind = edit.kind ?? turn.kind;
+      // A kind change must not strip the structure the deletion guard
+      // protects: the signoff stays the signoff, and the close keeps a reflect.
+      if (turn.kind === 'signoff' && nextKind !== 'signoff') nextKind = 'signoff';
+      if (segment.kind === 'close' && turn.kind === 'reflect' && nextKind !== 'reflect') {
+        if (remainingReflects <= 1) nextKind = 'reflect';
+        else remainingReflects--;
+      }
+      if (nextText !== turn.text || nextKind !== turn.kind) {
+        segmentChanged = true;
+        changedTurns.add(turnNum);
+      }
       proposed.push({ ...turn, text: nextText, kind: nextKind });
     }
     const nextTurns = proposed.length > 0 ? proposed : segment.turns;
@@ -288,5 +369,8 @@ export function applyScriptPatch(
     return { ...segment, title: segTitle, turns: nextTurns };
   });
 
-  return { script: { ...script, title, description, segments }, changed };
+  const hasMetaTarget =
+    target.metaTitle || target.metaDescription || target.metaSegments === 'all' || target.metaSegments.length > 0;
+  const addressedAll = target.turns.every((t) => changedTurns.has(t)) && (!hasMetaTarget || metaChanged);
+  return { script: { ...script, title, description, segments }, changed, addressedAll };
 }

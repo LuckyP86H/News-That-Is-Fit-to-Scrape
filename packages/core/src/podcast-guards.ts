@@ -136,52 +136,123 @@ function materialTexts(material: EpisodeMaterial): string[] {
 
 /** Words before a number that make it approximate or a bound: "nearly 140", "over a million", 近 140, 最高可达 2200. */
 const HEDGE_BEFORE_DIRECT =
-  /(?:\b(nearly|almost|about|around|roughly|approximately|circa|some|over|more than|less than|fewer than|under|below|beneath|above|beyond|exceeding|up to|down to|at least|at most|no more than|no less than|as many as|as much as|as low as|as high as|as few as|as little as|close to|upwards of|just over|just under|well over|well under)\s*$|\b(sub-)\s*$|(最高可达|最高可实现|最高达|最高|最多|至多|高达|可达|不超过|不高于|不大于|不少于|不低于|不小于|不到|不足|低于|少于|小于|未满|逼近|突破|超过|超|逾|高于|大于|多于|至少|起码|最低|多达|近|将近|接近|约莫|约|大约|大概|差不多)\s*$)/i;
-/** Multi-character Chinese qualifiers that may sit before a short comparison modifier: 最高可达同类模型的 5 倍, 高达其 10 倍. */
+  /(?:\b(nearly|almost|about|around|roughly|approximately|circa|some|no fewer than|not more than|not less than|not fewer than|no more than|no less than|over|more than|less than|fewer than|under|below|beneath|above|beyond|exceeding|up to|down to|at least|at most|as many as|as much as|as low as|as high as|as few as|as little as|close to|upwards of|just over|just under|well over|well under|capped at|(?:a )?(?:maximum|max|minimum|min)(?: of)?|(?:cap|limit|threshold) of)\s*$|\b(sub-)\s*$|(<=|>=|<|>|≤|≥)\s*$|(最低可达|最高仅|最高可达|最高可实现|最高达|最高|最多|至多|高达|可达|不超过|不高于|不大于|不少于|不低于|不小于|不到|不足|低于|少于|小于|未满|逼近|突破|超过|超|逾|高于|大于|多于|至少|起码|最少|最低|多达|近|将近|接近|约莫|约|大约|大概|差不多)\s*$)/i;
+/** Multi-character Chinese qualifiers that may sit before a short comparison modifier: 最高可达同类模型的 5 倍, 高达其 10 倍, 最高可达每秒 2200. */
 const HEDGE_BEFORE_CLAUSE =
-  /(最高可达|最高可实现|最高达|高达|可达|超过|不超过|不高于|不大于|不少于|不低于|不小于|低于|少于|小于|高于|大于|多于|逼近|突破|将近|接近)(?:[^\d,，。；;！？!?\n]{1,10}的|其)\s*$/;
+  /(最低可达|最高可达|最高可实现|最高达|高达|可达|超过|不超过|不高于|不大于|不少于|不低于|不小于|低于|少于|小于|高于|大于|多于|逼近|突破|将近|接近)(?:了)?(?:[^\d,，。；;！？!?\n]{0,16}的|[^\d,，。；;！？!?\n]{0,6})\s*$/;
 /** Words after a number that do the same: 140 左右, 140 多, 30B 以上, 250 吨以下, "140 or so", "30B+". */
 const HEDGE_AFTER_DIRECT =
-  /^\s*(?:(左右|多|余|上下|以上|以下|以内|开外|出头)|(?:[A-Za-z]+\s+)?(or so|-?odd|or more|or less|or fewer|or higher|or lower|plus)\b|(\+)(?![0-9]))/i;
-/** Unambiguous Chinese post-qualifiers that may follow a short unit: 250 吨以下, 50 万元以上, 140 年左右. */
+  /^\s*(?:(左右|多|余|上下|以上|以下|以内|开外|出头|起)|(?:%|percent|[A-Za-z/]+\s+)?(or so|-?odd|or more|or less|or fewer|or higher|or lower|plus)\b|(?:%|percent|[A-Za-z/]+)?\s*(\+)(?![0-9]))/i;
+/** Unambiguous Chinese post-qualifiers that may follow a short unit: 250 吨以下, 50 万元以上, 140 年左右, 5 倍多. */
 const HEDGE_AFTER_WITH_UNIT =
-  /^\s*(?:[%％]|[A-Za-z/]{1,10}|[\u4e00-\u9fff]{1,3})\s*(以上|以下|以内|开外|出头|左右|上下)/;
+  /^\s*(?:(?:[%％]|[A-Za-z/]{1,10}|[\u4e00-\u9fff]{1,5})\s*(以上|以下|以内|开外|出头|左右|上下)|(?:[%％]|[A-Za-z/]{1,10}|[\u4e00-\u9fff]{1,2})\s*(多|余|起))/;
 /** Threshold/limit nouns that preserve a source bound: "250-ton threshold", "250 吨上限". */
 const HEDGE_AFTER_THRESHOLD =
-  /^\s*(?:(?:-[A-Za-z]+|\s+[A-Za-z]+)?\s*(threshold|limit|cap|ceiling|floor)\b|[\u4e00-\u9fff]{0,2}(门槛|上限|下限|红线|限额|阈值))/i;
+  /^\s*(?:(?:%|-[A-Za-z]+|\s+[A-Za-z]+)?\s*(threshold|limit|cap|ceiling|floor|maximum|minimum|max|min)\b|[\u4e00-\u9fff]{0,2}(门槛|上限|下限|红线|限额|阈值))/i;
 
 /**
  * The qualifier around the first occurrence of `mention` not yet taken. Mentions
  * do not arrive in text order (digits first, then words), so each occurrence is
  * claimed once instead of scanning forward.
  */
-export function hedgeAt(text: string, mention: string, taken: Set<number>): string | undefined {
+export function hedgeAt(rawText: string, mention: string, taken: Set<number>): string | undefined {
+  return hedgeSpanAt(rawText, mention, taken)?.hedge;
+}
+
+/**
+ * Claims the next standalone occurrence of `mention` and returns it with its
+ * qualifier, so callers can judge that occurrence rather than the first.
+ */
+export function hedgeSpanAt(
+  rawText: string,
+  mention: string,
+  taken: Set<number>,
+): { hedge: string | undefined; at: number; phrase: string } | undefined {
+  // Mentions are read from NFKC-normalized text, so claim occurrences in the
+  // same normalization; indices stay consistent within one taken set.
+  const text = rawText.normalize('NFKC');
+  // An occurrence counts only when it stands as its own number: "5" inside
+  // "15", 五 inside 十五, or "one" inside "someone" is a different mention.
+  const standsAlone = (at: number): boolean => {
+    const before = at > 0 ? (text[at - 1] as string) : '';
+    const after = text[at + mention.length] ?? '';
+    const first = mention[0] as string;
+    if (/\d/.test(first)) return !/[\d.]/.test(before) && !/\d/.test(after);
+    if (/[A-Za-z]/.test(first)) return !/[A-Za-z]/.test(before) && !/[A-Za-z]/.test(after);
+    return (
+      !/[零〇一二两三四五六七八九十百千万亿点]/.test(before) && !/[零〇一二两三四五六七八九十百千万亿点]/.test(after)
+    );
+  };
   let at = text.indexOf(mention);
-  while (at >= 0 && taken.has(at)) at = text.indexOf(mention, at + 1);
+  while (at >= 0 && (taken.has(at) || !standsAlone(at))) at = text.indexOf(mention, at + 1);
   if (at < 0) return undefined;
   taken.add(at);
   // The digit parser consumes "多"/"余" inside Chinese scaled figures like "20 多万".
   const embedded = /[多余]/.exec(mention)?.[0];
-  if (embedded) return embedded;
+  if (embedded) return { hedge: embedded, at, phrase: mention };
   const beforeClause =
     text
-      .slice(Math.max(0, at - 24), at)
+      .slice(Math.max(0, at - 32), at)
       .split(/[,，。；;！？!?\n]/)
       .at(-1) ?? '';
-  const beforeDirect = beforeClause.match(HEDGE_BEFORE_DIRECT);
+  const clauseStart = at - beforeClause.length;
+  // A range endpoint is hedged by the range itself: "100-200" states neither
+  // endpoint as an exact figure.
+  const rangeBefore = /(\d[\d.,]*)\s*[-–—~]\s*$/.exec(beforeClause);
+  if (rangeBefore) {
+    return {
+      hedge: 'range-upper',
+      at,
+      phrase: text.slice(clauseStart + (rangeBefore.index ?? 0), at + mention.length).trim(),
+    };
+  }
+  // "超过百分之三十": the qualifier sits before 百分之, the mention after it.
+  const clause = beforeClause.replace(/百分之\s*$/, '');
+  const beforeDirect = clause.match(HEDGE_BEFORE_DIRECT);
+  const beforeMatch = beforeDirect ?? clause.match(HEDGE_BEFORE_CLAUSE);
   const before =
-    (beforeDirect?.[1] ?? beforeDirect?.[2] ?? beforeDirect?.[3]) || beforeClause.match(HEDGE_BEFORE_CLAUSE)?.[1];
-  if (before) return before.trim();
-  const tail = text.slice(at + mention.length, at + mention.length + 20);
+    (beforeDirect?.[1] ?? beforeDirect?.[2] ?? beforeDirect?.[3] ?? beforeDirect?.[4]) ||
+    clause.match(HEDGE_BEFORE_CLAUSE)?.[1];
+  if (before) {
+    const hedgeStart = clauseStart + (beforeMatch?.index ?? clause.length - before.length);
+    // 最近 ("recently") is not the approximator 近.
+    if (!(before.trim() === '近' && text[hedgeStart - 1] === '最')) {
+      return { hedge: before.trim(), at, phrase: text.slice(hedgeStart, at + mention.length).trim() };
+    }
+  }
+  const tail = text.slice(at + mention.length, at + mention.length + 24);
+  const rangeAfter = /^[-–—~]\s*\d[\d.,]*/.exec(tail);
+  if (rangeAfter) {
+    return { hedge: 'range-lower', at, phrase: text.slice(at, at + mention.length + rangeAfter[0].length).trim() };
+  }
   const afterDirect = tail.match(HEDGE_AFTER_DIRECT);
+  const afterWithUnit = tail.match(HEDGE_AFTER_WITH_UNIT);
+  const afterThreshold = tail.match(HEDGE_AFTER_THRESHOLD);
+  const afterMatch = afterDirect ?? afterWithUnit ?? afterThreshold;
   const after =
     (afterDirect?.[1] ?? afterDirect?.[2] ?? afterDirect?.[3]) ||
-    tail.match(HEDGE_AFTER_WITH_UNIT)?.[1] ||
-    (() => {
-      const m = tail.match(HEDGE_AFTER_THRESHOLD);
-      return m?.[1] ?? m?.[2];
-    })();
-  return after?.trim() || undefined;
+    (afterWithUnit?.[1] ?? afterWithUnit?.[2]) ||
+    (afterThreshold?.[1] ?? afterThreshold?.[2]);
+  const phrase = after ? text.slice(at, at + mention.length + (afterMatch?.[0].length ?? 0)).trim() : mention;
+  return { hedge: after?.trim() || undefined, at, phrase };
+}
+
+/** Which way a bound qualifier points: a floor the figure clears, or a ceiling it stays under. */
+export function boundDirection(hedge: string): 'lower' | 'upper' | undefined {
+  const h = hedge.trim().toLowerCase();
+  if (
+    /^(?:over|more than|above|beyond|exceeding|at least|no less than|no fewer than|not less than|not fewer than|upwards of|just over|well over|down to|as low as|as few as|as little as|or more|or higher|plus|\+|>|≥|range-lower|超过|超|逾|高于|大于|多于|至少|起码|最少|最低|最低可达|不少于|不低于|不小于|突破|以上|开外|出头|起|多|余|下限|floor|minimum|min)$/.test(
+      h,
+    )
+  )
+    return 'lower';
+  if (
+    /^(?:under|below|beneath|less than|fewer than|up to|at most|no more than|not more than|as many as|as much as|as high as|just under|well under|sub-|or less|or fewer|or lower|<|≤|range-upper|最高可达|最高可实现|最高达|最高|最高仅|最多|至多|高达|可达|多达|不超过|不高于|不大于|不到|不足|低于|少于|小于|未满|以下|以内|上限|ceiling|cap|maximum|max|capped at)$/.test(
+      h,
+    )
+  )
+    return 'upper';
+  return undefined;
 }
 
 /**
@@ -189,25 +260,30 @@ export function hedgeAt(text: string, mention: string, taken: Set<number>): stri
  * states them ("nearly 140"). A number also stated plainly somewhere is not
  * included: then the plain figure is supported.
  */
-export function hedgedOnlyNumbers(texts: readonly string[]): Map<number, string> {
-  const hedged = new Map<number, string>();
+export function hedgedOnlyDetails(texts: readonly string[]): Map<number, { hedge: string; stated: string }> {
+  const hedged = new Map<number, { hedge: string; stated: string }>();
   const plain = new Set<number>();
   for (const text of texts) {
     if (!text) continue;
     const taken = new Set<number>();
     for (const m of numberMentions(text)) {
-      const hedge = hedgeAt(text, m.text, taken);
+      const span = hedgeSpanAt(text, m.text, taken);
       if (!m.claim) continue;
       // The first wording found is kept: English texts come before Chinese ones.
-      if (hedge) hedged.set(m.value, hedged.get(m.value) ?? `${hedge} ${m.text}`);
-      else plain.add(m.value);
+      if (span?.hedge) {
+        if (!hedged.has(m.value)) hedged.set(m.value, { hedge: span.hedge, stated: span.phrase });
+      } else plain.add(m.value);
     }
   }
   for (const value of plain) hedged.delete(value);
   return hedged;
 }
 
-/** Numbers said without the qualifier the material always gives them. */
+export function hedgedOnlyNumbers(texts: readonly string[]): Map<number, string> {
+  return new Map([...hedgedOnlyDetails(texts)].map(([value, d]) => [value, d.stated]));
+}
+
+/** Numbers said without the qualifier the material always gives them, or with one pointing the other way. */
 export function droppedQualifiers(
   text: string,
   hedged: ReadonlyMap<number, string>,
@@ -216,9 +292,23 @@ export function droppedQualifiers(
   const clean = text.replace(/<[^<>]*>/g, ' ').replaceAll('|', ' ');
   const taken = new Set<number>();
   return numberMentions(clean).flatMap((m) => {
-    const hedge = hedgeAt(clean, m.text, taken);
+    const span = hedgeSpanAt(clean, m.text, taken);
     const stated = m.claim ? hedged.get(m.value) : undefined;
-    return stated && !hedge ? [{ said: m.text, stated }] : [];
+    if (!stated) return [];
+    if (!span?.hedge) return [{ said: m.text, stated }];
+    const saidDirection = boundDirection(span.hedge);
+    const head = stated.replace(/[\d.,][\s\S]*$/, '').trim();
+    const statedDirection =
+      boundDirection(head) ??
+      boundDirection(
+        /(最高可达|最高可实现|最低可达|超过|低于|少于|高于|大于|多于|至少|最多|高达|可达|突破)/.exec(head)?.[1] ?? '',
+      ) ??
+      boundDirection(
+        /(以上|以下|以内|上限|下限|左右|上下|开外|出头|多|余|起|or more|or less|or fewer|or higher|or lower|plus|\+|threshold|limit|cap|ceiling|floor|maximum|minimum)$/i.exec(
+          stated.trim(),
+        )?.[1] ?? '',
+      );
+    return saidDirection && statedDirection && saidDirection !== statedDirection ? [{ said: span.phrase, stated }] : [];
   });
 }
 

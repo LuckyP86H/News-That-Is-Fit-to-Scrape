@@ -7,6 +7,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
+  EARLIER_REJECTIONS_HEADER,
   type EpisodeChapter,
   type EpisodeMeta,
   EpisodePlan,
@@ -331,7 +332,7 @@ export function podcastActivities(deps: ActivityDeps) {
         if (problems.length === 0) break;
         const guardFeedback = [
           ...problems.map((p) => `- ${p}`),
-          ...(feedback ? ['', 'Rejected in an earlier draft too; do not bring any of these back:', feedback] : []),
+          ...(feedback ? ['', EARLIER_REJECTIONS_HEADER, feedback] : []),
         ].join('\n');
         ({ script, modelName } = await reviseScript(deps, settings, context, plan, {
           script,

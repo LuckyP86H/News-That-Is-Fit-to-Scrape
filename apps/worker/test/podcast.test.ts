@@ -25,7 +25,7 @@ import { applyLexicon, loadPodcastConfig } from '../src/podcast/config.ts';
 import { buildPodcastFeed, type FeedEpisode } from '../src/podcast/feed.ts';
 import { resolveFfmpeg } from '../src/podcast/ffmpeg.ts';
 import { loadEpisodeMaterial } from '../src/podcast/material.ts';
-import { REPAIR_MARKER, WRITER_MARKER } from '../src/podcast/prompts.ts';
+import { REPAIR_MARKER, repairPrompt, WRITER_MARKER } from '../src/podcast/prompts.ts';
 import { reviseScript, scriptVersionFor, showContext } from '../src/podcast/script.ts';
 import { fakeVoice } from '../src/voice/fake.ts';
 import { lineByLineVoice } from '../src/voice/line-by-line.ts';
@@ -678,5 +678,70 @@ describe('reviseScript surgical repair', () => {
     );
     expect(prompts[1]).toContain(WRITER_MARKER);
     expect(rewritten.script.title).toBe('Rewritten');
+  });
+
+  test('a no-change or partial patch falls back to a full rewrite instead of burning a check round', async () => {
+    const prompts: string[] = [];
+    const line = 'Northwind moved its query cache onto the same machines that answer requests, which is the odd part.';
+    const patchReply = mockModel(JSON.stringify({ segmentTitles: [], turns: [{ turn: 3, text: line }] }));
+    const fullReply = mockModel(
+      JSON.stringify({
+        title: 'Rewritten',
+        description: 'Rewritten description.',
+        segments: [
+          { kind: 'open', title: 'Open', turns: [{ speaker: 'Mia', kind: 'greeting', text: 'Full rewrite open.' }] },
+          {
+            kind: 'close',
+            title: 'Close',
+            turns: [
+              { speaker: 'Leo', kind: 'reflect', text: 'Full rewrite recap.' },
+              { speaker: 'Mia', kind: 'signoff', text: 'Bye.' },
+            ],
+          },
+        ],
+      }),
+    );
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) => {
+        const prompt = JSON.stringify(options.prompt);
+        prompts.push(prompt);
+        return prompt.includes(REPAIR_MARKER) ? patchReply.doStream(options) : fullReply.doStream(options);
+      },
+    });
+    const deps = testDeps({ model });
+    const config = loadPodcastConfig();
+    const { script } = seedScript(deps);
+    const context = showContext(deps.db, config, DATE, 'en');
+    const env = new MockActivityEnvironment();
+
+    const result = await env.run(() =>
+      reviseScript(deps, config, context, plan, {
+        script,
+        problems: '- Turn 3: "the odd part" — unsupported claim.\n- Turn 4: "the odd part" — unsupported claim.',
+      }),
+    );
+    expect(prompts[0]).toContain(REPAIR_MARKER);
+    expect(prompts[0]).toContain('[FIX] 3.');
+    expect(prompts[1]).toContain(WRITER_MARKER);
+    expect(result.script.title).toBe('Rewritten');
+  });
+
+  test('repairPrompt tags flagged turns, keeps context read-only, and lists only flagged metadata', () => {
+    const deps = testDeps();
+    const config = loadPodcastConfig();
+    const { script } = seedScript(deps);
+    const context = showContext(deps.db, config, DATE, 'en');
+    const prompt = repairPrompt(context, script, '- Turn 3: "the odd part" — unsupported claim.', {
+      turns: [3],
+      metaTitle: false,
+      metaDescription: true,
+      metaSegments: [],
+    });
+    expect(prompt).toContain('[FIX] 3.');
+    expect(prompt).toContain('[context] 2.');
+    expect(prompt).toContain('Flagged metadata (Turn 0) — only these fields may change:');
+    expect(prompt).toContain('Episode description: Two hosts on one synthetic story.');
+    expect(prompt).not.toContain('Episode title: A cache moves closer');
   });
 });

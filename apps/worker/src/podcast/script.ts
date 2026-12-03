@@ -155,7 +155,9 @@ export async function repairScript(
     chain: scriptChain(deps, config),
     schema: ScriptPatch,
     prompt: repairPrompt(context, script, problems, target),
-    purpose: 'episode-rewrite',
+    // Distinct from a full rewrite's purpose so llm_calls shows whether the
+    // surgical path engaged, and a repair+rewrite pair marks a fallback.
+    purpose: 'episode-repair',
   });
   return { ...applyScriptPatch(script, object, target), modelName };
 }
@@ -174,10 +176,19 @@ export async function reviseScript(
   revision: { script: EpisodeScript; problems: string },
 ) {
   const turnCount = revision.script.segments.reduce((sum, s) => sum + s.turns.length, 0);
-  const target = parseTargetedProblems(revision.problems, turnCount);
+  const target = parseTargetedProblems(revision.problems, turnCount, revision.script);
   if (target) {
-    const repaired = await repairScript(deps, config, context, revision.script, revision.problems, target);
-    if (repaired.changed) return { script: repaired.script, modelName: repaired.modelName };
+    try {
+      const repaired = await repairScript(deps, config, context, revision.script, revision.problems, target);
+      // A patch that leaves a flagged turn or metadata field untouched would
+      // only re-fail the check and burn a rewrite; fall back instead.
+      if (repaired.changed && repaired.addressedAll) return { script: repaired.script, modelName: repaired.modelName };
+    } catch {
+      // The patch schema is a new failure surface (schema-invalid patches,
+      // chain timeouts); a failed repair falls back to the full rewrite
+      // rather than failing the activity. If the activity itself is being
+      // cancelled, writeScript's model call fails the same way.
+    }
   }
   return writeScript(deps, config, context, plan, revision);
 }

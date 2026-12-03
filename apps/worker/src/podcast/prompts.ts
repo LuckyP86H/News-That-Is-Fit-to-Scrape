@@ -1,5 +1,6 @@
-// The three prompts of an episode: the producer's plan, the dialogue, and the
-// strict check. Each opens with a fixed role marker that test mocks dispatch on.
+// The four prompts of an episode: the producer's plan, the dialogue, the
+// surgical repair, and the strict check. Each opens with a fixed role marker
+// that test mocks dispatch on.
 import {
   type EpisodeMaterial,
   type EpisodePlan,
@@ -14,7 +15,7 @@ import {
 import type { LanguageConfig } from './config.ts';
 
 /** Bump when a prompt here changes: scripts are keyed on it and the show bible's version. */
-export const PODCAST_PROMPT_VERSION = 'p2';
+export const PODCAST_PROMPT_VERSION = 'p3';
 
 export const PRODUCER_MARKER = 'podcast producer';
 export const WRITER_MARKER = 'podcast scriptwriter';
@@ -297,7 +298,7 @@ export function repairPrompt(
     'Every other turn stays byte-for-byte unchanged, so your replacements must fit naturally with the surrounding [context] lines.',
     '',
     'Rules:',
-    '- Return replacements ONLY for the turns marked [FIX] (and title, description or segmentTitles only if Turn 0 / title / description / chapter title was flagged).',
+    '- Return replacements ONLY for the turns marked [FIX] (and title, description or segmentTitles only for the metadata fields listed below as flagged). Speaker and turn kind stay as they are; fix the words, not the structure.',
     '- Fix each flagged line by stating only facts explicitly in the material below, turning an unsupported assertion into an honest host question or hedged opinion, or setting text to "" to delete an unnecessary offending aside/reaction.',
     '- Never replace a flagged claim with a new unstated fact, comparison, cause or number, and never bring back anything rejected earlier.',
     '- Keep the natural spoken style and language of the show.',
@@ -305,14 +306,16 @@ export function repairPrompt(
     'Problems to fix:',
     problems,
   ];
-  if (target.allowMeta) {
-    lines.push(
-      '',
-      'Current titles and description (Turn 0):',
-      `Episode title: ${script.title}`,
-      `Episode description: ${script.description}`,
-      ...script.segments.map((s, i) => `Segment ${i} (${s.kind}) title: ${s.title}`),
-    );
+  const flaggedMeta: string[] = [];
+  if (target.metaTitle) flaggedMeta.push(`Episode title: ${script.title}`);
+  if (target.metaDescription) flaggedMeta.push(`Episode description: ${script.description}`);
+  script.segments.forEach((s, i) => {
+    if (target.metaSegments === 'all' || target.metaSegments.includes(i)) {
+      flaggedMeta.push(`Segment ${i} (${s.kind}) title: ${s.title}`);
+    }
+  });
+  if (flaggedMeta.length > 0) {
+    lines.push('', 'Flagged metadata (Turn 0) — only these fields may change:', ...flaggedMeta);
   }
   if (excerpts.length > 0) {
     lines.push('', 'Flagged turns with surrounding context:', ...excerpts);

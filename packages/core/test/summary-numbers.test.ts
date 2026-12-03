@@ -144,6 +144,74 @@ describe('numbers in a summary match the sources', () => {
     ).toEqual([]);
   });
 
+  test('a bound pointing the opposite way from the sources is a fault', () => {
+    expect(
+      summaryNumberProblems(summary('Under 30 teams entered.'), source('Over 30 teams entered.')).join('\n'),
+    ).toMatch(/reverses the sources' qualifier/);
+    expect(
+      summaryNumberProblems(
+        summary('', '排放超过 250 吨的项目适用较宽松规则。'),
+        source('排放 250 吨以下的项目适用较宽松规则。'),
+      ).join('\n'),
+    ).toMatch(/reverses the sources' qualifier/);
+    // Same direction in another wording still passes.
+    expect(summaryNumberProblems(summary('More than 30 teams entered.'), source('Over 30 teams entered.'))).toEqual([]);
+  });
+
+  test('negated bounds keep their direction (no fewer than is not fewer than)', () => {
+    expect(summaryNumberProblems(summary('No fewer than 30 teams entered.'), source('Over 30 teams entered.'))).toEqual(
+      [],
+    );
+    expect(
+      summaryNumberProblems(summary('30 teams entered.'), source('No fewer than 30 teams entered.')).join('\n'),
+    ).toMatch(/drops the qualifier.*No fewer than 30/);
+    expect(
+      summaryNumberProblems(summary('Fewer than 30 teams entered.'), source('No fewer than 30 teams entered.')).join(
+        '\n',
+      ),
+    ).toMatch(/reverses/);
+  });
+
+  test('correct phrasings the checker used to flag pass (百分之, clause forms, post-unit 多, ranges)', () => {
+    expect(summaryNumberProblems(summary('', '增长超过百分之三十。'), source('Growth was over 30%.'))).toEqual([]);
+    expect(
+      summaryNumberProblems(
+        summary('Speed reaches up to 2,200 tokens/s.', '速度最高可达每秒 2200 个。'),
+        source('最高可达每秒 2200 个。'),
+      ),
+    ).toEqual([]);
+    expect(
+      summaryNumberProblems(
+        summary('It grew over 5 times.', '增长超过同类模型 5 倍。'),
+        source('增长超过同类模型 5 倍。'),
+      ),
+    ).toEqual([]);
+    expect(summaryNumberProblems(summary('Growth was over 30%.', '增长 30%多。'), source('增长 30%多。'))).toEqual([]);
+    expect(
+      summaryNumberProblems(summary('It shipped over 250 units.', '出货 250 人多。'), source('出货 250 人多。')),
+    ).toEqual([]);
+    expect(summaryNumberProblems(summary('Growth was 20-30%.'), source('Growth was 20-30%.'))).toEqual([]);
+    expect(summaryNumberProblems(summary('Growth was 20%.'), source('Growth was 20-30%.')).join('\n')).toMatch(
+      /drops the qualifier/,
+    );
+    expect(summaryNumberProblems(summary('Growth was up to 30%.'), source('Growth was 20-30%.'))).toEqual([]);
+  });
+
+  test('added bounds the free check used to miss are flagged (突破, threshold nouns, symbols, caps)', () => {
+    const plain = source('销量 250 吨。');
+    expect(summaryNumberProblems(summary('', '销量突破 250 吨。'), plain).join('\n')).toMatch(/adds a qualifier/);
+    expect(
+      summaryNumberProblems(summary('Sales hit the 250-ton cap.'), source('Sales were 250 tons.')).join('\n'),
+    ).toMatch(/adds a qualifier/);
+    expect(summaryNumberProblems(summary('Sales were ≥250 tons.'), source('Sales were 250 tons.')).join('\n')).toMatch(
+      /adds a qualifier/,
+    );
+    expect(summaryNumberProblems(summary('At most 30 teams entered.'), source('Capped at 30 teams.'))).toEqual([]);
+    expect(
+      summaryNumberProblems(summary('Ranks first among sub-1T models.'), source('First among <1T models.')),
+    ).toEqual([]);
+  });
+
   test('added-qualifier feedback never tells the writer the source states the figure "exactly"', () => {
     const found = summaryNumberProblems(summary('Over 30 teams entered the contest.'), source('共有 30 支队伍参赛。'));
     expect(found).toHaveLength(1);

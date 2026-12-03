@@ -269,13 +269,13 @@ export function llmActivities(deps: ActivityDeps) {
 
       const articles = articlesForStory(storyId);
       const audience = readFileSync(AUDIENCE_PATH, 'utf8');
-      const draft = async (notes?: string) => {
+      const draft = async (notes?: string, purpose = 'summarize') => {
         const { object, modelName } = await generateStructured({
           db,
           chain: chainFor(deps, 'writer'),
           schema: StorySummary,
           prompt: buildPrompt(articles, audience, notes),
-          purpose: 'summarize',
+          purpose,
           storyId,
         });
         const limited = isTitleOnly(articles) ? limitToTitle(object) : object;
@@ -287,13 +287,16 @@ export function llmActivities(deps: ActivityDeps) {
       let { summary, modelName } = await draft(feedback);
       // Repair deterministic number faults inside summarizeStory so they do not
       // consume storyWorkflow's single rewrite before the model check runs.
-      const numberProblems = summaryNumberProblems(summary, articles);
-      if (numberProblems.length > 0) {
+      // Each repair draft is re-checked; at most two attempts, then the draft
+      // is stored as-is and checkSummary surfaces whatever remains.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const numberProblems = summaryNumberProblems(summary, articles);
+        if (numberProblems.length === 0) break;
         const repairFeedback = [
           ...numberProblems.map((p) => `- ${p}`),
           ...(feedback ? ['', 'Keep these fixes from the earlier check too:', feedback] : []),
         ].join('\n');
-        ({ summary, modelName } = await draft(repairFeedback));
+        ({ summary, modelName } = await draft(repairFeedback, 'summarize-repair'));
       }
       db.insert(schema.summaries)
         .values({ storyId, promptVersion, model: modelName, ...summary })
@@ -428,26 +431,38 @@ export function llmActivities(deps: ActivityDeps) {
       // material ("the excerpt contains no text") fails without a model
       // call — the model check cannot catch it, since such a summary is
       // faithful to an empty excerpt. No llm_calls row: nothing was called.
-      const metaProblems = sourceMaterialProblems(summary);
-      if (metaProblems.length > 0) return { ok: false, problems: metaProblems };
       const articles = articlesForStory(storyId);
       // Run both the free number check and the model check together so any
       // workflow rewrite receives every finding at once instead of spending its
       // only retry before the model checker has seen the summary.
       const numberProblems = summaryNumberProblems(summary, articles);
+      const metaProblems = sourceMaterialProblems(summary);
+      if (metaProblems.length > 0) return { ok: false, problems: [...metaProblems, ...numberProblems] };
 
-      const { object } = await generateStructured({
-        db,
-        chain: chainFor(deps, 'checker'),
-        schema: SummaryCheckAnswer,
-        prompt: buildCheckPrompt(articles, summary),
-        purpose: 'check',
-        storyId,
-        temperature: 0,
-      });
-      const verdict = verdictFromCheck(object, Object.values(summary).join('\n'));
+      let verdict: ReturnType<typeof verdictFromCheck>;
+      try {
+        const { object } = await generateStructured({
+          db,
+          chain: chainFor(deps, 'checker'),
+          schema: SummaryCheckAnswer,
+          prompt: buildCheckPrompt(articles, summary),
+          purpose: 'check',
+          storyId,
+          temperature: 0,
+        });
+        verdict = verdictFromCheck(object, Object.values(summary).join('\n'));
+      } catch (error) {
+        // A checker outage must not turn a free deterministic fail into
+        // activity retries; with no number faults there is nothing to
+        // return, so the failure still propagates.
+        if (numberProblems.length === 0) throw error;
+        return { ok: false, problems: numberProblems };
+      }
       if (numberProblems.length === 0) return verdict;
-      const problems = [...numberProblems, ...verdict.problems];
+      // Drop model findings that quote a figure a number problem already covers.
+      const quotedFigures = numberProblems.flatMap((p) => [...p.matchAll(/"([^"]+)"/g)].map((m) => m[1] as string));
+      const modelProblems = verdict.problems.filter((p) => !quotedFigures.some((q) => q && p.includes(q)));
+      const problems = [...numberProblems, ...modelProblems];
       return verdict.ignored ? { ok: false, problems, ignored: verdict.ignored } : { ok: false, problems };
     },
 

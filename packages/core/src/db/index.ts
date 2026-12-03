@@ -93,7 +93,7 @@ function publishableVocabulary(
 }
 
 /** Prompt versions newest first: the summary shown for a story is the first one it has. */
-const VERSION_PREFERENCE = [PROMPT_VERSION, 'v4', 'v2'];
+const VERSION_PREFERENCE = [PROMPT_VERSION, 'v5', 'v4', 'v2'];
 
 export type SummaryRow = typeof schema.summaries.$inferSelect;
 

@@ -5,7 +5,7 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { eq } from 'drizzle-orm';
 import { describe, expect, test } from 'vitest';
 import { createActivities } from '../src/activities/index.ts';
-import { buildCheckPrompt } from '../src/activities/llm.ts';
+import { buildCheckPrompt, buildPrompt } from '../src/activities/llm.ts';
 import { CHECK_FAIL, GOOD_SUMMARY, mockModel, NOW, testDeps } from './helpers.ts';
 
 function seedStory(deps: ReturnType<typeof testDeps>): number {
@@ -248,10 +248,12 @@ describe('checkSummary (Step 8 self-check)', () => {
       }),
     );
     let summarizeCalls = 0;
+    const prompts: string[] = [];
     const model = new MockLanguageModelV4({
       modelId: 'mock-model',
       doStream: async (options) => {
         summarizeCalls++;
+        prompts.push(JSON.stringify(options.prompt));
         return summarizeCalls === 1 ? badNumbers.doStream(options) : fixed.doStream(options);
       },
     });
@@ -264,6 +266,14 @@ describe('checkSummary (Step 8 self-check)', () => {
     await new MockActivityEnvironment().run(acts.summarizeStory, { storyId });
 
     expect(summarizeCalls).toBe(2);
+    expect(prompts[1]).toContain('is not a figure any source states');
+    expect(
+      deps.db
+        .select()
+        .from(schema.llmCalls)
+        .all()
+        .map((c) => c.purpose),
+    ).toEqual(['summarize', 'summarize-repair']);
     expect(deps.db.select().from(schema.summaries).all()[0]?.summaryEn).toContain('840 million');
   });
 
@@ -315,6 +325,84 @@ describe('checkSummary (Step 8 self-check)', () => {
         .filter((c) => c.purpose === 'check'),
     ).toHaveLength(1);
   });
+
+  test('checkSummary fails on number findings alone when the model checker is clean, and keeps ignored findings', async () => {
+    const badSummary = mockModel(
+      JSON.stringify({
+        ...JSON.parse(GOOD_SUMMARY),
+        summaryEn: 'Nvidia reported 999 million in quarterly revenue.',
+        summaryZh: '英伟达公布季度营收。',
+      }),
+    );
+    const checkMixed = mockModel(
+      JSON.stringify({
+        problems: [
+          {
+            claim: 'quarterly revenue',
+            sourceSays: 'annual revenue',
+            mismatch: 'source says annual, not quarterly',
+            kind: 'contradicts',
+            isError: true,
+          },
+          {
+            claim: 'a claim the summary never makes',
+            sourceSays: 'nothing',
+            mismatch: 'not stated',
+            kind: 'not-stated',
+            isError: true,
+          },
+        ],
+      }),
+    );
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) =>
+        JSON.stringify(options.prompt).includes('fact-checker')
+          ? checkMixed.doStream(options)
+          : badSummary.doStream(options),
+    });
+    const deps = testDeps({ model });
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const storyId = seedStory(deps);
+    const env = new MockActivityEnvironment();
+    await env.run(acts.summarizeStory, { storyId });
+
+    const verdict = await env.run(acts.checkSummary, { storyId });
+    expect(verdict.ok).toBe(false);
+    expect(verdict.problems[0]).toContain('"999 million"');
+    expect(verdict.problems[1]).toContain('"quarterly revenue"');
+    expect(verdict.ignored).toHaveLength(1);
+  });
+
+  test('checkSummary with a clean model verdict still fails on the number findings alone', async () => {
+    const badSummary = mockModel(
+      JSON.stringify({
+        ...JSON.parse(GOOD_SUMMARY),
+        summaryEn: 'Nvidia reported 999 million in quarterly revenue.',
+        summaryZh: '英伟达公布季度营收。',
+      }),
+    );
+    const checkClean = mockModel(JSON.stringify({ problems: [] }));
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) =>
+        JSON.stringify(options.prompt).includes('fact-checker')
+          ? checkClean.doStream(options)
+          : badSummary.doStream(options),
+    });
+    const deps = testDeps({ model });
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const storyId = seedStory(deps);
+    const env = new MockActivityEnvironment();
+    await env.run(acts.summarizeStory, { storyId });
+
+    const verdict = await env.run(acts.checkSummary, { storyId });
+    expect(verdict.ok).toBe(false);
+    expect(verdict.problems).toHaveLength(1);
+    expect(verdict.problems[0]).toContain('"999 million"');
+  });
 });
 
 test('the check prompt tells the checker to judge dates against the sources, not today', () => {
@@ -328,6 +416,12 @@ test('the check prompt tells the checker to judge dates against the sources, not
   });
   expect(prompt).toContain('Judge dates only against the sources');
   expect(prompt).toContain('a date that seems to be in the future is correct if the sources state it');
+  expect(prompt).toContain('leaving details out (omitting a count, a name, or some items of a list)');
+});
+
+test('the rewrite prompt tells the writer not to echo checker speculation as negative claims', () => {
+  const prompt = buildPrompt([{ title: 'T', excerpt: 'E', source: 'S' }], 'audience', '- some problem');
+  expect(prompt).toContain('do not add negative claims or speculation from the checker notes');
 });
 
 describe('checkVocabulary', () => {
