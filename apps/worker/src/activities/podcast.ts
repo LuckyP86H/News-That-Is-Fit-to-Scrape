@@ -7,6 +7,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
+  EARLIER_REJECTIONS_HEADER,
   type EpisodeChapter,
   type EpisodeMeta,
   EpisodePlan,
@@ -44,6 +45,7 @@ import {
   guardProblems,
   MAX_GUARD_REPAIRS,
   planEpisode,
+  reviseScript,
   scriptVersionFor,
   showContext,
   writeScript,
@@ -314,10 +316,13 @@ export function podcastActivities(deps: ActivityDeps) {
         renameSync(`${planPath(ref)}.tmp`, planPath(ref));
       }
       const revision = feedback && held ? { script: held.script, problems: feedback } : undefined;
-      let { script, modelName } = await writeScript(deps, settings, context, plan, revision);
+      let { script, modelName } = revision
+        ? await reviseScript(deps, settings, context, plan, revision)
+        : await writeScript(deps, settings, context, plan);
       // The free guards first: a draft that breaks a rule they can see is sent
       // back with the exact lines, without spending the paid check or the
-      // workflow's one rewrite on it.
+      // workflow's one rewrite on it. Turn-scoped problems are patched in place
+      // so the rest of the script stays untouched.
       const plannedDeep = plan.deep.map((d) => d.storyId);
       for (let round = 0; round < MAX_GUARD_REPAIRS; round++) {
         const problems = [
@@ -325,9 +330,13 @@ export function podcastActivities(deps: ActivityDeps) {
           ...(feedback ? repeatedRejections(script, feedback) : []),
         ];
         if (problems.length === 0) break;
-        ({ script, modelName } = await writeScript(deps, settings, context, plan, {
+        const guardFeedback = [
+          ...problems.map((p) => `- ${p}`),
+          ...(feedback ? ['', EARLIER_REJECTIONS_HEADER, feedback] : []),
+        ].join('\n');
+        ({ script, modelName } = await reviseScript(deps, settings, context, plan, {
           script,
-          problems: problems.map((p) => `- ${p}`).join('\n'),
+          problems: guardFeedback,
         }));
       }
       const row = {

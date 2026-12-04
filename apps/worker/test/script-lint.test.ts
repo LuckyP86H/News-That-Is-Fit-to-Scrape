@@ -3,10 +3,11 @@
 // rejected "a hundred and forty years" for a story that said "nearly 140 years",
 // and hosts saying what a report does not tell them.
 import {
-  droppedQualifiers,
+  applyScriptPatch,
   type EpisodeMaterial,
   type EpisodeScript,
-  hedgedOnlyNumbers,
+  numberContextLines,
+  parseTargetedProblems,
   repeatedRejections,
   scriptProblems,
 } from '@newsroom/core';
@@ -51,46 +52,24 @@ function turnProblems(text: string, summary: string): string[] {
   }).filter((p) => p.startsWith('Turn 1'));
 }
 
-describe('numbers keep the qualifier the material gives them', () => {
+describe('numbers are paired with their material context for the checker', () => {
   const summary = 'A problem that stood for nearly 140 years was solved this week.';
 
-  test('the 2026-11-27 fault: "nearly 140 years" said as "a hundred and forty years"', () => {
-    const found = turnProblems('A hundred and forty years, and it finally falls.', summary);
-    expect(found.join('\n')).toMatch(/drops the qualifier.*nearly 140/);
+  test('side-by-side number contexts surface spoken numbers next to material wording without qualifier regexes', () => {
+    const lines = numberContextLines(
+      [{ label: 'Turn 1', text: 'A hundred and forty years, and it finally falls.' }],
+      [summary],
+    );
+    const block = lines.join('\n');
+    expect(block).toContain('Turn 1: "A hundred and forty years, and it finally falls."');
+    expect(block).toContain('Sources: "A problem that stood for nearly 140 years was solved this week."');
   });
 
-  test('the same number with a qualifier passes, before or after it', () => {
-    for (const text of [
-      'Nearly a hundred and forty years, and it finally falls.',
-      'Almost a hundred and forty years, and it finally falls.',
-      'About 140 years, and it finally falls.',
-      'A hundred and forty years or so, and it finally falls.',
-    ]) {
-      expect(turnProblems(text, summary), text).toEqual([]);
-    }
-  });
-
-  test('a number the material also states plainly needs no qualifier', () => {
-    const plainToo = `${summary} The proof is 140 pages long.`;
-    expect(turnProblems('A hundred and forty pages of proof.', plainToo)).toEqual([]);
-  });
-
-  test('the same figure twice in one text is judged at each place it appears', () => {
-    // Digits are read before words, so position must not be assumed from order.
-    expect([...hedgedOnlyNumbers(['Nearly 140 years on, the 140-page proof stands.']).keys()]).toEqual([]);
-    expect(
-      droppedQualifiers(
-        'Nearly 140 years, a hundred and forty of them wasted.',
-        hedgedOnlyNumbers(['nearly 140 years']),
-      ),
-    ).toHaveLength(1);
-  });
-
-  test('bounds count as qualifiers too, in English and Chinese', () => {
-    expect([...hedgedOnlyNumbers(['More than 300 teams entered.']).entries()]).toEqual([[300, 'More than 300']]);
-    expect([...hedgedOnlyNumbers(['超过 300 支队伍参赛。']).keys()]).toEqual([300]);
-    expect([...hedgedOnlyNumbers(['300 左右的队伍参赛。']).keys()]).toEqual([300]);
-    expect(droppedQualifiers('Three hundred teams entered.', hedgedOnlyNumbers(['over 300 teams']))).toHaveLength(1);
+  test('unsupported numeric values are still caught deterministically by scriptProblems', () => {
+    expect(turnProblems('A hundred and fifty years, and it finally falls.', summary).join('\n')).toMatch(
+      /not a number any of today's stories states/,
+    );
+    expect(turnProblems('Nearly a hundred and forty years, and it finally falls.', summary)).toEqual([]);
   });
 });
 
@@ -209,5 +188,256 @@ describe('a rewrite does not bring back a line a check rejected (2026-12-02 zh b
   test('a draft without the rejected words passes', () => {
     expect(repeatedRejections(zh('20 个 agent 跑了 350 次实验。'), feedback)).toEqual([]);
     expect(repeatedRejections(zh('一群 agent 跑实验。'), '')).toEqual([]);
+  });
+});
+
+describe('surgical turn-level script repair (2026-12-02 episode-2026-12-01-zh)', () => {
+  const sampleScript: EpisodeScript = {
+    language: 'zh',
+    date: DATE,
+    title: '原标题',
+    description: '原简介',
+    segments: [
+      {
+        kind: 'open',
+        title: '开场',
+        turns: [
+          { speaker: '小雨', kind: 'greeting', text: '大家好，欢迎来到今天这期。' },
+          { speaker: '阿哲', kind: 'news', text: '第一条消息。', storyId: 1 },
+        ],
+      },
+      {
+        kind: 'story',
+        title: '结构化格',
+        storyId: 1,
+        turns: [
+          { speaker: '阿哲', kind: 'news', text: 'OpenAI 做了经典攻击。', storyId: 1 },
+          { speaker: '小雨', kind: 'observe', text: '路子不同。', storyId: 1 },
+          { speaker: '阿哲', kind: 'observe', text: '但都盯着那份对称性。', storyId: 1 },
+        ],
+      },
+      {
+        kind: 'close',
+        title: '结尾',
+        turns: [
+          { speaker: '小雨', kind: 'reflect', text: '今天聊了这件事。' },
+          { speaker: '阿哲', kind: 'signoff', text: '明天见。' },
+        ],
+      },
+    ],
+  };
+
+  test('parseTargetedProblems extracts only current flagged turns and ignores earlier-draft constraints', () => {
+    const feedback = [
+      '- Turn 5: "但都盯着那份对称性。" — 材料未说明 OpenAI 攻击也针对对称性。',
+      '',
+      'Rejected in an earlier draft too; do not bring any of these back:',
+      '- Turn 2: "去改一页幻灯片" — 范围扩大。',
+      '- Turn 99: "理论上能破格密码" — 范围扩大。',
+    ].join('\n');
+    expect(parseTargetedProblems(feedback, 7)).toEqual({
+      turns: [5],
+      metaTitle: false,
+      metaDescription: false,
+      metaSegments: [],
+    });
+  });
+
+  test('parseTargetedProblems recognizes Turn 0 and metadata guards, and falls back for whole-show findings', () => {
+    expect(parseTargetedProblems('- Turn 0: "刷榜" — 不当用词\n- Turn 5: "但都盯着那份对称性。" — 无依据', 7)).toEqual({
+      turns: [5],
+      metaTitle: true,
+      metaDescription: true,
+      metaSegments: 'all',
+    });
+    expect(parseTargetedProblems('- Title or description "测试": "刷榜" is banned.', 7)).toEqual({
+      turns: [],
+      metaTitle: true,
+      metaDescription: true,
+      metaSegments: [],
+    });
+    // A whole-show line beside turn findings does not block the patch; alone it still rewrites.
+    expect(parseTargetedProblems('- Turn 5: bad\n- The show runs about 4.0 minutes; aim for 9 minutes.', 7)).toEqual({
+      turns: [5],
+      metaTitle: false,
+      metaDescription: false,
+      metaSegments: [],
+    });
+    expect(parseTargetedProblems('- The show runs about 4.0 minutes; aim for 9 minutes.', 7)).toBeNull();
+    expect(parseTargetedProblems('- Turn 99: hallucinated turn', 7)).toBeNull();
+    expect(parseTargetedProblems('', 7)).toBeNull();
+    expect(parseTargetedProblems('- Turn 3 (Mia, news): unsupported claim', 7)).toEqual({
+      turns: [3],
+      metaTitle: false,
+      metaDescription: false,
+      metaSegments: [],
+    });
+  });
+
+  test('parseTargetedProblems scopes metadata findings to the flagged field when the script identifies it', () => {
+    expect(
+      parseTargetedProblems('- The description repeats "刷榜", which a check already rejected.', 7, sampleScript),
+    ).toEqual({ turns: [], metaTitle: false, metaDescription: true, metaSegments: [] });
+    expect(
+      parseTargetedProblems(
+        '- The chapter title "结构化格" repeats "刷榜", which a check already rejected.',
+        7,
+        sampleScript,
+      ),
+    ).toEqual({ turns: [], metaTitle: false, metaDescription: false, metaSegments: [1] });
+    expect(parseTargetedProblems('- Turn 0: "原简介" — 不当用词', 7, sampleScript)).toEqual({
+      turns: [],
+      metaTitle: false,
+      metaDescription: true,
+      metaSegments: [],
+    });
+  });
+
+  test('applyScriptPatch edits only targeted turns and keeps every other turn byte-for-byte unchanged', () => {
+    const target = { turns: [5], metaTitle: false, metaDescription: false, metaSegments: [] as number[] };
+    const { script, changed } = applyScriptPatch(
+      sampleScript,
+      {
+        title: '擅自改标题',
+        description: '擅自改简介',
+        segmentTitles: [{ segmentIndex: 1, title: '擅自改章节' }],
+        turns: [
+          { turn: 1, text: '擅自改第一句' },
+          { turn: 5, text: '两条路子都在试探结构化格。' },
+        ],
+      },
+      target,
+    );
+    expect(changed).toBe(true);
+    expect(script.title).toBe('原标题');
+    expect(script.description).toBe('原简介');
+    expect(script.segments[1]?.title).toBe('结构化格');
+    expect(script.segments[0]?.turns[0]?.text).toBe('大家好，欢迎来到今天这期。');
+    expect(script.segments[1]?.turns[0]).toEqual(sampleScript.segments[1]?.turns[0]);
+    expect(script.segments[1]?.turns[1]).toEqual(sampleScript.segments[1]?.turns[1]);
+    expect(script.segments[1]?.turns[2]?.text).toBe('两条路子都在试探结构化格。');
+  });
+
+  test('applyScriptPatch can delete an unnecessary aside turn but never deletes signoff or sole reflect', () => {
+    const dropped = applyScriptPatch(
+      sampleScript,
+      { segmentTitles: [], turns: [{ turn: 5, text: '' }] },
+      { turns: [5], metaTitle: false, metaDescription: false, metaSegments: [] },
+    );
+    expect(dropped.changed).toBe(true);
+    expect(dropped.script.segments[1]?.turns).toHaveLength(2);
+
+    const protectedClose = applyScriptPatch(
+      sampleScript,
+      {
+        segmentTitles: [],
+        turns: [
+          { turn: 6, text: '' },
+          { turn: 7, text: '' },
+        ],
+      },
+      { turns: [6, 7], metaTitle: false, metaDescription: false, metaSegments: [] },
+    );
+    expect(protectedClose.changed).toBe(false);
+    expect(protectedClose.script.segments[2]?.turns).toHaveLength(2);
+  });
+
+  test('applyScriptPatch keeps one reflect when two close reflects are deleted in one patch, and blocks kind stripping', () => {
+    const twoReflects: EpisodeScript = {
+      ...sampleScript,
+      segments: sampleScript.segments.map((segment) =>
+        segment.kind === 'close'
+          ? {
+              ...segment,
+              turns: [
+                { speaker: '小雨', kind: 'reflect' as const, text: '今天聊了这件事。' },
+                { speaker: '阿哲', kind: 'reflect' as const, text: '也聊了那件事。' },
+                { speaker: '阿哲', kind: 'signoff' as const, text: '明天见。' },
+              ],
+            }
+          : segment,
+      ),
+    };
+    const noMeta = { metaTitle: false, metaDescription: false, metaSegments: [] as number[] };
+    const deleted = applyScriptPatch(
+      twoReflects,
+      {
+        segmentTitles: [],
+        turns: [
+          { turn: 6, text: '' },
+          { turn: 7, text: '' },
+        ],
+      },
+      { turns: [6, 7], ...noMeta },
+    );
+    expect(deleted.script.segments[2]?.turns.filter((t) => t.kind === 'reflect')).toHaveLength(1);
+    expect(deleted.addressedAll).toBe(false);
+
+    const kindStripped = applyScriptPatch(
+      sampleScript,
+      {
+        segmentTitles: [],
+        turns: [
+          { turn: 6, text: '换个说法收尾。', kind: 'observe' },
+          { turn: 7, text: '就这样吧。', kind: 'react' },
+        ],
+      },
+      { turns: [6, 7], ...noMeta },
+    );
+    expect(kindStripped.script.segments[2]?.turns[0]?.kind).toBe('reflect');
+    expect(kindStripped.script.segments[2]?.turns[1]?.kind).toBe('signoff');
+  });
+
+  test('applyScriptPatch reports addressedAll only when every flagged turn and metadata field changed', () => {
+    const noMeta = { metaTitle: false, metaDescription: false, metaSegments: [] as number[] };
+    const partial = applyScriptPatch(
+      sampleScript,
+      { segmentTitles: [], turns: [{ turn: 5, text: '两条路子都在试探结构化格。' }] },
+      { turns: [4, 5], ...noMeta },
+    );
+    expect(partial.changed).toBe(true);
+    expect(partial.addressedAll).toBe(false);
+
+    const metaOnly = applyScriptPatch(
+      sampleScript,
+      { title: '新标题', segmentTitles: [], turns: [] },
+      { turns: [], metaTitle: true, metaDescription: false, metaSegments: [] },
+    );
+    expect(metaOnly.script.title).toBe('新标题');
+    expect(metaOnly.script.description).toBe('原简介');
+    expect(metaOnly.addressedAll).toBe(true);
+  });
+
+  test('applyScriptPatch never empties a segment, preserves speaker/storyId, and ignores whitespace-only edits', () => {
+    const noMeta = { metaTitle: false, metaDescription: false, metaSegments: [] as number[] };
+    const emptied = applyScriptPatch(
+      sampleScript,
+      {
+        segmentTitles: [],
+        turns: [
+          { turn: 1, text: '' },
+          { turn: 2, text: '' },
+        ],
+      },
+      { turns: [1, 2], ...noMeta },
+    );
+    expect(emptied.script.segments[0]?.turns).toHaveLength(2);
+    expect(emptied.changed).toBe(false);
+
+    const edited = applyScriptPatch(
+      sampleScript,
+      { segmentTitles: [], turns: [{ turn: 5, text: '  两条路子都在试探结构化格。  ' }] },
+      { turns: [5], ...noMeta },
+    );
+    expect(edited.script.segments[1]?.turns[2]?.speaker).toBe('阿哲');
+    expect(edited.script.segments[1]?.turns[2]?.storyId).toBe(1);
+
+    const whitespaceOnly = applyScriptPatch(
+      sampleScript,
+      { segmentTitles: [], turns: [{ turn: 5, text: '但都盯着那份对称性。' }] },
+      { turns: [5], ...noMeta },
+    );
+    expect(whitespaceOnly.changed).toBe(false);
+    expect(whitespaceOnly.addressedAll).toBe(false);
   });
 });

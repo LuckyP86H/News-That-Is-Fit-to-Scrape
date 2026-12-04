@@ -377,3 +377,114 @@ export function unsupportedNumbers(text: string, allowed: readonly number[]): st
     .filter((m) => m.claim && !allowed.some((v) => sameNumber(v, m.value)))
     .map((m) => m.text);
 }
+
+/**
+ * Finds the next unclaimed standalone occurrence of `mention` in NFKC-normalized
+ * `text`, ignoring substrings inside larger numbers or words ("5" in "15",
+ * 五 in 十五, "one" in "someone").
+ */
+export function findMentionIndex(normalizedText: string, mention: string, taken: Set<number>): number {
+  const standsAlone = (at: number): boolean => {
+    const before = at > 0 ? (normalizedText[at - 1] as string) : '';
+    const after = normalizedText[at + mention.length] ?? '';
+    const first = mention[0] as string;
+    if (/\d/.test(first)) return !/[\d.]/.test(before) && !/\d/.test(after);
+    if (/[A-Za-z]/.test(first)) return !/[A-Za-z]/.test(before) && !/[A-Za-z]/.test(after);
+    return (
+      !/[零〇一二两三四五六七八九十百千万亿点]/.test(before) && !/[零〇一二两三四五六七八九十百千万亿点]/.test(after)
+    );
+  };
+  let at = normalizedText.indexOf(mention);
+  while (at >= 0 && (taken.has(at) || !standsAlone(at))) at = normalizedText.indexOf(mention, at + 1);
+  if (at >= 0) taken.add(at);
+  return at;
+}
+
+const SNIPPET_RADIUS = 48;
+const SENTENCE_BREAK = /[.!?。！？\n]/;
+
+/** A short verbatim clause around `[at, at + length]` without splitting words or crossing sentences. */
+function localSnippet(text: string, at: number, length: number): string {
+  const leftRaw = text.slice(Math.max(0, at - SNIPPET_RADIUS), at);
+  const leftParts = leftRaw.split(SENTENCE_BREAK);
+  let left = leftParts.at(-1) ?? '';
+  // When truncated mid-window (not at a sentence boundary), drop any partial leading Latin word.
+  if (leftParts.length === 1 && at > SNIPPET_RADIUS && /^[A-Za-z0-9]/.test(left)) {
+    left = left.replace(/^[A-Za-z0-9'-]+\s*/, '');
+  }
+  const end = at + length;
+  const rightRaw = text.slice(end, Math.min(text.length, end + SNIPPET_RADIUS));
+  const rightBreak = rightRaw.search(SENTENCE_BREAK);
+  let right = rightBreak >= 0 ? rightRaw.slice(0, rightBreak + 1) : rightRaw;
+  if (rightBreak < 0 && end + SNIPPET_RADIUS < text.length && /[A-Za-z0-9]$/.test(right)) {
+    right = right.replace(/\s*[A-Za-z0-9'-]+$/, '');
+  }
+  return `${left}${text.slice(at, end)}${right}`.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Deterministic side-by-side context pairs for every claimed number appearing in
+ * `claims` that matches a numeric value in `sources`. Used to ground model fact
+ * checks so the checker compares qualifiers, bounds, and direction directly
+ * without enumerating natural-language bound phrases in regexes.
+ */
+export function numberContextLines(
+  claims: readonly { label: string; text: string }[],
+  sources: readonly string[],
+): string[] {
+  const sourceSnippets: { value: number; snippet: string }[] = [];
+  for (const raw of sources) {
+    if (!raw) continue;
+    const text = raw.normalize('NFKC').replace(/\s+/g, ' ');
+    const taken = new Set<number>();
+    for (const m of numberMentions(text)) {
+      const at = findMentionIndex(text, m.text, taken);
+      if (at < 0) continue;
+      const snippet = localSnippet(text, at, m.text.length);
+      if (!sourceSnippets.some((s) => sameNumber(s.value, m.value) && s.snippet === snippet)) {
+        sourceSnippets.push({ value: m.value, snippet });
+      }
+    }
+  }
+
+  const groups: { value: number; display: string; entries: { label: string; snippet: string }[] }[] = [];
+  for (const { label, text: raw } of claims) {
+    if (!raw) continue;
+    const text = raw
+      .normalize('NFKC')
+      .replace(/<[^<>]{1,40}>/g, ' ')
+      .replaceAll('|', ' ')
+      .replace(/\s+/g, ' ');
+    const taken = new Set<number>();
+    for (const m of numberMentions(text)) {
+      const at = findMentionIndex(text, m.text, taken);
+      if (!m.claim || at < 0) continue;
+      const snippet = localSnippet(text, at, m.text.length);
+      let group = groups.find((g) => sameNumber(g.value, m.value));
+      if (!group) {
+        group = { value: m.value, display: m.text, entries: [] };
+        groups.push(group);
+      }
+      if (!group.entries.some((e) => e.label === label && e.snippet === snippet)) {
+        group.entries.push({ label, snippet });
+      }
+    }
+  }
+
+  const lines: string[] = [];
+  for (const group of groups) {
+    const matchedSources = sourceSnippets
+      .filter((s) => sameNumber(s.value, group.value))
+      .map((s) => s.snippet)
+      .slice(0, 3);
+    // Only surface paired numbers that exist in sources; invented figures (>10)
+    // are already caught deterministically by unsupportedNumbers / summaryNumberProblems.
+    if (matchedSources.length === 0) continue;
+    lines.push(`- ${group.display}:`);
+    for (const entry of group.entries.slice(0, 4)) {
+      lines.push(`  ${entry.label}: "${entry.snippet}"`);
+    }
+    lines.push(`  Sources: ${matchedSources.map((s) => `"${s}"`).join(' | ')}`);
+  }
+  return lines;
+}

@@ -9,7 +9,9 @@ import {
   StorySummary,
   type SummaryCheck,
   SummaryCheckAnswer,
+  SummaryCheckAnswerWithNumbers,
   sourceMaterialProblems,
+  summaryNumberContexts,
   summaryNumberProblems,
   VocabularyCheck,
   type VocabularyItem,
@@ -86,7 +88,7 @@ export function buildPrompt(articles: ArticleExcerpt[], audience: string, feedba
   if (feedback) {
     parts.push(
       '',
-      'A fact-check of your previous version found these problems. Write a corrected version that fixes every one, still using only facts stated in the sources:',
+      'A fact-check of your previous version found these problems. Write a corrected version that fixes every one, still using only facts stated in the sources (do not add negative claims or speculation from the checker notes):',
       feedback,
     );
   }
@@ -114,6 +116,7 @@ export function buildCheckPrompt(
     whyZh: string;
   },
 ): string {
+  const numberContexts = summaryNumberContexts(summary, articles);
   return [
     'You are a careful fact-checker verifying a news summary against its sources. The sources may be in English or Chinese.',
     '',
@@ -124,7 +127,7 @@ export function buildCheckPrompt(
     '- a cause or result the sources do not state, presented as fact;',
     '- the English and Chinese versions saying different things.',
     '',
-    'These are NOT problems: paraphrase, translation, condensing, an obvious equivalent ("halt" for "pause"), a close translation of a name or term ("Embodied AI" for 具身智能), leaving details out (naming some items of a list, not all), or wording and style.',
+    'These are NOT problems: paraphrase, translation, condensing, an obvious equivalent ("halt" for "pause"), a close translation of a name or term ("Embodied AI" for 具身智能), leaving details out (omitting a count, a name, or some items of a list), or wording and style.',
     "Each source's title is part of that source: a fact stated only in a title is stated by the sources.",
     'Judge only against the sources, never against your own knowledge: a product, model, version or event the sources name exists for this check, however unfamiliar it is to you.',
     "Judge dates only against the sources. Do not compare them with today's date or with what you believe has happened yet: a date that seems to be in the future is correct if the sources state it. The tense and certainty around a date must still match the sources: a plan to ship on a date is not a release on it.",
@@ -149,6 +152,17 @@ export function buildCheckPrompt(
     `Headline (ZH): ${summary.headlineZh}`,
     `Summary (ZH): ${summary.summaryZh}`,
     `Why (ZH): ${summary.whyZh || '(none)'}`,
+    ...(numberContexts.length > 0
+      ? [
+          '',
+          'Numbers to verify — you MUST include one entry in `numberChecks` for EVERY number listed below (do not leave `numberChecks` empty), judging `verdict` by meaning across languages:',
+          '- "match": same meaning/direction in either language ("up to 2,200" / "peaks at 2,200" / "封顶 2200" == "最高可达 2200"; "over 30B" / "超 30B" == "30B以上"; "below 250" / "低于 250" / "250-ton threshold" == "less than 250"; "sub-1T" == "1T以下"; "4.1% or less" matches a range topping out at 4.1%; "about 40%" softening exact "40%" is also "match"; a figure stated both plainly and with a qualifier in the sources allows either).',
+          '- "added-bound": summary adds a strict bound (over/more than/under/less than/up to/at least/超/以上/以下) to a figure the sources state ONLY plainly.',
+          '- "dropped-qualifier": sources state a figure ONLY with a bound or approximation ("nearly 140", "less than 250") and summary states it plainly.',
+          '- "reversed-bound": bound points the opposite way ("under 30" for "more than 30").',
+          ...numberContexts,
+        ]
+      : []),
   ].join('\n');
 }
 
@@ -268,16 +282,36 @@ export function llmActivities(deps: ActivityDeps) {
       if (done) return { storyId, skipped: true };
 
       const articles = articlesForStory(storyId);
-      const { object, modelName } = await generateStructured({
-        db,
-        chain: chainFor(deps, 'writer'),
-        schema: StorySummary,
-        prompt: buildPrompt(articles, readFileSync(AUDIENCE_PATH, 'utf8'), feedback),
-        purpose: 'summarize',
-        storyId,
-      });
-      const limited = isTitleOnly(articles) ? limitToTitle(object) : object;
-      const summary = withNamesRestored({ ...limited, vocabulary: limited.vocabulary.slice(0, MAX_VOCABULARY_CARDS) });
+      const audience = readFileSync(AUDIENCE_PATH, 'utf8');
+      const draft = async (notes?: string, purpose = 'summarize') => {
+        const { object, modelName } = await generateStructured({
+          db,
+          chain: chainFor(deps, 'writer'),
+          schema: StorySummary,
+          prompt: buildPrompt(articles, audience, notes),
+          purpose,
+          storyId,
+        });
+        const limited = isTitleOnly(articles) ? limitToTitle(object) : object;
+        return {
+          summary: withNamesRestored({ ...limited, vocabulary: limited.vocabulary.slice(0, MAX_VOCABULARY_CARDS) }),
+          modelName,
+        };
+      };
+      let { summary, modelName } = await draft(feedback);
+      // Repair deterministic number faults inside summarizeStory so they do not
+      // consume storyWorkflow's single rewrite before the model check runs.
+      // Each repair draft is re-checked; at most two attempts, then the draft
+      // is stored as-is and checkSummary surfaces whatever remains.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const numberProblems = summaryNumberProblems(summary, articles);
+        if (numberProblems.length === 0) break;
+        const repairFeedback = [
+          ...numberProblems.map((p) => `- ${p}`),
+          ...(feedback ? ['', 'Keep these fixes from the earlier check too:', feedback] : []),
+        ].join('\n');
+        ({ summary, modelName } = await draft(repairFeedback, 'summarize-repair'));
+      }
       db.insert(schema.summaries)
         .values({ storyId, promptVersion, model: modelName, ...summary })
         .onConflictDoNothing()
@@ -411,22 +445,40 @@ export function llmActivities(deps: ActivityDeps) {
       // material ("the excerpt contains no text") fails without a model
       // call — the model check cannot catch it, since such a summary is
       // faithful to an empty excerpt. No llm_calls row: nothing was called.
+      const articles = articlesForStory(storyId);
+      // Run both the free number check and the model check together so any
+      // workflow rewrite receives every finding at once instead of spending its
+      // only retry before the model checker has seen the summary.
+      const numberProblems = summaryNumberProblems(summary, articles);
       const metaProblems = sourceMaterialProblems(summary);
-      if (metaProblems.length > 0) return { ok: false, problems: metaProblems };
-      // Numbers are checked for free too (2026-12-01: "over 30" for a plain 30).
-      const numberProblems = summaryNumberProblems(summary, articlesForStory(storyId));
-      if (numberProblems.length > 0) return { ok: false, problems: numberProblems };
+      if (metaProblems.length > 0) return { ok: false, problems: [...metaProblems, ...numberProblems] };
 
-      const { object } = await generateStructured({
-        db,
-        chain: chainFor(deps, 'checker'),
-        schema: SummaryCheckAnswer,
-        prompt: buildCheckPrompt(articlesForStory(storyId), summary),
-        purpose: 'check',
-        storyId,
-        temperature: 0,
-      });
-      return verdictFromCheck(object, Object.values(summary).join('\n'));
+      const hasPairedNumbers = summaryNumberContexts(summary, articles).length > 0;
+      let verdict: ReturnType<typeof verdictFromCheck>;
+      try {
+        const { object } = await generateStructured({
+          db,
+          chain: chainFor(deps, 'checker'),
+          schema: hasPairedNumbers ? SummaryCheckAnswerWithNumbers : SummaryCheckAnswer,
+          prompt: buildCheckPrompt(articles, summary),
+          purpose: 'check',
+          storyId,
+          temperature: 0,
+        });
+        verdict = verdictFromCheck(object, Object.values(summary).join('\n'));
+      } catch (error) {
+        // A checker outage must not turn a free deterministic fail into
+        // activity retries; with no number faults there is nothing to
+        // return, so the failure still propagates.
+        if (numberProblems.length === 0) throw error;
+        return { ok: false, problems: numberProblems };
+      }
+      if (numberProblems.length === 0) return verdict;
+      // Drop model findings that quote a figure a number problem already covers.
+      const quotedFigures = numberProblems.flatMap((p) => [...p.matchAll(/"([^"]+)"/g)].map((m) => m[1] as string));
+      const modelProblems = verdict.problems.filter((p) => !quotedFigures.some((q) => q && p.includes(q)));
+      const problems = [...numberProblems, ...modelProblems];
+      return verdict.ignored ? { ok: false, problems, ignored: verdict.ignored } : { ok: false, problems };
     },
 
     /**

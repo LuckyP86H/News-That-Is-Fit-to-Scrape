@@ -1,11 +1,14 @@
-// The three prompts of an episode: the producer's plan, the dialogue, and the
-// strict check. Each opens with a fixed role marker that test mocks dispatch on.
+// The four prompts of an episode: the producer's plan, the dialogue, the
+// surgical repair, and the strict check. Each opens with a fixed role marker
+// that test mocks dispatch on.
 import {
   type EpisodeMaterial,
   type EpisodePlan,
   type EpisodeScript,
   type EpisodeStory,
+  numberContextLines,
   type PodcastLanguage,
+  type ScriptRepairTarget,
   type ShowShape,
   storyDepth,
   UNITS_PER_MINUTE,
@@ -13,10 +16,11 @@ import {
 import type { LanguageConfig } from './config.ts';
 
 /** Bump when a prompt here changes: scripts are keyed on it and the show bible's version. */
-export const PODCAST_PROMPT_VERSION = 'p2';
+export const PODCAST_PROMPT_VERSION = 'p3';
 
 export const PRODUCER_MARKER = 'podcast producer';
 export const WRITER_MARKER = 'podcast scriptwriter';
+export const REPAIR_MARKER = 'podcast script editor';
 export const CHECKER_MARKER = 'podcast script checker';
 
 export interface ShowContext {
@@ -224,6 +228,110 @@ export function writerPrompt(
   return lines.join('\n');
 }
 
+/**
+ * Surgical turn-level repair prompt: shows only the flagged turns (with brief
+ * surrounding context) and asks for a `ScriptPatch` covering only those turns
+ * (and metadata when Turn 0 was flagged). Unflagged turns are untouched by code.
+ */
+export function repairPrompt(
+  context: ShowContext,
+  script: EpisodeScript,
+  problems: string,
+  target: ScriptRepairTarget,
+): string {
+  const { show, material, language } = context;
+  const [a, b] = show.hosts;
+  const flagged = new Set(target.turns);
+  const flat: {
+    n: number;
+    segmentIndex: number;
+    segmentKind: string;
+    segmentTitle: string;
+    storyId?: number;
+    speaker: string;
+    kind: string;
+    text: string;
+  }[] = [];
+  let n = 0;
+  script.segments.forEach((segment, segmentIndex) => {
+    for (const turn of segment.turns) {
+      n++;
+      flat.push({
+        n,
+        segmentIndex,
+        segmentKind: segment.kind,
+        segmentTitle: segment.title,
+        storyId: turn.storyId ?? segment.storyId,
+        speaker: turn.speaker,
+        kind: turn.kind,
+        text: turn.text,
+      });
+    }
+  });
+
+  // Show ±2 turns of read-only context around each flagged turn, merged in order.
+  const shown = new Set<number>();
+  for (const t of target.turns) {
+    for (let k = Math.max(1, t - 2); k <= Math.min(flat.length, t + 2); k++) shown.add(k);
+  }
+  const excerpts: string[] = [];
+  let lastShown = 0;
+  let lastSeg = -1;
+  for (const item of flat) {
+    if (!shown.has(item.n)) continue;
+    if (lastShown > 0 && item.n > lastShown + 1) excerpts.push('...');
+    if (item.segmentIndex !== lastSeg) {
+      excerpts.push(
+        `-- segment ${item.segmentIndex}: ${item.segmentKind}${item.storyId ? ` (story ${item.storyId})` : ''}, chapter title: ${item.segmentTitle}`,
+      );
+      lastSeg = item.segmentIndex;
+    }
+    const tag = flagged.has(item.n) ? '[FIX]' : '[context]';
+    excerpts.push(
+      `${tag} ${item.n}. [${item.kind}${item.storyId ? ` story ${item.storyId}` : ''}] ${item.speaker}: ${item.text}`,
+    );
+    lastShown = item.n;
+  }
+
+  const mentioned = new Set(script.segments.flatMap((s) => [s.storyId, ...s.turns.map((t) => t.storyId)]));
+  const lines = [
+    `Role: ${REPAIR_MARKER}. Fix only the flagged lines of this ${language === 'en' ? 'English' : 'Mandarin Chinese'} podcast script between ${a.name} and ${b.name}.`,
+    'Every other turn stays byte-for-byte unchanged, so your replacements must fit naturally with the surrounding [context] lines.',
+    '',
+    'Rules:',
+    '- Return replacements ONLY for the turns marked [FIX] (and title, description or segmentTitles only for the metadata fields listed below as flagged). Speaker and turn kind stay as they are; fix the words, not the structure.',
+    '- Fix each flagged line by stating only facts explicitly in the material below, turning an unsupported assertion into an honest host question or hedged opinion, or setting text to "" to delete an unnecessary offending aside/reaction.',
+    '- Never replace a flagged claim with a new unstated fact, comparison, cause or number, and never bring back anything rejected earlier.',
+    '- Keep the natural spoken style and language of the show.',
+    '',
+    'Problems to fix:',
+    problems,
+  ];
+  const flaggedMeta: string[] = [];
+  if (target.metaTitle) flaggedMeta.push(`Episode title: ${script.title}`);
+  if (target.metaDescription) flaggedMeta.push(`Episode description: ${script.description}`);
+  script.segments.forEach((s, i) => {
+    if (target.metaSegments === 'all' || target.metaSegments.includes(i)) {
+      flaggedMeta.push(`Segment ${i} (${s.kind}) title: ${s.title}`);
+    }
+  });
+  if (flaggedMeta.length > 0) {
+    lines.push('', 'Flagged metadata (Turn 0) — only these fields may change:', ...flaggedMeta);
+  }
+  if (excerpts.length > 0) {
+    lines.push('', 'Flagged turns with surrounding context:', ...excerpts);
+  }
+  lines.push(
+    '',
+    `Date: ${material.date} (${spokenDate(material.date, language)}).`,
+    ...material.words.map((w) => `Checked vocabulary card: ${w.term}: ${w.definitionEn} / ${w.glossZh}`),
+    '',
+    'Material:',
+    ...material.stories.filter((s) => mentioned.has(s.storyId)).map((s) => storyBlock(s, language)),
+  );
+  return lines.join('\n');
+}
+
 export function checkerPrompt(context: ShowContext, script: EpisodeScript): string {
   const { material, language } = context;
   let n = 0;
@@ -236,6 +344,29 @@ export function checkerPrompt(context: ShowContext, script: EpisodeScript): stri
     }),
   ]);
   const mentioned = new Set(script.segments.flatMap((s) => [s.storyId, ...s.turns.map((t) => t.storyId)]));
+  const mentionedStories = material.stories.filter((s) => mentioned.has(s.storyId));
+  const scriptClaims: { label: string; text: string }[] = [
+    { label: 'Turn 0 (title)', text: script.title },
+    { label: 'Turn 0 (description)', text: script.description },
+  ];
+  let turnIndex = 0;
+  for (const segment of script.segments) {
+    scriptClaims.push({ label: 'Turn 0 (chapter)', text: segment.title });
+    for (const t of segment.turns) {
+      turnIndex++;
+      scriptClaims.push({ label: `Turn ${turnIndex}`, text: t.text });
+    }
+  }
+  const sourceTexts = mentionedStories.flatMap((s) => [
+    s.headlineEn,
+    s.summaryEn,
+    s.whyEn,
+    s.headlineZh,
+    s.summaryZh,
+    s.whyZh,
+    ...s.sources.flatMap((src) => [src.title, src.excerpt]),
+  ]);
+  const numberContexts = numberContextLines(scriptClaims, sourceTexts);
   return [
     `Role: ${CHECKER_MARKER}. You verify a ${language === 'en' ? 'English' : 'Mandarin'} two-host news podcast script against the only material it was allowed to use. Be strict about facts and fair about conversation.`,
     '',
@@ -250,7 +381,7 @@ export function checkerPrompt(context: ShowContext, script: EpisodeScript): stri
     'Report a violation when a turn:',
     '- states or implies anything about an event, company, product or person that the material does not state (a new number, name, date, cause, motive, outcome, quote, comparison or capability), in any kind of turn, including reactions and questions that assume it;',
     '- gets a stated fact wrong, swaps who did what, or makes it stronger than the material ("may" becoming "will", one benchmark becoming "all benchmarks");',
-    '- does arithmetic on the numbers or rounds them;',
+    '- does arithmetic on the numbers or rounds them, or changes a number’s qualifier, bound or direction (dropping "nearly" / "over" / "up to", adding a bound the material lacks, or reversing direction);',
     '- links two stated facts with a cause or purpose the material does not state (because, in order to, so that, 因为, 为了, 配合): "happens as" or "时间上赶上" is not "because";',
     '- offers a comparison point the material does not have ("normally you would get only...", "平时能提升…就不错了");',
     '- in an "explain" turn, adds anything about this particular event, gives a general definition that is wrong, or guesses what a named thing is from its name;',
@@ -273,11 +404,18 @@ export function checkerPrompt(context: ShowContext, script: EpisodeScript): stri
     ...material.words.map((w) => `Checked vocabulary card: ${w.term}: ${w.definitionEn} / ${w.glossZh}`),
     '',
     'Material:',
-    ...material.stories.filter((s) => mentioned.has(s.storyId)).map((s) => storyBlock(s, language)),
+    ...mentionedStories.map((s) => storyBlock(s, language)),
     '',
     'Script:',
     `Episode title: ${script.title}`,
     `Episode description: ${script.description}`,
     ...turns,
+    ...(numberContexts.length > 0
+      ? [
+          '',
+          'Numbers to verify side by side (check whether each spoken number keeps the same qualifier, bound and direction as the material; report a violation on its turn only if it adds, drops or reverses one):',
+          ...numberContexts,
+        ]
+      : []),
   ].join('\n');
 }
