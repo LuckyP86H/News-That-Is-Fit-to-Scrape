@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'vitest';
-import { quotesSummary, StorySummary, sourceMaterialProblems, verdictFromCheck } from '../src/index.ts';
+import {
+  quotesSummary,
+  StorySummary,
+  sourceMaterialProblems,
+  summaryFormatProblems,
+  verdictFromCheck,
+} from '../src/index.ts';
 
 function vocabularyItem(term: string) {
   return { term, definitionEn: `Definition of ${term}`, glossZh: '释义' };
@@ -172,5 +178,39 @@ describe('verdictFromCheck', () => {
     expect(verdict.problems).toHaveLength(2);
     expect(verdict.problems[0]).toContain('Number "30": summary adds qualifier "over"');
     expect(verdict.problems[1]).toContain('"Northwind World 2026"');
+  });
+});
+
+describe('summaryFormatProblems (2026-12-04 story-143 "," headline)', () => {
+  const valid = summaryWithVocabulary(0);
+
+  test('passes valid bilingual summaries including short mixed-script Chinese headlines and empty why fields', () => {
+    expect(summaryFormatProblems({ ...valid, whyEn: '', whyZh: '' })).toEqual([]);
+    expect(summaryFormatProblems({ ...valid, headlineZh: 'OpenAI 发布 GPT-5' })).toEqual([]);
+  });
+
+  test('flags punctuation-only, blank, or wrong-script headlines and summaries', () => {
+    expect(summaryFormatProblems({ ...valid, headlineZh: ', ' })).toEqual([
+      expect.stringContaining('Chinese headline (", ") is empty or malformed'),
+    ]);
+    expect(summaryFormatProblems({ ...valid, headlineZh: 'OpenAI' })).toEqual([
+      expect.stringContaining('Chinese headline ("OpenAI") is empty or malformed'),
+    ]);
+    expect(summaryFormatProblems({ ...valid, headlineEn: '...' })).toEqual([
+      expect.stringContaining('English headline ("...") is empty or malformed'),
+    ]);
+    expect(summaryFormatProblems({ ...valid, summaryEn: '   ' })).toEqual([
+      expect.stringContaining('English summary ("   ") is empty or malformed'),
+    ]);
+    expect(summaryFormatProblems({ ...valid, summaryZh: '—' })).toEqual([
+      expect.stringContaining('Chinese summary ("—") is empty or malformed'),
+    ]);
+  });
+
+  test('flags non-empty malformed why fields while allowing empty ones', () => {
+    expect(summaryFormatProblems({ ...valid, whyEn: ', ', whyZh: '...' })).toEqual([
+      expect.stringContaining('English "why" (", ") is malformed'),
+      expect.stringContaining('Chinese "why" ("...") is malformed'),
+    ]);
   });
 });
