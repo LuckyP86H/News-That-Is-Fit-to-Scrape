@@ -11,6 +11,7 @@ import {
   SummaryCheckAnswer,
   SummaryCheckAnswerWithNumbers,
   sourceMaterialProblems,
+  summaryFormatProblems,
   summaryNumberContexts,
   summaryNumberProblems,
   VocabularyCheck,
@@ -299,15 +300,15 @@ export function llmActivities(deps: ActivityDeps) {
         };
       };
       let { summary, modelName } = await draft(feedback);
-      // Repair deterministic number faults inside summarizeStory so they do not
-      // consume storyWorkflow's single rewrite before the model check runs.
-      // Each repair draft is re-checked; at most two attempts, then the draft
-      // is stored as-is and checkSummary surfaces whatever remains.
+      // Repair deterministic format and number faults inside summarizeStory so
+      // they do not consume storyWorkflow's single rewrite before the model
+      // check runs. Each repair draft is re-checked; at most two attempts, then
+      // the draft is stored as-is and checkSummary surfaces whatever remains.
       for (let attempt = 0; attempt < 2; attempt++) {
-        const numberProblems = summaryNumberProblems(summary, articles);
-        if (numberProblems.length === 0) break;
+        const deterministicProblems = [...summaryFormatProblems(summary), ...summaryNumberProblems(summary, articles)];
+        if (deterministicProblems.length === 0) break;
         const repairFeedback = [
-          ...numberProblems.map((p) => `- ${p}`),
+          ...deterministicProblems.map((p) => `- ${p}`),
           ...(feedback ? ['', 'Keep these fixes from the earlier check too:', feedback] : []),
         ].join('\n');
         ({ summary, modelName } = await draft(repairFeedback, 'summarize-repair'));
@@ -449,9 +450,12 @@ export function llmActivities(deps: ActivityDeps) {
       // Run both the free number check and the model check together so any
       // workflow rewrite receives every finding at once instead of spending its
       // only retry before the model checker has seen the summary.
+      const formatProblems = summaryFormatProblems(summary);
       const numberProblems = summaryNumberProblems(summary, articles);
       const metaProblems = sourceMaterialProblems(summary);
-      if (metaProblems.length > 0) return { ok: false, problems: [...metaProblems, ...numberProblems] };
+      if (formatProblems.length > 0 || metaProblems.length > 0) {
+        return { ok: false, problems: [...formatProblems, ...metaProblems, ...numberProblems] };
+      }
 
       const hasPairedNumbers = summaryNumberContexts(summary, articles).length > 0;
       let verdict: ReturnType<typeof verdictFromCheck>;

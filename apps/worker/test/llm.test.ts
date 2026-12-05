@@ -277,6 +277,74 @@ describe('checkSummary (Step 8 self-check)', () => {
     expect(deps.db.select().from(schema.summaries).all()[0]?.summaryEn).toContain('840 million');
   });
 
+  test('summarizeStory repairs a malformed headline in place before checkSummary runs (2026-12-04 story-143)', async () => {
+    const brokenHeadline = mockModel(
+      JSON.stringify({
+        ...JSON.parse(GOOD_SUMMARY),
+        headlineZh: ', ',
+      }),
+    );
+    const fixed = mockModel(GOOD_SUMMARY);
+    let summarizeCalls = 0;
+    const prompts: string[] = [];
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) => {
+        summarizeCalls++;
+        prompts.push(JSON.stringify(options.prompt));
+        return summarizeCalls === 1 ? brokenHeadline.doStream(options) : fixed.doStream(options);
+      },
+    });
+    const deps = testDeps({ model });
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const storyId = seedStory(deps);
+
+    await new MockActivityEnvironment().run(acts.summarizeStory, { storyId });
+
+    expect(summarizeCalls).toBe(2);
+    expect(prompts[1]).toContain('Chinese headline');
+    expect(prompts[1]).toContain('is empty or malformed');
+    expect(
+      deps.db
+        .select()
+        .from(schema.llmCalls)
+        .all()
+        .map((c) => c.purpose),
+    ).toEqual(['summarize', 'summarize-repair']);
+    expect(deps.db.select().from(schema.summaries).all()[0]?.headlineZh).toBe('英伟达营收创纪录');
+  });
+
+  test('checkSummary rejects a malformed headline deterministically without calling the checker model', async () => {
+    let checkCalls = 0;
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async () => {
+        checkCalls++;
+        throw new Error('checker model should not be called');
+      },
+    });
+    const deps = testDeps({ model });
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const storyId = seedStory(deps);
+    deps.db
+      .insert(schema.summaries)
+      .values({
+        storyId,
+        promptVersion: PROMPT_VERSION,
+        model: 'mock-model',
+        ...JSON.parse(GOOD_SUMMARY),
+        headlineZh: ', ',
+      })
+      .run();
+
+    const verdict = await new MockActivityEnvironment().run(acts.checkSummary, { storyId });
+    expect(verdict.ok).toBe(false);
+    expect(verdict.problems).toEqual([expect.stringContaining('Chinese headline (", ") is empty or malformed')]);
+    expect(checkCalls).toBe(0);
+  });
+
   test('checkSummary combines lingering number findings with the model check instead of skipping the model', async () => {
     const badSummary = mockModel(
       JSON.stringify({

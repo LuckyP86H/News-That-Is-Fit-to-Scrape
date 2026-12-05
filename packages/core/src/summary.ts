@@ -334,3 +334,62 @@ export function sourceMaterialProblems(summary: {
       'and never mention excerpts, missing text or the sources themselves.',
   ];
 }
+
+const EN_WORD = /[A-Za-z]{2,}/;
+const ZH_CHAR = /\p{Script=Han}/gu;
+
+function hanCount(text: string): number {
+  return text.match(ZH_CHAR)?.length ?? 0;
+}
+
+/**
+ * Deterministic structural guard for summary text fields. Catches degenerate
+ * model output that satisfies Zod's `.min(1)` (for example `headlineZh: ", "`
+ * seen on 2026-12-04 story-143) without adding heavy regex constraints to
+ * Ollama's GBNF grammar.
+ *
+ * Required English fields must contain at least one English word; required
+ * Chinese fields must contain at least two Chinese characters. Optional "why"
+ * fields may be empty, but when non-empty must satisfy the same rule.
+ */
+export function summaryFormatProblems(summary: {
+  headlineEn: string;
+  summaryEn: string;
+  headlineZh: string;
+  summaryZh: string;
+  whyEn?: string;
+  whyZh?: string;
+}): string[] {
+  const problems: string[] = [];
+  if (!EN_WORD.test(summary.headlineEn)) {
+    problems.push(
+      `English headline (${JSON.stringify(summary.headlineEn)}) is empty or malformed. Write a complete, concrete English headline.`,
+    );
+  }
+  if (!EN_WORD.test(summary.summaryEn)) {
+    problems.push(
+      `English summary (${JSON.stringify(summary.summaryEn)}) is empty or malformed. Write 1-3 complete English sentences from the sources.`,
+    );
+  }
+  if (hanCount(summary.headlineZh) < 2) {
+    problems.push(
+      `Chinese headline (${JSON.stringify(summary.headlineZh)}) is empty or malformed. Write a complete, natural Chinese headline.`,
+    );
+  }
+  if (hanCount(summary.summaryZh) < 2) {
+    problems.push(
+      `Chinese summary (${JSON.stringify(summary.summaryZh)}) is empty or malformed. Write 1-3 complete Chinese sentences from the sources.`,
+    );
+  }
+  if (summary.whyEn && summary.whyEn.trim().length > 0 && !EN_WORD.test(summary.whyEn)) {
+    problems.push(
+      `English "why" (${JSON.stringify(summary.whyEn)}) is malformed. Write a complete English sentence or leave it empty.`,
+    );
+  }
+  if (summary.whyZh && summary.whyZh.trim().length > 0 && hanCount(summary.whyZh) < 2) {
+    problems.push(
+      `Chinese "why" (${JSON.stringify(summary.whyZh)}) is malformed. Write a complete Chinese sentence or leave it empty.`,
+    );
+  }
+  return problems;
+}
