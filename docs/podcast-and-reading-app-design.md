@@ -298,7 +298,7 @@ prices:   # USD per unit, used by the budget guard; free tier = 0
   - Cost: $0 on the free tier, and well under $1 a month paid *(estimate)*.
 - **Input:** the day's stored stories, the show bible for that language, the lexicon, the transition library, and up to two recent episode topics for grounded callbacks ("we covered this on Tuesday", only when the database says so).
 - **Output:** a typed JSON script `{ language, turns: [{ speaker, kind, text, storyId?, style? }] }`, stored in SQLite and keyed on (date, language, script version).
-- **Checker:** the deterministic guards from Section 4.4, then a strict model check that receives each turn together with its sources and a side-by-side list of every claimed number paired with its matching source clause. The daily summary pipeline uses the same split between deterministic code rules and semantic model verification (with a conditional per-number check schema for the lightweight local model).
+- **Checker:** the deterministic guards from Section 4.4, then a strict model check that receives each turn together with its sources and a side-by-side list of every claimed number paired with its matching source clause. The daily summary pipeline uses the same split between deterministic code rules and semantic model verification.
 
 ```mermaid
 flowchart TD

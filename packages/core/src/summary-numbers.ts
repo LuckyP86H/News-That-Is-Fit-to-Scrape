@@ -5,7 +5,13 @@
 // vs plain 30) is semantic across languages, so code extracts verbatim
 // side-by-side snippets for the model fact-checker instead of enumerating
 // natural-language bound phrases in regexes.
-import { findMentionIndex, numberContextLines, numberMentions, sameNumber } from './podcast-numbers.ts';
+import {
+  findMentionIndex,
+  normalizeNumberText,
+  numberContextLines,
+  numberMentions,
+  sameNumber,
+} from './podcast-numbers.ts';
 
 type SummaryFields = {
   headlineEn: string;
@@ -22,8 +28,10 @@ type SummaryFields = {
  */
 const SMALL = 10;
 
-/** Bare Chinese magnitudes the digit parser cannot read: 万星 is 10,000 stars, 百亿 is ten billion. */
+/** Bare Chinese magnitudes the digit parser cannot read: 万星 is 10,000 stars, 百亿 is ten billion, 千余位 is 1,000+. */
 const MAGNITUDES: Record<string, number> = {
+  百: 1e2,
+  千: 1e3,
   万: 1e4,
   十万: 1e5,
   百万: 1e6,
@@ -35,9 +43,17 @@ const MAGNITUDES: Record<string, number> = {
   万亿: 1e12,
 };
 function bareMagnitudes(text: string): number[] {
-  return [...text.matchAll(/(?<![\d.,零〇一二两三四五六七八九十百千万亿])(十|百|千|万)?(万|亿)/gu)].map(
+  const large = [...text.matchAll(/(?<![\d.,零〇一二两三四五六七八九十百千万亿])(十|百|千|万)?(万|亿)/gu)].map(
     (m) => MAGNITUDES[`${m[1] ?? ''}${m[2]}`] ?? 0,
   );
+  // Bare 百/千 used as real counts ("千位", "千余位", "百余家", "近千", "破百"),
+  // excluding vague prefixes ("几百", "数千", "上千") and nouns ("百度", "百科", "千问").
+  const hundredOrThousand = [
+    ...text.matchAll(
+      /(?<![\d.,零〇一二两三四五六七八九十百千万亿几数上成])(?:(百|千)(?=[余多位家名个次人元])|(?<=[超近过逾破达])(百|千)(?![万亿问度川科]))/gu,
+    ),
+  ].map((m) => MAGNITUDES[m[1] ?? m[2] ?? ''] ?? 0);
+  return [...large, ...hundredOrThousand];
 }
 
 /** A month or day of a date (12 月 31 日), which sources often write as a word ("December"). */
@@ -70,7 +86,7 @@ export function summaryNumberProblems(
   ];
   for (const raw of fields) {
     if (!raw) continue;
-    const text = raw.normalize('NFKC');
+    const text = normalizeNumberText(raw);
     const taken = new Set<number>();
     for (const m of numberMentions(text)) {
       const at = findMentionIndex(text, m.text, taken);

@@ -347,13 +347,46 @@ function chineseNumbers(text: string): NumberMention[] {
   return mentions;
 }
 
+const SUPERSCRIPT_DIGITS: Record<string, string> = {
+  '⁰': '0',
+  '¹': '1',
+  '²': '2',
+  '³': '3',
+  '⁴': '4',
+  '⁵': '5',
+  '⁶': '6',
+  '⁷': '7',
+  '⁸': '8',
+  '⁹': '9',
+};
+
+/**
+ * Normalizes full-width digits while preserving Unicode superscript exponents
+ * as explicit caret notation (`10²⁶` → `10^26`) instead of letting NFKC
+ * collapse them into plain integers (`1026`).
+ */
+export function normalizeNumberText(text: string): string {
+  const withCarets = text.replace(
+    /(\d)([⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g,
+    (_, base: string, exp: string) => `${base}^${[...exp].map((c) => SUPERSCRIPT_DIGITS[c] ?? c).join('')}`,
+  );
+  return withCarets.normalize('NFKC');
+}
+
+const POWERS = /(\d+(?:\.\d+)?)\^(\d+)/g;
+
 /** Every number the text states, in no particular order. */
 export function numberMentions(text: string): NumberMention[] {
   const mentions: NumberMention[] = [];
-  // Voice markup is never spoken; full-width digits are normalized.
-  let rest = text.normalize('NFKC').replace(/<[^<>]{1,40}>/g, ' ');
+  // Voice markup is never spoken; full-width digits are normalized while superscript exponents stay `base^exp`.
+  let rest = normalizeNumberText(text).replace(/<[^<>]{1,40}>/g, ' ');
   // Doubled numerals are words, not quantities: 两两互素 "pairwise coprime", 一一 "one by one".
   rest = rest.replace(/两两|一一/g, (idiom) => ' '.repeat(idiom.length));
+  rest = rest.replace(POWERS, (whole: string, base: string, exp: string) => {
+    const value = Number(base) ** Number(exp);
+    if (Number.isFinite(value)) mentions.push({ value, text: whole, claim: true });
+    return ' '.repeat(whole.length);
+  });
   rest = rest.replace(DIGITS, (whole: string, digits: string, word?: string, letter?: string, zh?: string) => {
     const scale = DIGIT_SCALE[word ?? letter ?? zh ?? ''] ?? 1;
     const value = Number(digits.replaceAll(',', '')) * scale;
@@ -401,32 +434,83 @@ export function findMentionIndex(normalizedText: string, mention: string, taken:
 }
 
 const SNIPPET_RADIUS = 48;
-const SENTENCE_BREAK = /[.!?。！？\n]/;
 
-/** A short verbatim clause around `[at, at + length]` without splitting words or crossing sentences. */
+/**
+ * True when `text[idx]` ends a sentence. A period counts only when followed by
+ * whitespace or end-of-text, never inside decimals (`3.6`, `1/36.8`), model
+ * versions (`GPT-6.2`, `A2.5B`), or dotted names (`llama.cpp`).
+ */
+function isSentenceBreak(text: string, idx: number): boolean {
+  const ch = text[idx];
+  if (ch === '!' || ch === '?' || ch === '。' || ch === '！' || ch === '？' || ch === '\n') return true;
+  if (ch === '.') {
+    const next = text[idx + 1] ?? '';
+    return next === '' || /\s/.test(next);
+  }
+  return false;
+}
+
+/** A short verbatim clause around `[at, at + length]` without splitting words, decimals, or crossing sentences. */
 function localSnippet(text: string, at: number, length: number): string {
-  const leftRaw = text.slice(Math.max(0, at - SNIPPET_RADIUS), at);
-  const leftParts = leftRaw.split(SENTENCE_BREAK);
-  let left = leftParts.at(-1) ?? '';
-  // When truncated mid-window (not at a sentence boundary), drop any partial leading Latin word.
-  if (leftParts.length === 1 && at > SNIPPET_RADIUS && /^[A-Za-z0-9]/.test(left)) {
-    left = left.replace(/^[A-Za-z0-9'-]+\s*/, '');
+  const minLeft = Math.max(0, at - SNIPPET_RADIUS);
+  let leftStart = minLeft;
+  let hitLeftBreak = false;
+  for (let i = at - 1; i >= minLeft; i--) {
+    if (isSentenceBreak(text, i)) {
+      leftStart = i + 1;
+      hitLeftBreak = true;
+      break;
+    }
+  }
+  let left = text.slice(leftStart, at);
+  // When truncated mid-window (not at a sentence boundary), drop any partial leading Latin/version token.
+  if (!hitLeftBreak && leftStart > 0 && /^[A-Za-z0-9.]/.test(left)) {
+    left = left.replace(/^[A-Za-z0-9'.-]+\s*/, '');
   }
   const end = at + length;
-  const rightRaw = text.slice(end, Math.min(text.length, end + SNIPPET_RADIUS));
-  const rightBreak = rightRaw.search(SENTENCE_BREAK);
-  let right = rightBreak >= 0 ? rightRaw.slice(0, rightBreak + 1) : rightRaw;
-  if (rightBreak < 0 && end + SNIPPET_RADIUS < text.length && /[A-Za-z0-9]$/.test(right)) {
-    right = right.replace(/\s*[A-Za-z0-9'-]+$/, '');
+  const maxRight = Math.min(text.length, end + SNIPPET_RADIUS);
+  let rightEnd = maxRight;
+  let hitRightBreak = false;
+  for (let i = end; i < maxRight; i++) {
+    if (isSentenceBreak(text, i)) {
+      rightEnd = i + 1;
+      hitRightBreak = true;
+      break;
+    }
+  }
+  let right = text.slice(end, rightEnd);
+  if (!hitRightBreak && rightEnd < text.length && /[A-Za-z0-9.]$/.test(right)) {
+    right = right.replace(/\s*[A-Za-z0-9'.-]+$/, '');
   }
   return `${left}${text.slice(at, end)}${right}`.replace(/\s+/g, ' ').trim();
 }
 
+/** Standalone calendar year (e.g. 2026, 2027), not a bounded quantity. */
+function isStandaloneYear(mention: string, value: number): boolean {
+  return Number.isInteger(value) && value >= 1900 && value <= 2100 && /^\d{4}$/.test(mention);
+}
+
+const HYPHEN_BOUND_PREFIXES = new Set(['sub', 'pre', 'post', 'mid', 'non', 'over', 'under', 'up', 'top']);
+
 /**
- * Deterministic side-by-side context pairs for every claimed number appearing in
- * `claims` that matches a numeric value in `sources`. Used to ground model fact
- * checks so the checker compares qualifiers, bounds, and direction directly
- * without enumerating natural-language bound phrases in regexes.
+ * True when `mention` at `at` is embedded inside a model or product identifier
+ * (`MiniCPM5-15B-A2.5B`, `Northwind-6.2`, `GPT-6.2`, `V4.1`, `GB200`) rather
+ * than a standalone quantity (`30B`, `sub-1T`, `250-ton`).
+ */
+function isModelIdToken(text: string, at: number, mention: string): boolean {
+  const before = text.slice(Math.max(0, at - 24), at);
+  const after = text.slice(at + mention.length, at + mention.length + 2);
+  if (/[A-Za-z]$/.test(before)) return true;
+  const hyphenPrefix = /([A-Za-z][A-Za-z0-9]*)-$/.exec(before)?.[1];
+  if (hyphenPrefix && !HYPHEN_BOUND_PREFIXES.has(hyphenPrefix.toLowerCase())) return true;
+  if (/^-[A-Z0-9]/.test(after)) return true;
+  return false;
+}
+
+/**
+ * Deterministic side-by-side context pairs for every claimed quantity appearing
+ * in `claims` that matches a numeric value in `sources`. Excludes standalone
+ * years and model/product IDs so the checker focuses on real quantities.
  */
 export function numberContextLines(
   claims: readonly { label: string; text: string }[],
@@ -435,7 +519,7 @@ export function numberContextLines(
   const sourceSnippets: { value: number; snippet: string }[] = [];
   for (const raw of sources) {
     if (!raw) continue;
-    const text = raw.normalize('NFKC').replace(/\s+/g, ' ');
+    const text = normalizeNumberText(raw).replace(/\s+/g, ' ');
     const taken = new Set<number>();
     for (const m of numberMentions(text)) {
       const at = findMentionIndex(text, m.text, taken);
@@ -450,8 +534,7 @@ export function numberContextLines(
   const groups: { value: number; display: string; entries: { label: string; snippet: string }[] }[] = [];
   for (const { label, text: raw } of claims) {
     if (!raw) continue;
-    const text = raw
-      .normalize('NFKC')
+    const text = normalizeNumberText(raw)
       .replace(/<[^<>]{1,40}>/g, ' ')
       .replaceAll('|', ' ')
       .replace(/\s+/g, ' ');
@@ -459,6 +542,7 @@ export function numberContextLines(
     for (const m of numberMentions(text)) {
       const at = findMentionIndex(text, m.text, taken);
       if (!m.claim || at < 0) continue;
+      if (isStandaloneYear(m.text, m.value) || isModelIdToken(text, at, m.text)) continue;
       const snippet = localSnippet(text, at, m.text.length);
       let group = groups.find((g) => sameNumber(g.value, m.value));
       if (!group) {

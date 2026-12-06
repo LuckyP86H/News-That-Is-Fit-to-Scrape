@@ -91,31 +91,10 @@ export const CHECK_PROBLEM_KINDS = [
   'languages-differ',
 ] as const;
 
-export const NUMBER_CHECK_VERDICTS = ['match', 'added-bound', 'dropped-qualifier', 'reversed-bound'] as const;
-
-const NumberCheckEntry = z.object({
-  number: z.string().describe('The number listed under Numbers to verify (exact digits/scale, e.g. "30", "2,200")'),
-  summaryQualifier: z
-    .string()
-    .describe(
-      'Qualifier or bound on this number in the summary (e.g. "over", "up to", "below", "nearly", "最高可达", "超"), or "none" if stated plainly',
-    ),
-  sourceQualifier: z
-    .string()
-    .describe(
-      'Qualifier or bound on this number in the sources (e.g. "less than", "nearly", "最高可达", "以上", "1T以下"), or "none" if stated plainly',
-    ),
-  verdict: z
-    .enum(NUMBER_CHECK_VERDICTS)
-    .describe(
-      '"match" if meaning and direction agree (including across English/Chinese or an approximation softening an exact figure); "added-bound" if summary adds a bound the sources lack; "dropped-qualifier" if sources require a bound or approximation and summary states it plainly; "reversed-bound" if the bound points the opposite way',
-    ),
-});
-
 /**
- * What the fact-check model answers when the summary has no paired numbers to
- * verify. Keeping `problems` alone avoids distracting lightweight non-thinking
- * models (local Qwen 9.7B) with an empty `numberChecks` array.
+ * What the fact-check model answers. Each item quotes the summary so
+ * `verdictFromCheck` can set aside working notes, confirmations, and
+ * ungrounded hallucinations from lightweight local models.
  */
 export const SummaryCheckAnswer = z.object({
   problems: z
@@ -133,19 +112,6 @@ export const SummaryCheckAnswer = z.object({
     .describe('Only real errors; an empty list when the summary is faithful'),
 });
 export type SummaryCheckAnswer = z.infer<typeof SummaryCheckAnswer>;
-
-/**
- * Schema used when deterministic number-context extraction found paired numbers:
- * `problems` stays first for general fact checking, and `numberChecks` requires
- * the model to verify each paired number's qualifier, bound, and direction.
- */
-export const SummaryCheckAnswerWithNumbers = z.object({
-  problems: SummaryCheckAnswer.shape.problems,
-  numberChecks: z
-    .array(NumberCheckEntry)
-    .describe('Required: one entry for every number listed under Numbers to verify'),
-});
-export type SummaryCheckAnswerWithNumbers = z.infer<typeof SummaryCheckAnswerWithNumbers>;
 
 /** Latin words and numbers, lowercased, and single CJK characters. */
 function claimTokens(text: string): string[] {
@@ -193,43 +159,18 @@ function namesNoMismatch(mismatch: string): boolean {
 }
 
 /**
- * The verdict from a check answer. Combines failing `numberChecks` entries with
- * `problems` entries that mark an error, name a difference, and quote the
- * summary. Entries that confirm a claim, think aloud, or quote only the sources
- * are set aside in `ignored`.
+ * The verdict from a check answer. Keeps `problems` entries that mark an error,
+ * name a difference, and quote the summary (deduplicating repeated entries).
+ * Entries that confirm a claim, think aloud, or quote only the sources are set
+ * aside in `ignored`.
  */
-export function verdictFromCheck(
-  answer: { numberChecks?: SummaryCheckAnswerWithNumbers['numberChecks']; problems: SummaryCheckAnswer['problems'] },
-  summaryText: string,
-): SummaryCheck {
+export function verdictFromCheck(answer: SummaryCheckAnswer, summaryText: string): SummaryCheck {
   const problems: string[] = [];
   const ignored: string[] = [];
-  const checkedNumbers = new Set<string>();
-  for (const n of answer.numberChecks ?? []) {
-    if (n.verdict === 'match') continue;
-    const num = n.number.trim();
-    const sumQ = n.summaryQualifier.trim();
-    const srcQ = n.sourceQualifier.trim();
-    if (num && /\d/.test(num)) checkedNumbers.add(num);
-    if (n.verdict === 'added-bound') {
-      problems.push(
-        `Number "${num}": summary adds qualifier "${sumQ}" that the sources do not state (${srcQ && srcQ.toLowerCase() !== 'none' ? `sources say "${srcQ}"` : 'stated plainly'}). Match the sources' wording.`,
-      );
-    } else if (n.verdict === 'dropped-qualifier') {
-      problems.push(
-        `Number "${num}": summary drops the sources' qualifier "${srcQ}". Keep the qualifier as stated in the sources.`,
-      );
-    } else if (n.verdict === 'reversed-bound') {
-      problems.push(
-        `Number "${num}": summary qualifier "${sumQ}" reverses the sources' qualifier "${srcQ}". Match the sources' direction.`,
-      );
-    }
-  }
   for (const p of answer.problems) {
     const line = `"${p.claim}": ${p.mismatch} (sources: ${p.sourceSays})`;
     if (p.isError && !namesNoMismatch(p.mismatch) && quotesSummary(p.claim, summaryText)) {
-      // Avoid duplicate feedback when a numberCheck already flagged the same figure.
-      if (![...checkedNumbers].some((num) => p.claim.includes(num))) problems.push(line);
+      if (!problems.includes(line)) problems.push(line);
     } else {
       ignored.push(line);
     }

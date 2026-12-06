@@ -472,7 +472,7 @@ describe('checkSummary (Step 8 self-check)', () => {
     expect(verdict.problems[0]).toContain('"999 million"');
   });
 
-  test('checkSummary fails on a numberChecks qualifier mismatch returned by the model', async () => {
+  test('checkSummary fails on a qualifier mismatch reported in problems using the paired number context', async () => {
     const summaryWithBound = mockModel(
       JSON.stringify({
         ...JSON.parse(GOOD_SUMMARY),
@@ -482,16 +482,28 @@ describe('checkSummary (Step 8 self-check)', () => {
     );
     const checkReply = mockModel(
       JSON.stringify({
-        problems: [],
-        numberChecks: [{ number: '30', summaryQualifier: 'Over', sourceQualifier: 'none', verdict: 'added-bound' }],
+        problems: [
+          {
+            claim: 'Over 30 teams',
+            sourceSays: '30 teams',
+            mismatch: 'adds "over" to an exact count',
+            kind: 'overstated',
+            isError: true,
+          },
+        ],
       }),
     );
+    const checkPrompts: string[] = [];
     const model = new MockLanguageModelV4({
       modelId: 'mock-model',
-      doStream: async (options) =>
-        JSON.stringify(options.prompt).includes('fact-checker')
-          ? checkReply.doStream(options)
-          : summaryWithBound.doStream(options),
+      doStream: async (options) => {
+        const serialized = JSON.stringify(options.prompt);
+        if (serialized.includes('fact-checker')) {
+          checkPrompts.push(serialized);
+          return checkReply.doStream(options);
+        }
+        return summaryWithBound.doStream(options);
+      },
     });
     const deps = testDeps({ model });
     const acts = createActivities(deps);
@@ -504,7 +516,9 @@ describe('checkSummary (Step 8 self-check)', () => {
     const verdict = await env.run(acts.checkSummary, { storyId });
     expect(verdict.ok).toBe(false);
     expect(verdict.problems).toHaveLength(1);
-    expect(verdict.problems[0]).toContain('Number "30": summary adds qualifier "Over"');
+    expect(verdict.problems[0]).toContain('"Over 30 teams"');
+    expect(checkPrompts[0]).toContain('Numbers to verify');
+    expect(checkPrompts[0]).not.toContain('2,200');
   });
 });
 
