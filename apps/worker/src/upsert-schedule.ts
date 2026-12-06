@@ -5,12 +5,11 @@
 // spec in src/schedule.ts. Needs a running Temporal server — locally, the
 // persistent dev server from plan Step 6 (`--db-filename`), so the schedules
 // survive restarts.
-// - daily-edition: news every morning, never episodes; an update unpauses it,
-//   because the news always runs.
-// - weekly-episode: the weekly show, Saturday 08:00, in the languages asked for
-//   on every upsert; an update keeps it paused if it is paused (the podcast
-//   off switch). Without languages it is not created:
-//     NEWSROOM_PODCAST_LANGUAGES=en pnpm schedule:upsert
+// - daily-edition: news on weekdays (Mon–Fri 06:30), never episodes; an update
+//   unpauses it, because weekday news always runs.
+// - weekly-episode: the weekly show, Saturday 08:00, defaulting to English
+//   (`en`); override with NEWSROOM_PODCAST_LANGUAGES (e.g. `en,zh` or `none`).
+//   An update keeps it paused if it is paused (the podcast off switch).
 import { Client, Connection } from '@temporalio/client';
 import { loadClientConnectConfig } from '@temporalio/envconfig';
 import {
@@ -30,7 +29,7 @@ try {
   const client = new Client({ connection, namespace: config.namespace ?? 'default' });
   const daily = await upsertDailyEditionSchedule(client.schedule);
   console.log(
-    `Schedule ${DAILY_SCHEDULE_ID} ${daily}: 06:30 America/Toronto daily, news only, overlap SKIP, catch-up 12 hours. Next runs: ${await nextRuns(client, DAILY_SCHEDULE_ID)}`,
+    `Schedule ${DAILY_SCHEDULE_ID} ${daily}: Mon-Fri 06:30 America/Toronto, news only, overlap SKIP, catch-up 12 hours. Next runs: ${await nextRuns(client, DAILY_SCHEDULE_ID)}`,
   );
   if (podcastLanguages.length === 0) {
     console.log(

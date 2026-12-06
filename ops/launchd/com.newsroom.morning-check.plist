@@ -3,8 +3,8 @@
 <!--
   Newsroom: the morning check (plan Next 4, "Dependable mornings").
 
-  At 08:00 every day, 90 minutes after the 06:30 edition is due, runs
-  `apps/worker/src/morning-check.ts`, which posts one macOS notification when
+  At 08:00 Monday through Friday, 90 minutes after the 06:30 weekday edition
+  is due, runs `apps/worker/src/morning-check.ts`, which posts one macOS notification when
   today's edition is missing, failed, unpublished, short of stories (fewer
   than 10) or not on the web, or when the daily schedule is paused or gone
   (news always runs). A good morning stays silent. While the edition
@@ -34,12 +34,48 @@
 		<string>local</string>
 	</dict>
 	<key>StartCalendarInterval</key>
-	<dict>
-		<key>Hour</key>
-		<integer>8</integer>
-		<key>Minute</key>
-		<integer>0</integer>
-	</dict>
+	<array>
+		<dict>
+			<key>Weekday</key>
+			<integer>1</integer>
+			<key>Hour</key>
+			<integer>8</integer>
+			<key>Minute</key>
+			<integer>0</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key>
+			<integer>2</integer>
+			<key>Hour</key>
+			<integer>8</integer>
+			<key>Minute</key>
+			<integer>0</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key>
+			<integer>3</integer>
+			<key>Hour</key>
+			<integer>8</integer>
+			<key>Minute</key>
+			<integer>0</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key>
+			<integer>4</integer>
+			<key>Hour</key>
+			<integer>8</integer>
+			<key>Minute</key>
+			<integer>0</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key>
+			<integer>5</integer>
+			<key>Hour</key>
+			<integer>8</integer>
+			<key>Minute</key>
+			<integer>0</integer>
+		</dict>
+	</array>
 	<key>StandardOutPath</key>
 	<string>__REPO__/.data/logs/morning-check.log</string>
 	<key>StandardErrorPath</key>

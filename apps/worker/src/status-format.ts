@@ -44,6 +44,8 @@ export function noRunText(why: NoRunReason): string {
   switch (why) {
     case 'not-due':
       return 'not due yet';
+    case 'not-scheduled':
+      return 'no edition scheduled (weekend)';
     case 'paused':
       return 'no run: the daily schedule is paused';
     case 'before-schedule':
@@ -63,6 +65,7 @@ export function noRunText(why: NoRunReason): string {
 function noEditionProblem(why: NoRunReason): string {
   switch (why) {
     case 'not-due':
+    case 'not-scheduled':
       return '';
     case 'paused':
     case 'no-schedule':

@@ -41,7 +41,7 @@ export function dailyEditionScheduleOptions(podcastLanguages: readonly PodcastLa
   return {
     scheduleId: DAILY_SCHEDULE_ID,
     spec: {
-      calendars: [{ hour: 6, minute: 30 }],
+      calendars: [{ dayOfWeek: { start: 'MONDAY', end: 'FRIDAY' }, hour: 6, minute: 30 }],
       timezone: EDITION_TIME_ZONE,
     },
     action: {
@@ -57,20 +57,27 @@ export function dailyEditionScheduleOptions(podcastLanguages: readonly PodcastLa
   };
 }
 
+/** Default weekly podcast languages when `NEWSROOM_PODCAST_LANGUAGES` is unset. */
+export const DEFAULT_WEEKLY_PODCAST_LANGUAGES: readonly PodcastLanguage[] = ['en'];
+
 /**
- * The podcast languages asked for in NEWSROOM_PODCAST_LANGUAGES ("en", "zh" or
- * "en,zh"). None unless asked: a language is enabled only after the owner has
- * passed it at the listening audition.
+ * The podcast languages asked for in NEWSROOM_PODCAST_LANGUAGES ("en", "zh",
+ * "en,zh", or "none"). Defaults to English (`['en']`) when unset so
+ * `pnpm schedule:upsert` maintains the Saturday English weekly show; pass
+ * `none` to leave `weekly-episode` untouched.
  */
 export function podcastLanguagesFromEnv(value: string | undefined): PodcastLanguage[] {
-  const asked = (value ?? '')
+  if (value === undefined) return [...DEFAULT_WEEKLY_PODCAST_LANGUAGES];
+  const trimmed = value.trim();
+  if (trimmed === '' || trimmed.toLowerCase() === 'none') return [];
+  const asked = trimmed
     .split(',')
     .map((v) => v.trim())
     .filter(Boolean);
   for (const language of asked) {
     if (!(PODCAST_LANGUAGES as readonly string[]).includes(language)) {
       throw new Error(
-        `NEWSROOM_PODCAST_LANGUAGES: unknown language "${language}" (expected ${PODCAST_LANGUAGES.join(', ')})`,
+        `NEWSROOM_PODCAST_LANGUAGES: unknown language "${language}" (expected ${PODCAST_LANGUAGES.join(', ')}, or none)`,
       );
     }
   }
@@ -107,10 +114,10 @@ export async function upsertDailyEditionSchedule(
 export const WEEKLY_EPISODE_SCHEDULE_ID = 'weekly-episode';
 
 /**
- * The weekly show: Saturday 08:00 America/Toronto, after that morning's 06:30
- * edition, so the week's last edition is in it. The workflow dates its week
- * from the scheduled time; overlap SKIP and a 12-hour catch-up as for the
- * daily schedule.
+ * The weekly show: Saturday 08:00 America/Toronto, recapping the week's Mon–Fri
+ * editions (at least 3 published editions in the 7-day window). The workflow
+ * dates its week from the scheduled time; overlap SKIP and a 12-hour catch-up
+ * as for the daily schedule.
  */
 export function weeklyEpisodeScheduleOptions(languages: readonly PodcastLanguage[]): ScheduleOptions {
   return {

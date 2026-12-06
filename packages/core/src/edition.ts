@@ -63,6 +63,12 @@ export function editionDateForInstant(instant: Date, timeZone: string): EditionD
   return parseEditionDate(new Intl.DateTimeFormat('en-CA', { timeZone }).format(instant));
 }
 
+/** True when `date` falls on Saturday or Sunday. */
+export function isWeekendDate(date: EditionDate): boolean {
+  const day = new Date(Date.parse(`${date}T12:00:00Z`)).getUTCDay();
+  return day === 0 || day === 6;
+}
+
 export interface EditionDateResolution {
   /** Explicit date from a manual run. Always wins when present. */
   explicitDate?: string;

@@ -15,6 +15,7 @@ import {
   type EditionDate,
   type EditionStage,
   editionDateForInstant,
+  isWeekendDate,
   parseEditionDate,
 } from '../edition.ts';
 import { PODCAST_LANGUAGES, type PodcastLanguage } from '../episode.ts';
@@ -73,6 +74,8 @@ export interface RunLookup {
 export type NoRunReason =
   /** Today, and the schedule's slot is still ahead. */
   | 'not-due'
+  /** The daily schedule does not run on this day of the week (weekends). */
+  | 'not-scheduled'
   /** The schedule is paused now (Temporal cannot say whether it was paused then). */
   | 'paused'
   /** The slot came before the daily schedule was created. */
@@ -381,6 +384,7 @@ function noRunReason(
   if (!schedule) return 'no-schedule';
   if (schedule.nextActionTimes.some((t) => editionDateForInstant(t, timeZone) === date)) return 'not-due';
   if (date <= editionDateForInstant(schedule.createdAt, timeZone)) return 'before-schedule';
+  if (isWeekendDate(date)) return 'not-scheduled';
   if (schedule.paused) return 'paused';
   // The schedule keeps only its latest firings: a date older than all of them
   // may have fired and been forgotten.

@@ -322,6 +322,29 @@ describe('dailyStatus with Temporal', () => {
     expect(day?.edition).toEqual({ kind: 'no-run', why: 'paused' });
   });
 
+  test('weekends without an edition report not-scheduled instead of not-started', async () => {
+    const db = openDb(':memory:');
+    const runs = lookup({
+      schedule: schedule({
+        createdAt: new Date('2026-11-23T05:51:00Z'),
+        nextActionTimes: [new Date('2026-11-30T11:30:00Z')],
+      }),
+    });
+    // 2026-11-28 is Saturday, 2026-11-29 is Sunday.
+    const report = await dailyStatus({
+      db,
+      from: d('2026-11-28'),
+      to: d('2026-11-29'),
+      timeZone: TZ,
+      prices: {},
+      runs,
+    });
+    expect(report.days.map((day) => day.edition)).toEqual([
+      { kind: 'no-run', why: 'not-scheduled' },
+      { kind: 'no-run', why: 'not-scheduled' },
+    ]);
+  });
+
   test('when Temporal fails, the report keeps going on the database alone', async () => {
     const db = openDb(':memory:');
     edition(db, '2026-11-25', 'published', 1);
