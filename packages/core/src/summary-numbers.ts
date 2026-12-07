@@ -42,15 +42,20 @@ const MAGNITUDES: Record<string, number> = {
   千亿: 1e11,
   万亿: 1e12,
 };
+const BARE_SCALE_IDIOMS = ['百家争鸣', '千人一面', '百人斩', '千军万马', '百战百胜', '千锤百炼'];
+
 function bareMagnitudes(text: string): number[] {
-  const large = [...text.matchAll(/(?<![\d.,零〇一二两三四五六七八九十百千万亿])(十|百|千|万)?(万|亿)/gu)].map(
+  let clean = text;
+  for (const idiom of BARE_SCALE_IDIOMS) clean = clean.replaceAll(idiom, ' '.repeat(idiom.length));
+  const large = [...clean.matchAll(/(?<![\d.,零〇一二两三四五六七八九十百千万亿])(十|百|千|万)?(万|亿)/gu)].map(
     (m) => MAGNITUDES[`${m[1] ?? ''}${m[2]}`] ?? 0,
   );
   // Bare 百/千 used as real counts ("千位", "千余位", "百余家", "近千", "破百"),
-  // excluding vague prefixes ("几百", "数千", "上千") and nouns ("百度", "百科", "千问").
+  // excluding vague prefixes ("几百", "数千", "上千"), idioms ("百家争鸣",
+  // "千人一面", "百度", "百科", "千问"), and distances/ages ("近千里", "千金").
   const hundredOrThousand = [
-    ...text.matchAll(
-      /(?<![\d.,零〇一二两三四五六七八九十百千万亿几数上成])(?:(百|千)(?=[余多位家名个次人元])|(?<=[超近过逾破达])(百|千)(?![万亿问度川科]))/gu,
+    ...clean.matchAll(
+      /(?<![\d.,零〇一二两三四五六七八九十百千万亿几数上成])(?:(百|千)(?=[余多位家名个次人元])|(?<=[超近过逾破达])(百|千)(?![万亿问度川科里金年岁尺丈]))/gu,
     ),
   ].map((m) => MAGNITUDES[m[1] ?? m[2] ?? ''] ?? 0);
   return [...large, ...hundredOrThousand];

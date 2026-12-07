@@ -55,7 +55,7 @@ describe('summaryNumberProblems (deterministic numeric value gate)', () => {
     ).toEqual([]);
   });
 
-  test('idioms and vague Chinese prefixes do not masquerade as 100 or 1,000', () => {
+  test('idioms, distances, and vague Chinese prefixes do not masquerade as 100 or 1,000', () => {
     expect(
       summaryNumberProblems(summary('100 engineers built an encyclopedia.'), source('百度百科团队发布更新。')).join(
         '\n',
@@ -64,20 +64,36 @@ describe('summaryNumberProblems (deterministic numeric value gate)', () => {
     expect(summaryNumberProblems(summary('A thousand teams joined.'), source('数千支队伍参与。')).join('\n')).toMatch(
       /"A thousand" is not a figure/,
     );
+    expect(summaryNumberProblems(summary('100 schools debated.'), source('行业进入百家争鸣阶段。')).join('\n')).toMatch(
+      /"100" is not a figure/,
+    );
+    expect(
+      summaryNumberProblems(summary('1,000 products looked alike.'), source('业内产品千人一面，相隔近千里。')).join(
+        '\n',
+      ),
+    ).toMatch(/"1,000" is not a figure/);
   });
 
-  test('preserves Unicode superscript exponents instead of collapsing them via NFKC (2026-12-05 story-159)', () => {
+  test('preserves Unicode superscript exponents, signed/fractional powers, full-width bases, and huge exponents', () => {
     expect(
       summaryNumberProblems(
         summary('Models trained under 10^26 FLOPs.', '训练算力不足 10²⁶ FLOPs。'),
-        source('训练算力不足 10²⁶ FLOPs。'),
+        source('训练算力不足 １０²⁶ FLOPs。'),
       ),
     ).toEqual([]);
     expect(
-      summaryNumberProblems(summary('Models trained under 1026 FLOPs.'), source('训练算力不足 10²⁶ FLOPs。')).join(
+      summaryNumberProblems(summary('Models trained under 1026 FLOPs.'), source('训练算力不足 １０²⁶ FLOPs。')).join(
         '\n',
       ),
     ).toMatch(/"1026" is not a figure/);
+    expect(
+      summaryNumberProblems(summary('Error rate fell to 10^-2 and 10^2.6 ops.'), source('Error rate 10⁻² at 10^2.6.')),
+    ).toEqual([]);
+    expect(
+      summaryNumberProblems(summary('Cost dropped to 10^400 credits.'), source('Cost dropped to 20 credits.')).join(
+        '\n',
+      ),
+    ).toMatch(/"400" is not a figure/);
   });
 
   test('a bare magnitude still has to be the same figure', () => {
@@ -167,23 +183,47 @@ describe('summaryNumberContexts (deterministic side-by-side grounding for the ch
     expect(block).not.toContain(' 3."');
   });
 
-  test('excludes standalone calendar years and model IDs from Numbers to verify while keeping bounded quantities', () => {
+  test('excludes standalone calendar years and model IDs (including version-size chains and source side) while keeping bounded quantities and 1900-2100 counts', () => {
     const lines = summaryNumberContexts(
       summary(
-        'In 2027, Northwind-6.2 and Northwind-15B-A2.5B on GB200 beat over 30B rivals and stay below the 250-ton limit with sub-1T memory.',
+        'In 2027, Northwind-6.2, Llama-3.1-8B, Qwen2.5-72B, Claude-4.5-200K, and Northwind-15B-A2.5B on GB200 beat over 30B rivals, stay below the 250-ton limit with sub-1T memory, ship 2000 cars with 1900 employees, and need less-than-30, up-to-30, and near-30 steps.',
       ),
       source(
-        'Through most of 2027, Northwind-6.2 and Northwind-15B-A2.5B on GB200 beat 30B以上 models, stay under 250 tons, and fit 1T以下.',
+        'Through most of 2027, Northwind-6.2, Llama-3.1-8B, Qwen2.5-72B, Claude-4.5-200K, and Northwind-15B-A2.5B on GB200 beat 30B以上 models, stay under 250 tons, fit 1T以下, deliver 2000 cars with 1900 employees, and run 30 steps.',
       ),
     );
     const block = lines.join('\n');
     expect(block).not.toContain('- 2027:');
     expect(block).not.toContain('- 6.2:');
+    expect(block).not.toContain('- 8B:');
+    expect(block).not.toContain('- 72B:');
+    expect(block).not.toContain('- 200K:');
     expect(block).not.toContain('- 15B:');
     expect(block).not.toContain('- 2.5B:');
     expect(block).not.toContain('- 200:');
     expect(block).toContain('- 30B:');
     expect(block).toContain('- 250:');
     expect(block).toContain('- 1T:');
+    expect(block).toContain('- 2000:');
+    expect(block).toContain('- 1900:');
+    expect(block).toContain('- 30:');
+    expect(block).toContain('less-than-30');
+    expect(block).toContain('up-to-30');
+    expect(block).toContain('near-30');
+  });
+
+  test('does not ground a claimed quantity against a model-ID source snippet and breaks sentences cleanly after closing quotes', () => {
+    const ungrounded = summaryNumberContexts(
+      summary('The lab spent 72B tokens on training.'),
+      source('The lab released Qwen2.5-72B last week.'),
+    );
+    expect(ungrounded).toEqual([]);
+
+    const quoted = summaryNumberContexts(
+      summary('He said "it beats 30B." Next it reached 40B.'),
+      source('He said "it beats 30B." Next it reached 40B.'),
+    ).join('\n');
+    expect(quoted).toContain('He said "it beats 30B."');
+    expect(quoted).not.toContain('30B." Next');
   });
 });

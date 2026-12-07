@@ -148,9 +148,11 @@ describe('verdictFromCheck', () => {
     expect(verdict.ok).toBe(false);
   });
 
-  test('quotes tolerate small copying slips and match Chinese', () => {
+  test('quotes tolerate small copying slips, checker framing prefixes, and match Chinese', () => {
     expect(quotesSummary('the summary invents a Contoso partnership', summary)).toBe(false);
     expect(quotesSummary('Northwind said a test on ten videos cut the GPU time', summary)).toBe(true);
+    expect(quotesSummary('The summary states about 43%', summary)).toBe(true);
+    expect(quotesSummary('摘要称每小时视频的 GPU 用时减少约 43%', summary)).toBe(true);
     expect(quotesSummary('每小时视频的 GPU 用时', summary)).toBe(true);
     expect(quotesSummary('永久封禁', summary)).toBe(false);
     expect(quotesSummary('', summary)).toBe(false);
