@@ -80,7 +80,7 @@ check() {
       state=$(launchctl print "$DOMAIN/$label" | awk -F' = ' '/^\tstate = /{print $2; exit}')
       pid=$(agent_pid "$label")
       [ "$label" = "$NOCLOUD" ] && state="loaded (runs once at login)"
-      [ "$label" = "$MORNING" ] && state="loaded (runs daily at 08:00)"
+      [ "$label" = "$MORNING" ] && state="loaded (runs Mon-Fri at 08:00)"
       printf '  %-30s %s%s\n' "$label" "$state" "${pid:+ (pid $pid)}"
     else
       printf '  %-30s not installed\n' "$label"
@@ -106,17 +106,20 @@ check() {
       printf '  %-9s NOT polled by the running worker\n' "$queue"
     fi
   done
-  say "Daily schedule"
-  if json=$(tctl schedule describe --schedule-id daily-edition -o json 2>/dev/null); then
-    printf '%s' "$json" | "$NODE24" -e '
-      let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
-        const j = JSON.parse(s);
-        const next = j.info?.futureActionTimes?.[0] ?? "none";
-        console.log(`  daily-edition: paused=${j.schedule?.state?.paused ?? false}, next run ${next}`);
-      });'
-  else
-    echo "  daily-edition: not found"
-  fi
+  say "Schedules"
+  for sched in daily-edition weekly-episode; do
+    if json=$(tctl schedule describe --schedule-id "$sched" -o json 2>/dev/null); then
+      printf '%s' "$json" | "$NODE24" -e '
+        const id = process.argv[1];
+        let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
+          const j = JSON.parse(s);
+          const next = j.info?.futureActionTimes?.[0] ?? "none";
+          console.log(`  ${id}: paused=${j.schedule?.state?.paused ?? false}, next run ${next}`);
+        });' "$sched"
+    else
+      echo "  $sched: not found"
+    fi
+  done
 }
 
 if [ "$MODE" = --check ]; then check; exit 0; fi

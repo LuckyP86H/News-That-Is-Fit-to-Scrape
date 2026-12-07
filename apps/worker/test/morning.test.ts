@@ -128,9 +128,11 @@ describe('the morning check', () => {
     expect(caughtUp.notifications).toEqual([]);
   });
 
-  test('a check before the slot judges nothing', async () => {
-    const { notifications, looks } = await run([{ day: day({ kind: 'no-run', why: 'not-due' }) }]);
-    expect(looks).toBe(1);
-    expect(notifications).toEqual([]);
+  test('a check before the slot or on an unscheduled weekend judges nothing without waiting', async () => {
+    for (const why of ['not-due', 'not-scheduled'] as const) {
+      const { notifications, looks } = await run([{ day: day({ kind: 'no-run', why }) }]);
+      expect(looks).toBe(1);
+      expect(notifications).toEqual([]);
+    }
   });
 });

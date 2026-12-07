@@ -201,13 +201,16 @@ temporal server start-dev --db-filename .data/temporal.db
 # 2. The worker (another terminal):
 pnpm --filter @newsroom/worker start
 
-# 3. Create the daily schedule (idempotent — re-running updates it):
+# 3. Create the schedules (idempotent — re-running updates them):
 pnpm schedule:upsert
-#    daily-edition: 06:30 America/Toronto, overlap SKIP, 12-hour catch-up
-#    window, approval 'auto' — unattended runs publish on their own, dated
-#    from the scheduled start time. News always runs: never pause this
-#    schedule (pnpm status and the morning check report a pause as a fault).
-#    The on/off switch is the weekly podcast schedule's.
+#    daily-edition: Mon–Fri 06:30 America/Toronto, overlap SKIP, 12-hour
+#    catch-up window, approval 'auto' — unattended weekday runs publish on
+#    their own, dated from the scheduled start time. News always runs on
+#    weekdays: never pause this schedule (pnpm status and the morning check
+#    report a pause as a fault).
+#    weekly-episode: Saturday 08:00 America/Toronto, defaulting to English
+#    (override with NEWSROOM_PODCAST_LANGUAGES=en,zh or none). Pausing this
+#    schedule is the podcast off switch.
 ```
 
 **Missed a morning?**

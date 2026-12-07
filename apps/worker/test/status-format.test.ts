@@ -218,10 +218,14 @@ describe('what makes a bad morning', () => {
     expect(problems({ kind: 'running' })).toEqual(['The edition run is stuck: no worker answered.']);
   });
 
-  test('a rejected edition and a run not yet due are not judged', () => {
+  test('a rejected edition, a run not yet due, and an unscheduled weekend are not judged', () => {
     const problems = (edition: DayStatus['edition']) => morningProblems(day('2026-11-30', { edition }), 10);
     expect(problems({ kind: 'rejected', reason: 'Rejected from the console', clustered: 12 })).toEqual([]);
     expect(problems({ kind: 'no-run', why: 'not-due' })).toEqual([]);
+    expect(problems({ kind: 'no-run', why: 'not-scheduled' })).toEqual([]);
+    expect(dayText(day('2026-11-28', { edition: { kind: 'no-run', why: 'not-scheduled' } }), TZ)).toBe(
+      'no edition scheduled (weekend)',
+    );
   });
 
   test('a paused or missing daily schedule is a problem even on a good morning', () => {

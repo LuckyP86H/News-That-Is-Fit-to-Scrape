@@ -4,17 +4,18 @@ import {
   DAILY_SCHEDULE_ID,
   dailyEditionScheduleOptions,
   EDITION_TIME_ZONE,
+  podcastLanguagesFromEnv,
   WEEKLY_EPISODE_SCHEDULE_ID,
   weeklyEpisodeScheduleOptions,
 } from '../src/schedule.ts';
 
 describe('dailyEditionScheduleOptions (Step 6)', () => {
-  test('pins the plan choices: 06:30 America/Toronto, SKIP, 12-hour catch-up', () => {
+  test('pins the plan choices: Mon–Fri 06:30 America/Toronto, SKIP, 12-hour catch-up', () => {
     const options = dailyEditionScheduleOptions();
     expect(options.scheduleId).toBe(DAILY_SCHEDULE_ID);
     expect(options.scheduleId).toBe('daily-edition');
     expect(options.spec).toEqual({
-      calendars: [{ hour: 6, minute: 30 }],
+      calendars: [{ dayOfWeek: { start: 'MONDAY', end: 'FRIDAY' }, hour: 6, minute: 30 }],
       timezone: 'America/Toronto',
     });
     expect(EDITION_TIME_ZONE).toBe('America/Toronto');
@@ -52,5 +53,13 @@ describe('weeklyEpisodeScheduleOptions (plan Next 3)', () => {
   test('the daily schedule starts no episodes unless languages are passed', () => {
     expect(dailyEditionScheduleOptions().action).toMatchObject({ args: [{ approval: 'auto' }] });
     expect(JSON.stringify(dailyEditionScheduleOptions().action)).not.toContain('podcastLanguages');
+  });
+
+  test('podcastLanguagesFromEnv defaults to English, accepts none, and validates languages', () => {
+    expect(podcastLanguagesFromEnv(undefined)).toEqual(['en']);
+    expect(podcastLanguagesFromEnv('none')).toEqual([]);
+    expect(podcastLanguagesFromEnv('')).toEqual([]);
+    expect(podcastLanguagesFromEnv('zh,en')).toEqual(['en', 'zh']);
+    expect(() => podcastLanguagesFromEnv('fr')).toThrow(/unknown language "fr"/);
   });
 });
