@@ -148,8 +148,18 @@ export function quotesSummary(claim: string, summaryText: string): boolean {
     return tokens.filter((t) => present.has(t)).length / tokens.length >= QUOTE_COVERAGE;
   };
   if (matches(claim)) return true;
-  const stripped = claim.trim().replace(CLAIM_FRAMING, '').trim();
-  return stripped !== '' && stripped !== claim.trim() && matches(stripped);
+  let stripped = claim.trim();
+  for (let i = 0; i < 3; i++) {
+    const next = stripped
+      .replace(CLAIM_FRAMING, '')
+      .trim()
+      .replace(/^(['"“‘])(.*)\1$/, '$2')
+      .trim();
+    if (next === stripped || next === '') break;
+    stripped = next;
+    if (matches(stripped)) return true;
+  }
+  return false;
 }
 
 /**

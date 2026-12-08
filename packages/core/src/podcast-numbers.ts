@@ -504,14 +504,30 @@ function localSnippet(text: string, at: number, length: number): string {
   return `${left}${text.slice(at, end)}${right}`.replace(/\s+/g, ' ').trim();
 }
 
-const YEAR_MONTH_BEFORE =
-  /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?(?:\s+\d{1,2}(?:st|nd|rd|th)?,?)?\s+$/i;
+const MONTH_WORD =
+  /(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?/i;
+const YEAR_MONTH_BEFORE = new RegExp(`\\b${MONTH_WORD.source}(?:\\s+\\d{1,2}(?:st|nd|rd|th)?,?)?\\s+$`, 'i');
 const YEAR_CUE_BEFORE =
-  /(?:\b(?:in|by|since|until|before|after|during|through|late|early|end|mid|fiscal|fy|q[1-4]|h[12]|spring|summer|fall|autumn|winter)(?:\s+(?:most\s+of|the\s+end\s+of|all\s+of|part\s+of|spring|summer|fall|autumn|winter))?[\s-]+|(?:于|到|至|截至|在)\s*|\(\s*)$/i;
+  /(?:\b(?:in|by|since|until|before|after|during|through|late|early|end|mid|fiscal|fy|q[1-4]|h[12]|spring|summer|fall|autumn|winter)(?:\s+(?:most|the\s+end|the\s+start|the\s+beginning|the\s+middle|the\s+rest|all|part|(?:the\s+)?(?:first|second|1st|2nd)\s+half)\s+of|\s+(?:spring|summer|fall|autumn|winter))?[\s-]+|(?:于|到|至|截至|在)\s*|\(\s*)$/i;
 const YEAR_EVENT_AFTER =
-  /(?:\b(?:forum|conference|summit|expo|symposium|report|edition|award|awards|olympiad|benchmark)\b|大会|论坛|峰会|榜单|报告|博览会)/i;
+  /(?:\b(?:[a-z]*forum|conference|summit|[a-z]*expo|symposium|report|edition|award|awards|olympiad|benchmark)\b|大会|论坛|峰会|榜单|报告|博览会)/i;
 const YEAR_COUNT_UNIT_AFTER =
   /^\s*(?:%|x\b|dollars?|euros?|usd|cars?|vehicles?|employees?|workers?|users?|units?|items?|models?|teams?|people|engineers?|tokens?|tons?|params?|parameters?|hours?|days?|weeks?|months?|years?|ms|gb|mb|tb|元|美元|美金|人|家|台|辆|个|位|名|次|倍|吨)/i;
+
+/**
+ * True when `mention` at `at` is a calendar month or day-of-month (`December 3`,
+ * `15th October`, `12月3日`, `January 4, 2027`) rather than a bounded quantity.
+ */
+function isCalendarDatePart(text: string, at: number, mention: string, value: number): boolean {
+  if (!Number.isInteger(value) || value < 1 || value > 31 || !/^\d{1,2}$/.test(mention)) return false;
+  const before = text.slice(Math.max(0, at - 20), at);
+  const after = text.slice(at + mention.length, at + mention.length + 20);
+  if (value <= 12 && /^\s*月/.test(after)) return true;
+  if (/^\s*[日号]/.test(after)) return true;
+  if (new RegExp(`\\b${MONTH_WORD.source}\\s+$`, 'i').test(before)) return true;
+  if (new RegExp(`^(?:st|nd|rd|th)?\\s+${MONTH_WORD.source}\\b`, 'i').test(after)) return true;
+  return false;
+}
 
 /**
  * True when `mention` at `at` is a calendar year (e.g. `in 2027`, `summer 2026`,
@@ -650,7 +666,13 @@ export function numberContextLines(
     for (const m of numberMentions(text)) {
       const at = findMentionIndex(text, m.text, taken);
       if (at < 0) continue;
-      if (isStandaloneYear(text, at, m.text, m.value) || isModelIdToken(text, at, m.text)) continue;
+      if (
+        isStandaloneYear(text, at, m.text, m.value) ||
+        isCalendarDatePart(text, at, m.text, m.value) ||
+        isModelIdToken(text, at, m.text)
+      ) {
+        continue;
+      }
       const snippet = localSnippet(text, at, m.text.length);
       if (!sourceSnippets.some((s) => sameNumber(s.value, m.value) && s.snippet === snippet)) {
         sourceSnippets.push({ value: m.value, snippet });
@@ -669,7 +691,13 @@ export function numberContextLines(
     for (const m of numberMentions(text)) {
       const at = findMentionIndex(text, m.text, taken);
       if (!m.claim || at < 0) continue;
-      if (isStandaloneYear(text, at, m.text, m.value) || isModelIdToken(text, at, m.text)) continue;
+      if (
+        isStandaloneYear(text, at, m.text, m.value) ||
+        isCalendarDatePart(text, at, m.text, m.value) ||
+        isModelIdToken(text, at, m.text)
+      ) {
+        continue;
+      }
       const snippet = localSnippet(text, at, m.text.length);
       let group = groups.find((g) => sameNumber(g.value, m.value));
       if (!group) {

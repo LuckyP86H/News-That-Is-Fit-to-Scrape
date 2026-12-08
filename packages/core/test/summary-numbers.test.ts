@@ -159,11 +159,12 @@ describe('summaryNumberContexts (deterministic side-by-side grounding for the ch
     expect(block).toContain('up to 5 times faster');
   });
 
-  test('omits localized date parts with no numeric source match so the checker is not distracted', () => {
-    const lines = summaryNumberContexts(summary('', '将于 12 月 31 日关闭。'), source('It shuts down on December 31.'));
-    const block = lines.join('\n');
-    expect(block).not.toContain('- 12:');
-    expect(block).toContain('- 31:');
+  test('omits calendar date parts (month/day) so dates do not distract Numbers to verify', () => {
+    const lines = summaryNumberContexts(
+      summary('It shuts down on December 31 and January 4, 2027.', '将于 12 月 31 日关闭。'),
+      source('It shuts down on December 31 and January 4, 2027.'),
+    );
+    expect(lines).toEqual([]);
   });
 
   test('does not split decimals or model versions at periods in extracted snippets (2026-12-05 stories 158 & 162)', () => {
@@ -239,15 +240,18 @@ describe('summaryNumberContexts (deterministic side-by-side grounding for the ch
     expect(decimalAndPower).toContain('- 26:');
     expect(decimalAndPower).toContain('across 26 nodes');
 
-    // Season years ("In summer 2026"), event years ("2026 Forum", "2026 论坛"), and "3D"/"5G" labels.
+    // Season/half years ("In summer 2026", "by the first half of 2027"), event years ("2026 Boforum", "2026 论坛"), and "3D"/"5G" labels.
     const noise = summaryNumberContexts(
       summary(
-        'In summer 2026, at the 2026 Science Forum, a 3D simulator over 5G ran 40 tests.',
+        'In summer 2026, at the 2026 Boforum, a 3D simulator over 5G ran 40 tests ahead of the first half of 2027.',
         '2026 科学论坛上展示了 3D 模拟器，跑了 40 次测试。',
       ),
-      source('In summer 2026, at the 2026 Science Forum (2026 科学论坛), a 3D simulator over 5G ran 40 tests.'),
+      source(
+        'In summer 2026, at the 2026 Boforum (2026 科学论坛), a 3D simulator over 5G ran 40 tests by the first half of 2027.',
+      ),
     ).join('\n');
     expect(noise).not.toContain('- 2026:');
+    expect(noise).not.toContain('- 2027:');
     expect(noise).not.toContain('- 3:');
     expect(noise).not.toContain('- 5:');
     expect(noise).toContain('- 40:');

@@ -153,6 +153,7 @@ describe('verdictFromCheck', () => {
     expect(quotesSummary('Northwind said a test on ten videos cut the GPU time', summary)).toBe(true);
     expect(quotesSummary('The summary states about 43%', summary)).toBe(true);
     expect(quotesSummary("Headline (EN): 'Northwind cuts video pose GPU time by 43%'", summary)).toBe(true);
+    expect(quotesSummary('Summary (EN): The summary claims about 43%', summary)).toBe(true);
     expect(quotesSummary("Summary (ZH): '每小时视频的 GPU 用时减少约 43%'", summary)).toBe(true);
     expect(quotesSummary('摘要称每小时视频的 GPU 用时减少约 43%', summary)).toBe(true);
     expect(quotesSummary('每小时视频的 GPU 用时', summary)).toBe(true);
