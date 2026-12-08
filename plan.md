@@ -6,9 +6,9 @@ Updated 2026-11-30. Earlier plans, decisions and the numbered Steps that code co
 
 | Built | What it does |
 |---|---|
-| Daily edition | Temporal on the Mac, 06:30 America/Toronto: 8 sources, English and Chinese summaries (Gemini Flash-Lite first, local fallback), fact and vocabulary checks, publish |
+| Daily edition | Temporal on the Mac, Mon–Fri 06:30 America/Toronto: 8 sources, English and Chinese summaries (Gemini Flash-Lite first, local fallback), fact and vocabulary checks, publish |
 | Private reading app | Cloudflare Worker and R2 behind Access: light, reading and dark themes; English, 中文, 对照; a row of days |
-| Podcast pipeline | Two hosts per language, DeepSeek scripts with Gemini as fallback, Gemini voices, private feeds, `podcast:make` and `podcast:backfill`. English enabled, Mandarin disabled; neither scheduled yet |
+| Podcast pipeline | Two hosts per language, DeepSeek scripts with Gemini as fallback, Gemini/MiniMax voices, private feeds, `podcast:make` and `podcast:backfill`. `pnpm schedule:upsert` schedules the Saturday 08:00 English weekly show by default |
 | Temporal practice | Workflows, schedules, retries, heartbeats, child workflows, safe code changes, replay tests |
 
 **Now (2026-11-30):** the edition published 13 of 19 stories. The first real Mandarin episode (8 min 19 s) awaits a listen; the site could not play it until the byte-range fix in #47 deploys (`pnpm site:smoke` then passes every check). The English one failed on a word-of-the-day matching fault, since fixed; it was not remade, to save cost. Google's monthly spend cap interrupted speech for about two hours. Nothing is scheduled for podcasts yet. The checker date fix is not yet seen in a real edition. DeepSeek now writes scripts first; it has had one trial, not a real episode.
@@ -49,7 +49,7 @@ One English show a week from the week's editions, to keep speech cost low. Desig
 |---|---|---|
 | Pick the week's stories | Built. The 7 days ending on the show's date, published editions only, at least 3 of them. The 12 best candidates, ranked inside each edition first (by `importance`, unscored counting as 3, then by most sources) so equal stories spread over the week; the planner picks deep and brief stories from them | `loadEpisodeMaterial(db, date, lang, fromDate)` |
 | Make the episode | Built. `weeklyEpisodeWorkflow` runs the existing `episodeWorkflow` once per language as a child (`episode-week-<last day>-<lang>`); one failing language leaves the other. The prompts and show bibles know the weekly show ("the week to …", "Word of the week", "See you next Saturday") | Temporal, `apps/worker/src/workflows/episode.ts` |
-| Schedule it | Built. `weekly-episode`, Saturday 08:00 America/Toronto, in the languages given; the daily schedule starts no episodes. Re-running keeps a paused weekly schedule paused (the podcast off switch) | `NEWSROOM_PODCAST_LANGUAGES=en pnpm schedule:upsert` |
+| Schedule it | Built. `weekly-episode`, Saturday 08:00 America/Toronto, English by default (override with `NEWSROOM_PODCAST_LANGUAGES=en,zh` or `none`); the weekday news schedule starts no episodes. Re-running keeps a paused weekly schedule paused (the podcast off switch) | `pnpm schedule:upsert` |
 | Mandarin on demand | Built. A make started by hand skips `languages.<lang>.enabled`, still needs published editions and stays within the speech budget. `podcast:backfill` still refuses a disabled language | `pnpm podcast:make <date> zh --week` |
 | Cap the spend | Built. The speech cap is $5 a month (was 15). `pnpm status` ends with the month's text spend beside speech and the cap, counted as the cap counts (UTC month). A weekly English episode: about $0.4–0.5, speech about $0.24 of it (estimate). Keep the Google project's spend cap above the speech cap | `config/podcast.json`, `pnpm status`, AI Studio |
 | Try cheaper speech | Compare `gemini-3.8-flash-lite-tts` by ear before switching | `config/podcast.json` |

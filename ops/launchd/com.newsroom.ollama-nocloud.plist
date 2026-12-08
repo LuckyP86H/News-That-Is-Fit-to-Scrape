@@ -9,7 +9,7 @@
   The Ollama app reads the variable when it starts; if Ollama was already
   running when this agent first loads, quit and reopen the app once.
 
-  No placeholders: install as-is. See README, "Run it every morning".
+  No placeholders: install as-is. See README, "Run it every weekday morning".
 -->
 <plist version="1.0">
 <dict>

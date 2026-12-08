@@ -160,10 +160,10 @@ export function dayText(day: DayStatus, timeZone: string): string {
 }
 
 /**
- * A paused or missing daily schedule is a fault, never a choice: news always
- * runs (it is free on local models), and a missed news day cannot be rebuilt,
- * because an edition takes the articles of the 36 hours before it runs. The
- * on/off switch is the weekly podcast schedule's, not this one.
+ * A paused or missing daily schedule is a fault, never a choice: weekday news
+ * always runs (Mon–Fri, free on local models), and a missed weekday cannot be
+ * rebuilt, because an edition takes the articles of the 36 hours before it
+ * runs. The on/off switch is the weekly podcast schedule's, not this one.
  * `schedule` is null when Temporal answered and has no daily schedule.
  */
 export function scheduleProblem(schedule: ScheduleFacts | null | undefined): string {
