@@ -3,7 +3,7 @@
 // Stories here are synthetic; no speech or language API is called.
 import { fileURLToPath } from 'node:url';
 import { PROMPT_VERSION } from '@newsroom/core';
-import { schema } from '@newsroom/core/db';
+import { getReadyEpisodes, schema } from '@newsroom/core/db';
 import { MockActivityEnvironment, TestWorkflowEnvironment } from '@temporalio/testing';
 import { Worker } from '@temporalio/worker';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
@@ -141,6 +141,7 @@ describe('the weekly workflow', () => {
 
   test('one episode per language over the 7 days ending on the week’s last day; one failing leaves the other', async () => {
     const asked: { language: string; editionDate: string; fromDate?: string }[] = [];
+    const exportedPages: string[] = [];
     const activities = {
       async writeEpisodeScript(ref: { language: string; editionDate: string; fromDate?: string }) {
         asked.push({ language: ref.language, editionDate: ref.editionDate, fromDate: ref.fromDate });
@@ -154,10 +155,11 @@ describe('the weekly workflow', () => {
         return { durationSeconds: 540, bytes: 1, synthesized: 1, reused: 0 };
       },
       async exportEpisode({ language }: { language: string }) {
-        return { audioKey: `audio/week-${language}.mp3`, keys: [] };
+        return { audioKey: `audio/week-${language}.mp3`, keys: [], pageDate: '2026-11-27' };
       },
       async markEpisodeFailed() {},
-      async exportEdition() {
+      async exportEdition({ editionDate }: { editionDate: string }) {
+        exportedPages.push(editionDate);
         return {};
       },
     };
@@ -183,13 +185,68 @@ describe('the weekly workflow', () => {
       expect(result.failed).toHaveLength(1);
       expect(result.failed[0]?.language).toBe('zh');
       expect(asked).toContainEqual({ language: 'en', editionDate: TO, fromDate: FROM });
+      expect(exportedPages).toEqual(['2026-11-27']);
       const en = await env.client.workflow.getHandle(weeklyEpisodeId(TO, 'en')).result();
-      expect(en).toMatchObject({ audioKey: 'audio/week-en.mp3' });
+      expect(en).toMatchObject({ audioKey: 'audio/week-en.mp3', pageUpdated: true });
     } finally {
       for (const w of workers) w.shutdown();
       await running;
     }
   }, 120_000);
+});
+
+test('a Saturday weekly episode with no Saturday edition attaches to Friday’s page and index.html', async () => {
+  const deps = testDeps();
+  const { db } = deps;
+  for (const day of ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27']) {
+    seedStory(db, day, 3);
+  }
+  const weeklyMeta = {
+    schemaVersion: 1 as const,
+    date: '2026-11-28',
+    fromDate: '2026-11-22',
+    language: 'en' as const,
+    title: 'Weekly AI roundup',
+    description: 'The week’s top stories.',
+    hosts: ['Mia', 'Leo'],
+    audioKey: 'audio/week-2026-11-28-en-abc1234567890def.mp3',
+    bytes: 12345,
+    durationSeconds: 510,
+    publishedAt: '2026-11-28T13:00:00.000Z',
+    chapters: [],
+    transcript: [],
+    transcriptTiming: 'estimated' as const,
+  };
+  db.insert(schema.episodes)
+    .values({
+      date: '2026-11-28',
+      language: 'en',
+      status: 'ready',
+      reason: '',
+      meta: weeklyMeta,
+      adapter: 'minimax',
+      model: 'speech-2.8-turbo',
+      costUsd: 0.24,
+    })
+    .run();
+
+  expect(getReadyEpisodes(db, '2026-11-26')).toEqual({});
+  expect(getReadyEpisodes(db, '2026-11-27')).toEqual({ en: weeklyMeta });
+
+  const uploaded = new Map<string, string>();
+  const acts = createActivities(deps);
+  await acts.exportEdition({
+    editionDate: '2026-11-27',
+    uploader: {
+      async put({ key, body }) {
+        uploaded.set(key, typeof body === 'string' ? body : '');
+      },
+    },
+  });
+  expect(uploaded.has('episodes/2026-11-28-en.json')).toBe(true);
+  expect(uploaded.get('editions/2026-11-27/index.html')).toContain('data-json="/episodes/2026-11-28-en.json"');
+  expect(uploaded.get('editions/2026-11-27/index.html')).toContain(weeklyMeta.audioKey);
+  expect(uploaded.get('index.html')).toContain('data-json="/episodes/2026-11-28-en.json"');
 });
 
 test('dates: a week back and the local day in Toronto', () => {

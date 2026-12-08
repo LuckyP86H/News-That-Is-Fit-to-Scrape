@@ -208,7 +208,7 @@ export function publishActivities(deps: Pick<ActivityDeps, 'db' | 'exportUploade
           if (!meta) return [];
           return [
             {
-              key: episodeJsonKey(row.date, language),
+              key: episodeJsonKey(meta.date, language),
               body: `${JSON.stringify(meta, null, 2)}\n`,
               contentType: 'application/json',
             },

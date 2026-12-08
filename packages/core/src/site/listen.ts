@@ -15,14 +15,21 @@ export type Episodes = Partial<Record<PodcastLanguage, EpisodeMeta>>;
 /** Only a key under audio/ with plain file-name characters is ever played. */
 const AUDIO_KEY = /^audio\/(?!.*\.\.)[A-Za-z0-9._-]+$/;
 
-/** The episode of one language, if it is something a page can play for this date. */
+/**
+ * The episode of one language, if it is something a page can play for this date:
+ * either a daily episode for `date` or a weekly episode whose week covers `date`
+ * (e.g. a Saturday weekly show surfaced on Friday's edition when news runs Mon–Fri).
+ */
 export function playableEpisode(
   episodes: Episodes | undefined,
   date: string,
   language: PodcastLanguage,
 ): EpisodeMeta | undefined {
   const episode = episodes?.[language];
-  return episode && episode.date === date && AUDIO_KEY.test(episode.audioKey) ? episode : undefined;
+  if (!episode || !AUDIO_KEY.test(episode.audioKey)) return undefined;
+  const matchesDate =
+    episode.date === date || (episode.fromDate !== undefined && episode.fromDate <= date && date <= episode.date);
+  return matchesDate ? episode : undefined;
 }
 
 /** Each story's first chapter start, in seconds, in one episode. */
@@ -40,7 +47,7 @@ const minutes = (seconds: number): number => Math.max(1, Math.round((Number.isFi
 
 const UI_LANG: Record<PodcastLanguage, string> = { en: 'en', zh: 'zh-Hans' };
 
-function card(language: PodcastLanguage, date: string, episode: EpisodeMeta | undefined): string {
+function card(language: PodcastLanguage, episode: EpisodeMeta | undefined): string {
   const lang = UI_LANG[language];
   const zh = language === 'zh';
   // A language with no episode shows nothing.
@@ -50,7 +57,7 @@ function card(language: PodcastLanguage, date: string, episode: EpisodeMeta | un
   const hosts = escapeHtml(episode.hosts.join(zh ? '、' : ' & '));
   const play = zh ? '播放播客' : 'Play podcast';
   return [
-    `<div class="${language}" lang="${lang}"><div class="lc" data-pod="${language}" data-json="/${escapeHtml(episodeJsonKey(date, language))}" data-title="${escapeHtml(episode.title)}" data-hosts="${hosts}" data-duration="${Math.round(episode.durationSeconds) || 0}">`,
+    `<div class="${language}" lang="${lang}"><div class="lc" data-pod="${language}" data-json="/${escapeHtml(episodeJsonKey(episode.date, language))}" data-title="${escapeHtml(episode.title)}" data-hosts="${hosts}" data-duration="${Math.round(episode.durationSeconds) || 0}">`,
     `<button type="button" class="play js-only" data-act="toggle" aria-pressed="false"><span class="sr">${play}</span></button>`,
     `<p><b>${zh ? `收听播客 · ${length} 分钟` : `Listen · ${length} min`}</b><span>${zh ? 'AI 语音' : 'AI voices'}${hosts ? ` · ${hosts}` : ''}</span></p>`,
     `<button type="button" class="script js-only" data-act="open" aria-haspopup="dialog">${zh ? '文字稿' : 'Transcript'}</button>`,
@@ -61,7 +68,7 @@ function card(language: PodcastLanguage, date: string, episode: EpisodeMeta | un
 
 /** Both tabs' cards; the stylesheet shows the chosen language's. */
 export function listenSection(date: string, episodes: Episodes | undefined): string {
-  const cards = PODCAST_LANGUAGES.map((language) => card(language, date, playableEpisode(episodes, date, language)));
+  const cards = PODCAST_LANGUAGES.map((language) => card(language, playableEpisode(episodes, date, language)));
   return `<section class="listen" aria-label="Podcast · 播客">${cards.join('')}</section>`;
 }
 
