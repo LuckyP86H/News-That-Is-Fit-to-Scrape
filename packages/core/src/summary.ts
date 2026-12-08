@@ -131,12 +131,13 @@ function claimTokens(text: string): string[] {
 const QUOTE_COVERAGE = 0.8;
 
 /**
- * Leading checker framing (e.g. "The summary states over 30 teams" or
- * "摘要称超过 30 支队伍") stripped before quote-coverage matching so real
- * catches wrapped in a short attribution prefix are not set aside.
+ * Leading checker framing (e.g. "The summary states over 30 teams",
+ * "Headline (EN): 'under $1M'", or "摘要称超过 30 支队伍") stripped before
+ * quote-coverage matching so real catches wrapped in a field label or
+ * attribution prefix are not set aside.
  */
 const CLAIM_FRAMING =
-  /^(?:(?:the\s+)?(?:english\s+|chinese\s+)?(?:summary|headline|text|why(?:\s+line)?)\s+(?:states?|says?|claims?|reports?|writes?|mentions?|implies?|suggests?|adds?|uses?)(?:\s+that)?\s*[:,-]?\s*|(?:中文|英文)?(?:摘要|标题|正文)?(?:称|说|表示|声称|写道|指出)\s*[:：，,]?\s*)/i;
+  /^(?:(?:\d+\s*:\s*)?(?:headline|summary|why)\s*(?:\((?:en|zh)\))?\s*[:：]\s*|(?:the\s+)?(?:english\s+|chinese\s+)?(?:summary|headline|text|why(?:\s+line)?)\s+(?:states?|says?|claims?|reports?|writes?|mentions?|implies?|suggests?|adds?|uses?)(?:\s+that)?\s*[:,-]?\s*|(?:中文|英文)?(?:摘要|标题|正文)?(?:称|说|表示|声称|写道|指出)\s*[:：，,]?\s*)/i;
 
 /** True when `claim` reads as a quote from `summaryText`, allowing small copying slips and checker framing. */
 export function quotesSummary(claim: string, summaryText: string): boolean {
@@ -147,8 +148,18 @@ export function quotesSummary(claim: string, summaryText: string): boolean {
     return tokens.filter((t) => present.has(t)).length / tokens.length >= QUOTE_COVERAGE;
   };
   if (matches(claim)) return true;
-  const stripped = claim.trim().replace(CLAIM_FRAMING, '').trim();
-  return stripped !== '' && stripped !== claim.trim() && matches(stripped);
+  let stripped = claim.trim();
+  for (let i = 0; i < 3; i++) {
+    const next = stripped
+      .replace(CLAIM_FRAMING, '')
+      .trim()
+      .replace(/^(['"“‘])(.*)\1$/, '$2')
+      .trim();
+    if (next === stripped || next === '') break;
+    stripped = next;
+    if (matches(stripped)) return true;
+  }
+  return false;
 }
 
 /**
