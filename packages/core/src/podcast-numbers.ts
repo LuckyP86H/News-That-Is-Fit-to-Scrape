@@ -428,7 +428,10 @@ export function findMentionIndex(normalizedText: string, mention: string, taken:
     const before = at > 0 ? (normalizedText[at - 1] as string) : '';
     const after = normalizedText[at + mention.length] ?? '';
     const first = mention[0] as string;
-    if (/\d/.test(first)) return !/[\d.]/.test(before) && !/\d/.test(after);
+    if (/\d/.test(first)) {
+      const afterTwo = normalizedText.slice(at + mention.length, at + mention.length + 2);
+      return !/[\d.^]/.test(before) && !/^(?:\d|\.\d|\^)/.test(afterTwo);
+    }
     if (/[A-Za-z]/.test(first)) return !/[A-Za-z]/.test(before) && !/[A-Za-z]/.test(after);
     return (
       !/[零〇一二两三四五六七八九十百千万亿点]/.test(before) && !/[零〇一二两三四五六七八九十百千万亿点]/.test(after)
@@ -504,21 +507,25 @@ function localSnippet(text: string, at: number, length: number): string {
 const YEAR_MONTH_BEFORE =
   /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?(?:\s+\d{1,2}(?:st|nd|rd|th)?,?)?\s+$/i;
 const YEAR_CUE_BEFORE =
-  /(?:\b(?:in|by|since|until|before|after|during|through|late|early|end|mid|fiscal|fy|q[1-4]|h[12])(?:\s+(?:most\s+of|the\s+end\s+of|all\s+of|part\s+of))?[\s-]+|(?:于|到|至|截至|在)\s*|\(\s*)$/i;
+  /(?:\b(?:in|by|since|until|before|after|during|through|late|early|end|mid|fiscal|fy|q[1-4]|h[12]|spring|summer|fall|autumn|winter)(?:\s+(?:most\s+of|the\s+end\s+of|all\s+of|part\s+of|spring|summer|fall|autumn|winter))?[\s-]+|(?:于|到|至|截至|在)\s*|\(\s*)$/i;
+const YEAR_EVENT_AFTER =
+  /(?:\b(?:forum|conference|summit|expo|symposium|report|edition|award|awards|olympiad|benchmark)\b|大会|论坛|峰会|榜单|报告|博览会)/i;
 const YEAR_COUNT_UNIT_AFTER =
   /^\s*(?:%|x\b|dollars?|euros?|usd|cars?|vehicles?|employees?|workers?|users?|units?|items?|models?|teams?|people|engineers?|tokens?|tons?|params?|parameters?|hours?|days?|weeks?|months?|years?|ms|gb|mb|tb|元|美元|美金|人|家|台|辆|个|位|名|次|倍|吨)/i;
 
 /**
- * True when `mention` at `at` is a calendar year (e.g. `in 2027`, `October 2026`,
- * `2026年`, `through most of 2027`) rather than a count (`2000 cars`, `1900 employees`).
+ * True when `mention` at `at` is a calendar year (e.g. `in 2027`, `summer 2026`,
+ * `October 2026`, `2026年`, `2026 Forum`) rather than a count (`2000 cars`,
+ * `1900 employees`).
  */
 function isStandaloneYear(text: string, at: number, mention: string, value: number): boolean {
   if (!Number.isInteger(value) || value < 1900 || value > 2100 || !/^\d{4}$/.test(mention)) return false;
   const before = text.slice(Math.max(0, at - 36), at);
-  const after = text.slice(at + mention.length, at + mention.length + 24);
+  const after = text.slice(at + mention.length, at + mention.length + 32);
   if (/^\s*年/.test(after)) return true;
   if (YEAR_COUNT_UNIT_AFTER.test(after)) return false;
   if (YEAR_MONTH_BEFORE.test(before) || YEAR_CUE_BEFORE.test(before)) return true;
+  if (YEAR_EVENT_AFTER.test(after)) return true;
   if (/^['’]s\b/.test(after)) return true;
   // Year ranges such as 2025-2027 or 1999/2001.
   if (/(?:19|20)\d{2}\s*[-/–—]\s*$/.test(before) || /^\s*[-/–—]\s*(?:19|20)\d{2}\b/.test(after)) return true;
@@ -566,6 +573,8 @@ const PURE_NUMERIC_SEGMENT = /^\d+(?:\.\d+)?(?:[kKmMbBtT%]|bn)?$/;
  * `20-30%`).
  */
 function isModelIdToken(text: string, at: number, mention: string): boolean {
+  // Dimension/generation labels (`2D`, `3D`, `4D`, `5G`, `6G`) are not quantities.
+  if (/^\d$/.test(mention) && /^[DG](?![A-Za-z0-9])/.test(text.slice(at + mention.length))) return true;
   // Directly attached to a preceding letter (`GB200`, `V4.1`, `A2.5B`, `Qwen4`),
   // except currency codes like `USD30M`.
   const beforeChar = at > 0 ? (text[at - 1] as string) : '';

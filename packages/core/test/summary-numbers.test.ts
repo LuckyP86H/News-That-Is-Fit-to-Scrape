@@ -226,4 +226,30 @@ describe('summaryNumberContexts (deterministic side-by-side grounding for the ch
     expect(quoted).toContain('He said "it beats 30B."');
     expect(quoted).not.toContain('30B." Next');
   });
+
+  test('does not match integers inside decimals or powers, and skips season/event years and 3D/5G labels (2026-12-07 drops)', () => {
+    // "3" must not match inside "3.6", and "10"/"26" must not match inside "10^26".
+    const decimalAndPower = summaryNumberContexts(
+      summary('Throughput hit 3.6x on 3 cards, and training used 10^26 FLOPs across 26 nodes.'),
+      source('Throughput hit 3.6x on 3 cards, and training used 10^26 FLOPs across 26 nodes.'),
+    ).join('\n');
+    expect(decimalAndPower).toContain('- 3.6:');
+    expect(decimalAndPower).toContain('on 3 cards');
+    expect(decimalAndPower).toContain('- 10^26:');
+    expect(decimalAndPower).toContain('- 26:');
+    expect(decimalAndPower).toContain('across 26 nodes');
+
+    // Season years ("In summer 2026"), event years ("2026 Forum", "2026 论坛"), and "3D"/"5G" labels.
+    const noise = summaryNumberContexts(
+      summary(
+        'In summer 2026, at the 2026 Science Forum, a 3D simulator over 5G ran 40 tests.',
+        '2026 科学论坛上展示了 3D 模拟器，跑了 40 次测试。',
+      ),
+      source('In summer 2026, at the 2026 Science Forum (2026 科学论坛), a 3D simulator over 5G ran 40 tests.'),
+    ).join('\n');
+    expect(noise).not.toContain('- 2026:');
+    expect(noise).not.toContain('- 3:');
+    expect(noise).not.toContain('- 5:');
+    expect(noise).toContain('- 40:');
+  });
 });
