@@ -1,7 +1,7 @@
 // The morning check (plan Next 4, "Dependable mornings"): one macOS
 // notification when today's edition is missing, failed, unpublished, short of
 // stories or not on the web, so a bad morning is noticed without opening the
-// app. The LaunchAgent com.newsroom.morning-check runs it at 08:00.
+// app. The LaunchAgent com.newsroom.morning-check runs it Mon–Fri at 08:00.
 //   pnpm morning:check                                    # today
 //   pnpm morning:check --date 2026-11-30 --min-stories 15
 //   pnpm morning:check --dry-run                          # print instead of notifying

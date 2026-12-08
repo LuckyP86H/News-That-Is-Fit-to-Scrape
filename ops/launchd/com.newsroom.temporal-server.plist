@@ -9,7 +9,7 @@
 
   Template: replace __TEMPORAL__ with the Temporal CLI's absolute path
   (`which temporal`, e.g. /opt/homebrew/bin/temporal) and __REPO__ with this
-  repo's absolute path before installing. See README, "Run it every morning".
+  repo's absolute path before installing. See README, "Run it every weekday morning".
 -->
 <plist version="1.0">
 <dict>

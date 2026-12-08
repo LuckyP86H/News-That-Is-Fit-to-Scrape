@@ -35,10 +35,23 @@ import { TestWorkflowEnvironment } from '@temporalio/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
   DAILY_SCHEDULE_ID,
+  EDITION_TIME_ZONE,
   upsertDailyEditionSchedule,
   upsertWeeklyEpisodeSchedule,
   WEEKLY_EPISODE_SCHEDULE_ID,
 } from '../src/schedule.ts';
+
+function torontoParts(instant: Date) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: EDITION_TIME_ZONE,
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(instant);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  return { weekday: get('weekday'), hour: get('hour'), minute: get('minute') };
+}
 
 let env: TestWorkflowEnvironment;
 beforeAll(async () => {
@@ -56,6 +69,11 @@ describe('upsertDailyEditionSchedule (Step 9 prep)', () => {
       let description = await handle.describe();
       expect(description.state.paused).toBe(false);
       expect(description.info.nextActionTimes.length).toBeGreaterThan(0);
+      for (const next of description.info.nextActionTimes) {
+        const { weekday, hour, minute } = torontoParts(next);
+        expect(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']).toContain(weekday);
+        expect(`${hour}:${minute}`).toBe('06:30');
+      }
 
       // The paused state both Step 9 transitions start from: the Cloud
       // schedule is paused before the namespace is drained (Option A
@@ -79,6 +97,13 @@ describe('upsertWeeklyEpisodeSchedule (plan Next 3)', () => {
     const handle = env.client.schedule.getHandle(WEEKLY_EPISODE_SCHEDULE_ID);
     try {
       expect(await upsertWeeklyEpisodeSchedule(env.client.schedule, ['en'])).toBe('created');
+      const created = await handle.describe();
+      expect(created.info.nextActionTimes.length).toBeGreaterThan(0);
+      for (const next of created.info.nextActionTimes) {
+        const { weekday, hour, minute } = torontoParts(next);
+        expect(weekday).toBe('Sat');
+        expect(`${hour}:${minute}`).toBe('08:00');
+      }
       await handle.pause('podcasts off');
       expect(await upsertWeeklyEpisodeSchedule(env.client.schedule, ['en', 'zh'])).toBe('updated');
       const description = await handle.describe();

@@ -55,11 +55,16 @@ describe('weeklyEpisodeScheduleOptions (plan Next 3)', () => {
     expect(JSON.stringify(dailyEditionScheduleOptions().action)).not.toContain('podcastLanguages');
   });
 
-  test('podcastLanguagesFromEnv defaults to English, accepts none, and validates languages', () => {
+  test('podcastLanguagesFromEnv defaults to English, is case-insensitive, accepts none, and rejects mixed none', () => {
     expect(podcastLanguagesFromEnv(undefined)).toEqual(['en']);
     expect(podcastLanguagesFromEnv('none')).toEqual([]);
+    expect(podcastLanguagesFromEnv('None')).toEqual([]);
     expect(podcastLanguagesFromEnv('')).toEqual([]);
-    expect(podcastLanguagesFromEnv('zh,en')).toEqual(['en', 'zh']);
+    expect(podcastLanguagesFromEnv('EN')).toEqual(['en']);
+    expect(podcastLanguagesFromEnv('zh,EN')).toEqual(['en', 'zh']);
+    expect(() => podcastLanguagesFromEnv('en,none')).toThrow(/"none" cannot be combined/);
+    expect(() => podcastLanguagesFromEnv('none,en')).toThrow(/"none" cannot be combined/);
+    expect(() => podcastLanguagesFromEnv('none,none')).toThrow(/"none" cannot be combined/);
     expect(() => podcastLanguagesFromEnv('fr')).toThrow(/unknown language "fr"/);
   });
 });
