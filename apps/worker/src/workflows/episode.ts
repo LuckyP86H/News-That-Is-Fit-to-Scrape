@@ -82,6 +82,7 @@ export async function episodeWorkflow(input: EpisodeWorkflowInput): Promise<Epis
     ...(input.onDemand ? { onDemand: true } : {}),
   };
   let result: Omit<EpisodeWorkflowResult, 'pageUpdated'>;
+  let pageDate = editionDate;
   try {
     const { scriptVersion } = await scripts.writeEpisodeScript({
       ...episode,
@@ -121,8 +122,9 @@ export async function episodeWorkflow(input: EpisodeWorkflowInput): Promise<Epis
       );
     }
     const rendered = await audio.synthesizeEpisode(script);
-    const { audioKey } = await publishing.exportEpisode(script);
-    result = { ...episode, audioKey, durationSeconds: rendered.durationSeconds };
+    const exported = await publishing.exportEpisode(script);
+    pageDate = exported.pageDate ?? editionDate;
+    result = { ...episode, audioKey: exported.audioKey, durationSeconds: rendered.durationSeconds };
   } catch (err) {
     if (isCancellation(err)) throw err;
     const reason = failureReason(err);
@@ -133,11 +135,11 @@ export async function episodeWorkflow(input: EpisodeWorkflowInput): Promise<Epis
     throw ApplicationFailure.nonRetryable(reason, 'EpisodeFailed');
   }
   try {
-    await publishing.exportEdition({ editionDate });
+    await publishing.exportEdition({ editionDate: pageDate });
     return { ...result, pageUpdated: true };
   } catch (err) {
     if (isCancellation(err)) throw err;
-    log.warn('The episode is published but the day page was not re-exported', { editionDate });
+    log.warn('The episode is published but the day page was not re-exported', { editionDate: pageDate });
     return { ...result, pageUpdated: false };
   }
 }

@@ -20,7 +20,7 @@ The foundation of an AI-first news site in English and Mandarin, built to learn 
 
 ## Status: Phase One + Steps 4–6, Step 7 prepped, Step 8, Step 9 prepped, Step 10 (three of six stretch goals built), Step 12 (published editions on Cloudflare, behind Access)
 
-**Where it's heading:** every morning, collect AI news from RSS feeds, merge duplicate articles into stories, have an LLM write a short English and Chinese summary of each story, wait for approval, and publish the edition. Each step will run inside a durable Temporal workflow, so a crashed worker picks up where it stopped.
+**Where it's heading:** every weekday morning (Mon–Fri), collect AI news from RSS feeds, merge duplicate articles into stories, have an LLM write a short English and Chinese summary of each story, wait for approval, and publish the edition. Each step will run inside a durable Temporal workflow, so a crashed worker picks up where it stopped.
 
 **What works today:**
 
@@ -36,7 +36,7 @@ The foundation of an AI-first news site in English and Mandarin, built to learn 
 - **Step 4: a key-vocabulary list per story** (the v1 learning feature): 3–5 English terms per story, each with a short English definition and a Chinese gloss, produced by the same `summarizeStory` call and printed in the Markdown and JSON editions.
 - **Step 4: a scripted kill test** (`pnpm kill-test`): starts an edition, SIGKILLs the worker mid-summary, waits past the heartbeat timeout, restarts it, and asserts no finished work was redone and the edition was published exactly once. A replay test replays the first real edition's recorded history in CI.
 - **Step 5: approval through a web console** (`apps/console`, Next.js): the workflow reports progress through a query and waits between rendering and publishing for an approve/reject update, whose validators refuse any decision that doesn't arrive in the `awaiting-approval` stage. If nobody decides within the approval timeout (2 hours by default), the edition auto-publishes. The console shows today's stage and story progress live, and its Approve/Reject buttons send those updates; a rejected edition is not published.
-- **Step 6: a daily schedule** (Temporal Schedules): a schedule starts the edition workflow every morning at 06:30 America/Toronto, with overlap SKIP and a 12-hour catch-up window, so an edition still runs when the Mac wakes late. The workflow dates itself from the schedule's scheduled start time (`TemporalScheduledStartTime`), never from when it happens to run, so a late wake still gets the right date. It picks the articles of the 36 hours before it actually runs, though, so a missed news day cannot be rebuilt later (see "Missed a morning?" below). The schedule is created by an idempotent script (`pnpm schedule:upsert`), the local dev server persists to a database file, and LaunchAgent templates under `ops/launchd/` keep the server and worker running at login.
+- **Step 6: a weekday schedule** (Temporal Schedules): a schedule starts the edition workflow Monday through Friday at 06:30 America/Toronto, with overlap SKIP and a 12-hour catch-up window, so an edition still runs when the Mac wakes late. The workflow dates itself from the schedule's scheduled start time (`TemporalScheduledStartTime`), never from when it happens to run, so a late wake still gets the right date. It picks the articles of the 36 hours before it actually runs, though, so a missed news day cannot be rebuilt later (see "Missed a morning?" below). The schedules are created by an idempotent script (`pnpm schedule:upsert`), the local dev server persists to a database file, and LaunchAgent templates under `ops/launchd/` keep the server and worker running at login.
 - **Step 7: prepped, not started.** The codebase was already profile-driven, so the prep is tests and a runbook, both merged: profile-resolution tests pin the `local`/`cloud` connection shapes, and `docs/step-7-cloud-signup.md` rehearses signup day. No Temporal Cloud account exists and the 90-day clock has not started — signing up puts a card on file, so it waits on the owner's explicit approval.
 - **Step 8: changing code safely on a live system.** The edition's Markdown layout changed behind `patched('render-v2')` (later deprecated) while editions were in flight — an edition waiting for approval kept the old layout, the next one got the new contents block — and replay tests pin the histories from before and after the change. Per-story work moved into a `storyWorkflow` child workflow that adds a fact self-check: each summary is checked against its excerpts, re-written once with the checker's feedback if it fails, and skipped if it fails again; the edition still publishes.
 - **Step 10: Hacker News as an eighth source**, through its public API, with a cheap local-LLM check ("is this about AI?", on the `llm` queue) filtering its stories before clustering — anything that isn't a clear yes never forms a story. A **news-desk workflow** keeps a watchlist by Signal, scans published editions for watched topics, records matches in its queryable state, and continues as new to keep its history small. A **deep-dive agent**: a button on each story in the console starts a `deepDiveWorkflow` built on Temporal's AI SDK plugin — the model calls tools (fetch the article page, find related stories) as activities, progress streams back through a query, and the briefing lands in `.data/deep-dives/`. The other three stretch goals were not built: the public edition and the audio edition moved into Phase Four (Steps 12 and 14), and Langfuse traces are parked until an external account exists.
@@ -139,10 +139,10 @@ Model and cost settings, in the secrets file:
 - `NEWSROOM_LOCAL_ONLY=1` keeps language-model calls on the Mac. Add `NEWSROOM_HOSTED_PODCAST=1` to let only podcast scripts be written and checked by the hosted models. Speech always goes to its provider.
 - `config/podcast.json` holds list prices (Google's, as announced from 2027-01-01, which are higher than today's), so the monthly speech cap (`budget.monthlyCapUsd`, $5) counts them even on a free-tier key, which is not actually charged. Script writing is not capped; `pnpm status` ends with the month's text spend beside speech and the cap.
 
-After you have listened and approve a language, switch it on in `config/podcast.json` and schedule the weekly show (Saturday 08:00 America/Toronto, the 7 days ending that day):
+Schedule the weekly show (Saturday 08:00 America/Toronto, recapping the week's weekday editions — English by default; override with `NEWSROOM_PODCAST_LANGUAGES=en,zh` or `none`):
 
 ```sh
-NEWSROOM_PODCAST_LANGUAGES=en pnpm schedule:upsert
+pnpm schedule:upsert
 ```
 
 Pausing the `weekly-episode` schedule turns podcasts off; re-running the command keeps it paused.
@@ -190,7 +190,7 @@ pnpm --filter @newsroom/console dev    # another terminal: http://localhost:3000
 pnpm --filter @newsroom/worker start-edition -- --require-approval   # CLI equivalent
 ```
 
-Run it every morning (Step 6):
+Run it every weekday morning (Step 6):
 
 ```sh
 # 1. A persistent dev server (replaces any in-memory one on ports 7233/8233).
@@ -239,7 +239,7 @@ pnpm status --from 2026-11-20 --to 2026-11-27
 # The morning check: one macOS notification when today's edition is missing,
 # failed, unpublished, under 10 stories or not on the web, or when the daily
 # schedule is paused or gone; silent on a good morning. It waits for a run
-# still going. The LaunchAgent below runs it at 08:00.
+# still going. The LaunchAgent below runs it Mon–Fri at 08:00.
 pnpm morning:check --dry-run                 # print instead of notifying
 pnpm morning:check --date 2026-11-30 --min-stories 15
 ```
@@ -265,7 +265,7 @@ pnpm export:edition 2026-11-27
 pnpm site:smoke https://news-that-is-fit-to-scrape.paulxu155.workers.dev
 ```
 
-Keep it running at login (macOS LaunchAgents, templates in `ops/launchd/`). One idempotent script fills in the templates' paths, starts the agents, waits until the server is healthy and the worker polls, creates the daily schedule, and prints the state:
+Keep it running at login (macOS LaunchAgents, templates in `ops/launchd/`). One idempotent script fills in the templates' paths, starts the agents, waits until the server is healthy and the worker polls, creates or updates the schedules (`daily-edition` and `weekly-episode`), and prints the state:
 
 ```sh
 git switch master && git pull --ff-only   # the agents run this checkout's code
@@ -274,7 +274,7 @@ sh ops/launchd/install.sh --check         # report only: agents, server, worker 
 sh ops/launchd/install.sh --uninstall     # stop the agents and remove them
 ```
 
-The server and worker agents use `KeepAlive` and log to `.data/logs/` (the worker's SDK log is `worker.error.log`); the third agent re-applies `OLLAMA_NO_CLOUD=1` at every login; the fourth runs the morning check at 08:00 (once on wake if the Mac slept through it) and logs to `.data/logs/morning-check.log`. macOS shows its notifications as coming from Script Editor: if none appears, allow Script Editor in System Settings → Notifications. The script finds the Temporal CLI with `command -v temporal` and the newest nvm Node 24; `TEMPORAL=`, `NODE24=` and `NEWSROOM_REPO=` override them. Keep this checkout on `master`: switching branches changes what the worker runs the next time it restarts.
+The server and worker agents use `KeepAlive` and log to `.data/logs/` (the worker's SDK log is `worker.error.log`); the third agent re-applies `OLLAMA_NO_CLOUD=1` at every login; the fourth runs the morning check Monday–Friday at 08:00 (once on wake if the Mac slept through it) and logs to `.data/logs/morning-check.log`. macOS shows its notifications as coming from Script Editor: if none appears, allow Script Editor in System Settings → Notifications. The script finds the Temporal CLI with `command -v temporal` and the newest nvm Node 24; `TEMPORAL=`, `NODE24=` and `NEWSROOM_REPO=` override them. Keep this checkout on `master`: switching branches changes what the worker runs the next time it restarts.
 
 ![Installing the LaunchAgents: the script's paths, the three agents started, the server healthy and the worker polling, the daily schedule updated, then a later --check run and the three plists in ~/Library/LaunchAgents](docs/launchagents-install.gif)
 

@@ -598,7 +598,7 @@ export function podcastActivities(deps: ActivityDeps) {
      * bytes, its JSON, the cover, the language's feed, and last the row that
      * makes pages show it.
      */
-    async exportEpisode(ref: ScriptRef): Promise<{ audioKey: string; keys: string[] }> {
+    async exportEpisode(ref: ScriptRef): Promise<{ audioKey: string; keys: string[]; pageDate: string }> {
       requireEpisodeAllowed(ref);
       const { editionDate, language } = ref;
       const row = scriptRow(ref);
@@ -696,7 +696,13 @@ export function podcastActivities(deps: ActivityDeps) {
         .values({ date: editionDate, language, ...values })
         .onConflictDoUpdate({ target: [schema.episodes.date, schema.episodes.language], set: values })
         .run();
-      return { audioKey, keys: objects.map((o) => o.key) };
+      // For a weekly episode whose week ends on a weekend day with no edition
+      // of its own, re-export the week's latest published edition (e.g. Friday)
+      // so the reading app and home page pick up the Listen card.
+      const pageDate = ref.fromDate
+        ? (publishedEditionDates(db, ref.fromDate, editionDate).at(-1) ?? editionDate)
+        : editionDate;
+      return { audioKey, keys: objects.map((o) => o.key), pageDate };
     },
 
     /** Records why a day has no episode. A ready episode is never replaced by a failure. */

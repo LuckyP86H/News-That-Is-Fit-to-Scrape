@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import Database from 'better-sqlite3';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, lte } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import type { EpisodeMeta } from '../episode.ts';
@@ -170,11 +170,41 @@ export function getEditionStories(db: Db, editionDate: string): RenderedStory[] 
   });
 }
 
-/** The ready episodes of one edition, by language. */
+/**
+ * The ready episodes of one edition, by language. Exact-date episodes win; when
+ * a weekly episode ends on a weekend day with no edition of its own (e.g. a
+ * Saturday show over Mon–Fri news), it attaches to the week's latest published
+ * edition so both that page and the home page show its Listen card.
+ */
 export function getReadyEpisodes(db: Db, editionDate: string): Partial<Record<'en' | 'zh', EpisodeMeta>> {
   const result: Partial<Record<'en' | 'zh', EpisodeMeta>> = {};
   for (const row of db.select().from(schema.episodes).where(eq(schema.episodes.date, editionDate)).all()) {
     if (row.status === 'ready' && row.meta) result[row.language] = row.meta;
+  }
+  const weeklyCandidates = db
+    .select()
+    .from(schema.episodes)
+    .where(and(eq(schema.episodes.status, 'ready'), gte(schema.episodes.date, editionDate)))
+    .orderBy(desc(schema.episodes.date))
+    .all();
+  for (const row of weeklyCandidates) {
+    if (result[row.language] || !row.meta?.fromDate) continue;
+    const { fromDate, date: toDate } = row.meta;
+    if (fromDate > editionDate || editionDate > toDate) continue;
+    const latestInWeek = db
+      .select({ date: schema.editions.date })
+      .from(schema.editions)
+      .where(
+        and(
+          eq(schema.editions.status, 'published'),
+          gte(schema.editions.date, fromDate),
+          lte(schema.editions.date, toDate),
+        ),
+      )
+      .orderBy(desc(schema.editions.date))
+      .limit(1)
+      .get();
+    if (latestInWeek?.date === editionDate) result[row.language] = row.meta;
   }
   return result;
 }

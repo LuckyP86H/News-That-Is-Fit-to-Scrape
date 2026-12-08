@@ -112,9 +112,13 @@ check() {
       printf '%s' "$json" | "$NODE24" -e '
         const id = process.argv[1];
         let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
-          const j = JSON.parse(s);
-          const next = j.info?.futureActionTimes?.[0] ?? "none";
-          console.log(`  ${id}: paused=${j.schedule?.state?.paused ?? false}, next run ${next}`);
+          try {
+            const j = JSON.parse(s);
+            const next = j.info?.futureActionTimes?.[0] ?? "none";
+            console.log(`  ${id}: paused=${j.schedule?.state?.paused ?? false}, next run ${next}`);
+          } catch {
+            console.log(`  ${id}: could not parse schedule description`);
+          }
         });' "$sched"
     else
       echo "  $sched: not found"
@@ -186,7 +190,7 @@ done
 
 # 4. The schedule. Capture first: in a pipeline, sh would report sed's status
 #    and hide a failed upsert.
-say "Creating or updating the daily schedule"
+say "Creating or updating the schedules"
 if ! out=$(cd "$REPO/apps/worker" && TEMPORAL_PROFILE=local "$NODE24" src/upsert-schedule.ts); then
   [ -z "$out" ] || printf '%s\n' "$out" | sed 's/^/  /'
   fail "the schedule upsert failed (output above)"

@@ -7,7 +7,7 @@
   is due, runs `apps/worker/src/morning-check.ts`, which posts one macOS notification when
   today's edition is missing, failed, unpublished, short of stories (fewer
   than 10) or not on the web, or when the daily schedule is paused or gone
-  (news always runs). A good morning stays silent. While the edition
+  (weekday news always runs). A good morning stays silent. While the edition
   is still running, the check waits for it to finish (up to 150 minutes).
   A Mac asleep at 08:00 runs the check once when it wakes.
 
@@ -15,7 +15,7 @@
   installing does not notify. Logs: .data/logs/morning-check.log.
 
   Template: replace __NODE24__ and __REPO__ as for com.newsroom.worker.plist;
-  install.sh does it. See README, "Run it every morning".
+  install.sh does it. See README, "Run it every weekday morning".
 -->
 <plist version="1.0">
 <dict>

@@ -11,7 +11,7 @@
   Template: replace __NODE24__ with the absolute path of nvm's Node 24
   binary (e.g. ~/.nvm/versions/node/v24.22.3/bin/node — launchd has no nvm,
   so the versioned binary path is spelled out) and __REPO__ with this repo's
-  absolute path before installing. See README, "Run it every morning".
+  absolute path before installing. See README, "Run it every weekday morning".
 -->
 <plist version="1.0">
 <dict>

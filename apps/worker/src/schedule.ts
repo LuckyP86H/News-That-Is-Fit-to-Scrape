@@ -1,7 +1,8 @@
-// The daily edition Schedule (plan Section 5, Step 6): every morning at
-// 06:30 America/Toronto, start `dailyEditionWorkflow` with no edition date —
-// the workflow dates itself from the schedule's scheduled start time, so a
-// run the Mac slept through still editions the morning it was scheduled for.
+// The daily edition Schedule (plan Section 5, Step 6): every weekday morning
+// (Mon–Fri) at 06:30 America/Toronto, start `dailyEditionWorkflow` with no
+// edition date — the workflow dates itself from the schedule's scheduled start
+// time, so a run the Mac slept through still editions the morning it was
+// scheduled for.
 import { DAILY_EDITION_SCHEDULE_ID, PODCAST_LANGUAGES, type PodcastLanguage } from '@newsroom/core';
 import {
   ScheduleAlreadyRunning,
@@ -18,8 +19,8 @@ export const DAILY_SCHEDULE_ID = DAILY_EDITION_SCHEDULE_ID;
 export const EDITION_TIME_ZONE = 'America/Toronto';
 
 /**
- * The shipped daily schedule spec. Kept pure (no client, no I/O) so tests can
- * pin the plan's choices: 06:30 in America/Toronto, overlap SKIP, and a
+ * The shipped weekday schedule spec. Kept pure (no client, no I/O) so tests can
+ * pin the plan's choices: Mon–Fri 06:30 in America/Toronto, overlap SKIP, and a
  * 12-hour catch-up window — a 06:30 run missed while the Mac slept fires
  * once when it wakes, within 12 hours.
  *
@@ -62,18 +63,23 @@ export const DEFAULT_WEEKLY_PODCAST_LANGUAGES: readonly PodcastLanguage[] = ['en
 
 /**
  * The podcast languages asked for in NEWSROOM_PODCAST_LANGUAGES ("en", "zh",
- * "en,zh", or "none"). Defaults to English (`['en']`) when unset so
- * `pnpm schedule:upsert` maintains the Saturday English weekly show; pass
- * `none` to leave `weekly-episode` untouched.
+ * "en,zh", "none", or empty string). Case-insensitive; defaults to English
+ * (`['en']`) when unset so `pnpm schedule:upsert` maintains the Saturday
+ * English weekly show. Pass `none` (or `""`) to leave `weekly-episode`
+ * untouched.
  */
 export function podcastLanguagesFromEnv(value: string | undefined): PodcastLanguage[] {
   if (value === undefined) return [...DEFAULT_WEEKLY_PODCAST_LANGUAGES];
   const trimmed = value.trim();
-  if (trimmed === '' || trimmed.toLowerCase() === 'none') return [];
+  if (trimmed === '') return [];
   const asked = trimmed
     .split(',')
-    .map((v) => v.trim())
+    .map((v) => v.trim().toLowerCase())
     .filter(Boolean);
+  if (asked.includes('none')) {
+    if (asked.length === 1) return [];
+    throw new Error('NEWSROOM_PODCAST_LANGUAGES: "none" cannot be combined with other values');
+  }
   for (const language of asked) {
     if (!(PODCAST_LANGUAGES as readonly string[]).includes(language)) {
       throw new Error(

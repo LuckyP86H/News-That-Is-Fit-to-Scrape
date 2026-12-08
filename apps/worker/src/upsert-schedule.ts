@@ -33,7 +33,7 @@ try {
   );
   if (podcastLanguages.length === 0) {
     console.log(
-      `Schedule ${WEEKLY_EPISODE_SCHEDULE_ID}: not changed (set NEWSROOM_PODCAST_LANGUAGES, e.g. en, for the weekly show)`,
+      `Schedule ${WEEKLY_EPISODE_SCHEDULE_ID}: not changed (NEWSROOM_PODCAST_LANGUAGES opted out; unset or pass en/zh to upsert)`,
     );
   } else {
     const weekly = await upsertWeeklyEpisodeSchedule(client.schedule, podcastLanguages);
