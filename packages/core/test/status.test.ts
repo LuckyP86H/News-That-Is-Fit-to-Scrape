@@ -249,6 +249,7 @@ describe('dailyStatus with Temporal', () => {
       timeZone: TZ,
       prices: PRICES,
       runs,
+      now: new Date('2026-11-26T11:00:00Z'),
     });
     const byDate = Object.fromEntries(report.days.map((day) => [day.date, day]));
     expect(report.temporalError).toBeUndefined();
@@ -363,6 +364,56 @@ describe('dailyStatus with Temporal', () => {
       { kind: 'published', stories: 1, clustered: 1 },
       { kind: 'no-run', why: 'temporal-unavailable' },
     ]);
+  });
+
+  test('an overdue slot still sitting in nextActionTimes right after wake reports not-started, not not-due', async () => {
+    const db = openDb(':memory:');
+    const seenFallbacks: (string | undefined)[] = [];
+    const base = lookup({
+      schedule: schedule({
+        createdAt: new Date('2026-11-23T05:51:00Z'),
+        recentActions: [
+          {
+            scheduledAt: new Date('2026-11-25T11:30:00Z'),
+            takenAt: new Date('2026-11-25T11:30:01Z'),
+            workflowId: 'daily-edition-workflow-2026-11-25T11:30:00Z',
+          },
+        ],
+        nextActionTimes: [new Date('2026-11-26T11:30:00Z')],
+      }),
+    });
+    const runs = {
+      ...base,
+      editionRun: async (date: Parameters<typeof base.editionRun>[0], fallbackId?: string) => {
+        seenFallbacks.push(fallbackId);
+        return base.editionRun(date, fallbackId);
+      },
+    };
+    // 13:01 UTC (08:01 EST) is 91 minutes past the 11:30 UTC (06:30 EST) slot.
+    const [overdue] = (
+      await dailyStatus({
+        db,
+        from: d('2026-11-26'),
+        to: d('2026-11-26'),
+        timeZone: TZ,
+        prices: {},
+        runs,
+        now: new Date('2026-11-26T13:01:16Z'),
+      })
+    ).days;
+    expect(overdue?.edition).toEqual({ kind: 'no-run', why: 'not-started' });
+
+    // For a date whose recentAction exists, dailyStatus forwards its workflowId to bypass visibility lag.
+    await dailyStatus({
+      db,
+      from: d('2026-11-25'),
+      to: d('2026-11-25'),
+      timeZone: TZ,
+      prices: {},
+      runs,
+      now: new Date('2026-11-26T13:01:16Z'),
+    });
+    expect(seenFallbacks).toEqual([undefined, 'daily-edition-workflow-2026-11-25T11:30:00Z']);
   });
 });
 

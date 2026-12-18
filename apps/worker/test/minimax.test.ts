@@ -1,14 +1,19 @@
 // The MiniMax speech adapter against a fake MiniMax: no network, no key, no cost.
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { loadPodcastConfig, PodcastConfig, type VoiceConfig } from '../src/podcast/config.ts';
 import { lineByLineVoice } from '../src/voice/line-by-line.ts';
 import { minimaxSpeechModel, minimaxStatus } from '../src/voice/minimax.ts';
 import {
   type DialogueRequest,
+  type ProviderCallRecord,
   TtsAuthError,
   TtsProviderError,
   TtsQuotaError,
   TtsRequestError,
+  type TurnSynthesisProgress,
 } from '../src/voice/port.ts';
 import { createVoice } from '../src/voice/registry.ts';
 
@@ -129,6 +134,57 @@ describe('MiniMax speech', () => {
     expect(minimaxStatus(1008)).toBe(402);
     expect(minimaxStatus(2013)).toBe(400);
     expect(minimaxStatus(9999)).toBe(500);
+  });
+
+  test('caches finished turns on disk and records real spend even when a later turn fails mid-segment', async () => {
+    const cacheDir = mkdtempSync(join(tmpdir(), 'newsroom-turn-cache-'));
+    try {
+      let calls = 0;
+      const minimax = fakeMinimax(() => {
+        calls++;
+        // Fail the 2nd turn on the first attempt, succeed on retry.
+        if (calls === 2) return { status: 504, text: 'gateway timeout' };
+        return ok();
+      });
+      const { voice } = voiceOver(minimax.fetch);
+      const ledger: ProviderCallRecord[] = [];
+      const progress: TurnSynthesisProgress[] = [];
+
+      await expect(
+        voice.synthesize({
+          ...request,
+          cacheDir,
+          onTurnProgress: (p) => progress.push(p),
+          recordProviderCall: (c) => ledger.push(c),
+        }),
+      ).rejects.toBeInstanceOf(TtsProviderError);
+
+      // Turn 1 ('Good morning.' = 13 chars) was billed & cached; Turn 2 failed unbilled.
+      expect(ledger).toHaveLength(2);
+      expect(ledger[0]).toMatchObject({ ok: true, billed: { unit: 'characters', amount: 13 } });
+      expect(ledger[1]).toMatchObject({ ok: false, billed: undefined });
+      expect(progress).toEqual([{ turnDone: 1, turnTotal: 2, cached: false }]);
+
+      const retryProgress: TurnSynthesisProgress[] = [];
+      const retryAudio = await voice.synthesize({
+        ...request,
+        cacheDir,
+        onTurnProgress: (p) => retryProgress.push(p),
+        recordProviderCall: (c) => ledger.push(c),
+      });
+
+      // Turn 1 came from disk (0 API calls), only Turn 2 ('Morning, Mia.' = 13 chars) hit MiniMax.
+      expect(minimax.requests.map((r) => r.body.text)).toEqual(['Good morning.', 'Morning, Mia.', 'Morning, Mia.']);
+      expect(retryProgress).toEqual([
+        { turnDone: 1, turnTotal: 2, cached: true },
+        { turnDone: 2, turnTotal: 2, cached: false },
+      ]);
+      expect(ledger).toHaveLength(3);
+      expect(ledger[2]).toMatchObject({ ok: true, billed: { unit: 'characters', amount: 13 } });
+      expect(retryAudio.usage).toEqual({ unit: 'characters', amount: 13 });
+    } finally {
+      rmSync(cacheDir, { recursive: true, force: true });
+    }
   });
 });
 

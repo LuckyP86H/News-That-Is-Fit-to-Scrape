@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DialogueRequest, DialogueVoice } from '../voice/port.ts';
+import type { DialogueRequest, DialogueVoice, Language } from '../voice/port.ts';
 import { type PcmAudio, parseWav, wavFile } from '../voice/wav.ts';
 
 export const audioCacheDir = (dataDir: string): string => join(dataDir, 'audio-cache');
@@ -18,6 +18,18 @@ export function segmentKey(req: DialogueRequest, voice: DialogueVoice, bibleVers
     bibleVersion,
   };
   return createHash('sha256').update(JSON.stringify(identity)).digest('hex').slice(0, 32);
+}
+
+export function turnKey(input: {
+  adapter: string;
+  model: string;
+  language: Language;
+  voiceId: string;
+  instructions: string;
+  text: string;
+}): string {
+  const digest = createHash('sha256').update(JSON.stringify(input)).digest('hex').slice(0, 32);
+  return `turn-${digest}`;
 }
 
 export function readCachedSegment(dir: string, key: string): PcmAudio | undefined {

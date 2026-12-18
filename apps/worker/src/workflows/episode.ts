@@ -11,6 +11,7 @@ import {
   log,
   patched,
   proxyActivities,
+  WorkflowIdReusePolicy,
   workflowInfo,
 } from '@temporalio/workflow';
 import type { Activities } from '../activities/index.ts';
@@ -188,6 +189,7 @@ export async function weeklyEpisodeWorkflow(
         await executeChild(episodeWorkflow, {
           workflowId: weeklyEpisodeId(toDate, language),
           args: [{ editionDate: toDate, fromDate, language }],
+          workflowIdReusePolicy: WorkflowIdReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
         });
         return { language, ok: true as const };
       } catch (err) {
@@ -196,11 +198,15 @@ export async function weeklyEpisodeWorkflow(
       }
     }),
   );
-  return {
-    toDate,
-    made: outcomes.filter((o) => o.ok).map((o) => o.language),
-    failed: outcomes.flatMap((o) => (o.ok ? [] : [{ language: o.language, reason: o.reason }])),
-  };
+  const made = outcomes.filter((o) => o.ok).map((o) => o.language);
+  const failed = outcomes.flatMap((o) => (o.ok ? [] : [{ language: o.language, reason: o.reason }]));
+  if (patched('weekly-fail-when-none-made') && input.languages.length > 0 && made.length === 0) {
+    throw ApplicationFailure.nonRetryable(
+      `Weekly episode ${fromDate} to ${toDate} failed for all languages: ${failed.map((f) => `${f.language} (${f.reason})`).join('; ')}`,
+      'WeeklyEpisodeFailed',
+    );
+  }
+  return { toDate, made, failed };
 }
 
 /** The one-episode workflow ID of a weekly episode. */

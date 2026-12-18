@@ -62,8 +62,11 @@ export interface ScheduleFacts {
  * Temporal client (apps/worker/src/edition-runs.ts); tests pass a fake.
  */
 export interface RunLookup {
-  /** The run that owns a date's edition (manual first, then scheduled), while Temporal still holds it. */
-  editionRun(date: EditionDate): Promise<EditionRunFacts | undefined>;
+  /**
+   * The run that owns a date's edition (manual first, then scheduled), while Temporal still holds it.
+   * `fallbackScheduledWorkflowId` lets callers bypass visibility-index lag right after a catch-up slot fires.
+   */
+  editionRun(date: EditionDate, fallbackScheduledWorkflowId?: string): Promise<EditionRunFacts | undefined>;
   /** One language's episode run for a date, while Temporal still holds it. */
   episodeRun(date: EditionDate, language: PodcastLanguage): Promise<EpisodeRunFacts | undefined>;
   /** The daily edition schedule; undefined when it does not exist. */
@@ -160,6 +163,8 @@ export interface StatusOptions {
   prices: TextPrices;
   /** Omit to report from the database alone. */
   runs?: RunLookup;
+  /** Current instant for distinguishing upcoming (`not-due`) from overdue (`not-started`) slots; defaults to `new Date()`. */
+  now?: Date;
 }
 
 /** A scheduled run counts as late when it started this long after its slot. */
@@ -379,13 +384,30 @@ function noRunReason(
   schedule: ScheduleFacts | undefined,
   temporalAnswered: boolean,
   timeZone: string,
+  now: Date,
 ): NoRunReason {
   if (!temporalAnswered) return 'temporal-unavailable';
   if (!schedule) return 'no-schedule';
-  if (schedule.nextActionTimes.some((t) => editionDateForInstant(t, timeZone) === date)) return 'not-due';
+  if (
+    schedule.nextActionTimes.some((t) => t.getTime() > now.getTime() && editionDateForInstant(t, timeZone) === date)
+  ) {
+    return 'not-due';
+  }
+  if (schedule.paused) {
+    if (date <= editionDateForInstant(schedule.createdAt, timeZone)) return 'before-schedule';
+    if (isWeekendDate(date)) return 'not-scheduled';
+    return 'paused';
+  }
+  // Right after wake, an overdue catch-up slot can still sit in nextActionTimes for a moment
+  // before Temporal's scheduler processes it: treat it as not-started (not not-due) so
+  // morning-check enters its grace wait instead of exiting early with "a good morning".
+  if (
+    schedule.nextActionTimes.some((t) => t.getTime() <= now.getTime() && editionDateForInstant(t, timeZone) === date)
+  ) {
+    return 'not-started';
+  }
   if (date <= editionDateForInstant(schedule.createdAt, timeZone)) return 'before-schedule';
   if (isWeekendDate(date)) return 'not-scheduled';
-  if (schedule.paused) return 'paused';
   // The schedule keeps only its latest firings: a date older than all of them
   // may have fired and been forgotten.
   const oldest = schedule.recentActions[0];
@@ -400,7 +422,7 @@ function noRunReason(
  * rest of the report rests on the database alone.
  */
 export async function dailyStatus(options: StatusOptions): Promise<StatusReport> {
-  const { db, from, to, timeZone, prices, runs } = options;
+  const { db, from, to, timeZone, prices, runs, now = new Date() } = options;
   const report: StatusReport = { from, to, timeZone, days: [], temporalAsked: runs !== undefined };
   const ask = async <T>(question: () => Promise<T>): Promise<T | undefined> => {
     if (!runs || report.temporalError !== undefined) return undefined;
@@ -441,8 +463,8 @@ export async function dailyStatus(options: StatusOptions): Promise<StatusReport>
 
   for (const date of datesBetween(from, to)) {
     const row = editions.get(date);
-    const run = await ask(() => runs?.editionRun(date) ?? Promise.resolve(undefined));
     const action = actionFor(report.schedule, date, timeZone);
+    const run = await ask(() => runs?.editionRun(date, action?.workflowId) ?? Promise.resolve(undefined));
     const n = clustered.get(date) ?? 0;
 
     let edition: EditionOutcome;
@@ -480,7 +502,13 @@ export async function dailyStatus(options: StatusOptions): Promise<StatusReport>
     } else {
       edition = {
         kind: 'no-run',
-        why: noRunReason(date, report.schedule, runs !== undefined && report.temporalError === undefined, timeZone),
+        why: noRunReason(
+          date,
+          report.schedule,
+          runs !== undefined && report.temporalError === undefined,
+          timeZone,
+          now,
+        ),
       };
     }
 

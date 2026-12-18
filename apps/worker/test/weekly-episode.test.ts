@@ -193,6 +193,55 @@ describe('the weekly workflow', () => {
       await running;
     }
   }, 120_000);
+
+  test('fails visibly with WeeklyEpisodeFailed when every requested language fails', async () => {
+    const activities = {
+      async writeEpisodeScript() {
+        throw new Error('speech provider timed out');
+      },
+      async checkEpisodeScript() {
+        return { ok: true, problems: [] };
+      },
+      async synthesizeEpisode() {
+        return { durationSeconds: 540, bytes: 1, synthesized: 1, reused: 0 };
+      },
+      async exportEpisode() {
+        return { audioKey: 'audio/week-en.mp3', keys: [] };
+      },
+      async markEpisodeFailed() {},
+      async exportEdition() {
+        return {};
+      },
+    };
+    const workers = await Promise.all(
+      ['newsroom', 'llm', 'audio'].map((taskQueue) =>
+        Worker.create({
+          connection: env.nativeConnection,
+          taskQueue,
+          activities,
+          ...(taskQueue === 'newsroom' ? { workflowsPath: WORKFLOWS_PATH, plugins: [aiSdkTestPlugin()] } : {}),
+        }),
+      ),
+    );
+    const running = Promise.all(workers.map((w) => w.run()));
+    try {
+      await expect(
+        env.client.workflow.execute(weeklyEpisodeWorkflow, {
+          taskQueue: 'newsroom',
+          workflowId: 'weekly-all-failed-test',
+          args: [{ languages: ['en'], toDate: '2026-12-05' }],
+        }),
+      ).rejects.toMatchObject({
+        cause: expect.objectContaining({
+          type: 'WeeklyEpisodeFailed',
+          message: expect.stringMatching(/Weekly episode .* failed for all languages/),
+        }),
+      });
+    } finally {
+      for (const w of workers) w.shutdown();
+      await running;
+    }
+  }, 120_000);
 });
 
 test('a Saturday weekly episode with no Saturday edition attaches to Friday’s page and index.html', async () => {

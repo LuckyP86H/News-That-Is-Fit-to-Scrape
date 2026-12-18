@@ -23,6 +23,20 @@ export interface DialogueTurn {
   kind?: TurnKind;
 }
 
+export interface TurnSynthesisProgress {
+  turnDone: number;
+  turnTotal: number;
+  cached: boolean;
+}
+
+export interface ProviderCallRecord {
+  /** Populated whenever the provider produced a billable response (even if audio duration was unusable). */
+  billed?: Usage;
+  estimated: Usage;
+  ms: number;
+  ok: boolean;
+}
+
 export interface DialogueRequest {
   language: Language;
   /** Speaker name → voice. */
@@ -30,6 +44,18 @@ export interface DialogueRequest {
   /** One segment (a story block), not a whole episode. */
   turns: DialogueTurn[];
   abortSignal?: AbortSignal;
+  /** Optional directory for atomic per-turn WAV caching (`lineByLineVoice`). */
+  cacheDir?: string;
+  /** When true, skip reading existing per-turn cache entries (used after a whole-segment length-bounds failure). */
+  ignoreTurnCache?: boolean;
+  /** Per-turn heartbeat hook so multi-turn segments stay alive inside Temporal's heartbeat timeout. */
+  onTurnProgress?: (progress: TurnSynthesisProgress) => void;
+  /** Pre-request hook for per-turn budget checks, cancellation, and rate-limit spacing. */
+  beforeProviderCall?: (estimated: Usage) => Promise<void>;
+  /** Marks that this adapter reports every provider HTTP call through `recordProviderCall`. */
+  onPerTurnLedger?: () => void;
+  /** Immediate per-request ledger hook so partial-segment failures still record real provider spend. */
+  recordProviderCall?: (call: ProviderCallRecord) => void;
 }
 
 export interface Usage {

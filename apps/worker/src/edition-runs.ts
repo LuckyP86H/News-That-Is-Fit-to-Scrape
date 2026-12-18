@@ -64,6 +64,7 @@ export async function findEditionRun(
   client: Client,
   editionDate: EditionDate,
   timeZone: string,
+  fallbackScheduledWorkflowId?: string,
 ): Promise<EditionRun | undefined> {
   const manualId = editionWorkflowId(editionDate);
   const manual = client.workflow.getHandle(manualId);
@@ -92,8 +93,19 @@ export async function findEditionRun(
       best = candidate;
     }
   }
-  if (!best) return undefined;
-  return { handle: client.workflow.getHandle(best.workflowId), source: 'scheduled', workflowId: best.workflowId };
+  if (best) {
+    return { handle: client.workflow.getHandle(best.workflowId), source: 'scheduled', workflowId: best.workflowId };
+  }
+  if (fallbackScheduledWorkflowId) {
+    const scheduled = client.workflow.getHandle(fallbackScheduledWorkflowId);
+    try {
+      await scheduled.describe();
+      return { handle: scheduled, source: 'scheduled', workflowId: fallbackScheduledWorkflowId };
+    } catch (err) {
+      if (!(err instanceof WorkflowNotFoundError)) throw err;
+    }
+  }
+  return undefined;
 }
 
 /** Why a closed run did not complete: its failure's deepest message, if Temporal still has it. */
@@ -116,8 +128,9 @@ export async function describeEditionRun(
   client: Client,
   editionDate: EditionDate,
   timeZone: string,
+  fallbackScheduledWorkflowId?: string,
 ): Promise<EditionRunFacts | undefined> {
-  const run = await findEditionRun(client, editionDate, timeZone);
+  const run = await findEditionRun(client, editionDate, timeZone, fallbackScheduledWorkflowId);
   if (!run) return undefined;
   const base = { workflowId: run.workflowId, source: run.source };
   const description = await run.handle.describe();
@@ -201,7 +214,8 @@ async function describeSchedule(client: Client): Promise<ScheduleFacts | undefin
 /** The Temporal side of `dailyStatus` (@newsroom/core/db), read through one client. */
 export function temporalRunLookup(client: Client, timeZone: string): RunLookup {
   return {
-    editionRun: (date) => describeEditionRun(client, date, timeZone),
+    editionRun: (date, fallbackScheduledWorkflowId) =>
+      describeEditionRun(client, date, timeZone, fallbackScheduledWorkflowId),
     episodeRun: (date, language) => describeEpisodeRun(client, date, language),
     schedule: () => describeSchedule(client),
   };

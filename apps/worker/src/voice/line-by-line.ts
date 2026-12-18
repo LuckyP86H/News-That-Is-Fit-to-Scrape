@@ -4,6 +4,8 @@
 // the other host's |backchannels| are dropped.
 import { estimatedSeconds, spokenTextForDisplay, type TurnKind } from '@newsroom/core';
 import { APICallError, experimental_generateSpeech as generateSpeech, type SpeechModel } from 'ai';
+import { MAX_AUDIO_LENGTH_RATIO } from '../podcast/budget.ts';
+import { readCachedSegment, turnKey, writeCachedSegment } from '../podcast/cache.ts';
 import {
   type DialogueAudio,
   type DialogueRequest,
@@ -19,7 +21,8 @@ import {
 import { type PcmAudio, silence } from './wav.ts';
 
 const SAMPLE_RATE = 24_000;
-const LINE_TIMEOUT_MS = 2 * 60_000;
+/** Kept comfortably below `episodeWorkflow`'s 60s activity `heartbeatTimeout`. */
+const LINE_TIMEOUT_MS = 45_000;
 
 /** Silence before a turn, by what it does: reactions come quickly, a change of subject waits. */
 export function gapBeforeMs(previous: DialogueTurn, next: DialogueTurn): number {
@@ -71,44 +74,82 @@ export function lineByLineVoice(options: {
     limits: { maxTurns: 60, maxChars },
     estimateUsage,
     async synthesize(req: DialogueRequest): Promise<DialogueAudio> {
+      req.onPerTurnLedger?.();
+      const spoken = lines(req);
       const parts: Uint8Array[] = [];
       let previous: DialogueTurn | undefined;
-      for (const { turn, text } of lines(req)) {
+      let billedChars = 0;
+      for (const [idx, { turn, text }] of spoken.entries()) {
         const member = req.cast[turn.speaker];
         if (!member) throw new TtsRequestError(`No voice is cast for ${turn.speaker}`);
         const instructions = [member.style, turn.style].filter(Boolean).join('; ');
-        const timeout = AbortSignal.timeout(LINE_TIMEOUT_MS);
-        let file: Uint8Array;
-        try {
-          const result = await generateSpeech({
-            model,
-            text,
-            voice: member.voiceId,
-            ...(instructions ? { instructions } : {}),
-            abortSignal: req.abortSignal ? AbortSignal.any([req.abortSignal, timeout]) : timeout,
-            maxRetries: 0,
-          });
-          file = result.audio.uint8Array;
-        } catch (err) {
-          if (req.abortSignal?.aborted) throw err;
-          throw speechError(err);
+        const key = turnKey({
+          adapter: `line-by-line:${provider}`,
+          model: modelId,
+          language: req.language,
+          voiceId: member.voiceId,
+          instructions,
+          text,
+        });
+        const cached = req.cacheDir && !req.ignoreTurnCache ? readCachedSegment(req.cacheDir, key) : undefined;
+        if (cached) {
+          if (previous) parts.push(silence(gapBeforeMs(previous, turn), SAMPLE_RATE));
+          parts.push(cached.pcm);
+          previous = turn;
+          req.onTurnProgress?.({ turnDone: idx + 1, turnTotal: spoken.length, cached: true });
+          continue;
         }
-        const audio = await decode(file, SAMPLE_RATE, req.abortSignal);
+
+        const lineEstimate: Usage = { unit: 'characters', amount: text.length };
+        await req.beforeProviderCall?.(lineEstimate);
+        const started = Date.now();
+        let billed: Usage | undefined;
+        let ok = false;
+        let audio: PcmAudio;
+        try {
+          const timeout = AbortSignal.timeout(LINE_TIMEOUT_MS);
+          let file: Uint8Array;
+          try {
+            const result = await generateSpeech({
+              model,
+              text,
+              voice: member.voiceId,
+              ...(instructions ? { instructions } : {}),
+              abortSignal: req.abortSignal ? AbortSignal.any([req.abortSignal, timeout]) : timeout,
+              maxRetries: 0,
+            });
+            file = result.audio.uint8Array;
+          } catch (err) {
+            if (req.abortSignal?.aborted) throw err;
+            throw speechError(err);
+          }
+          // Once the provider returns bytes, those characters were billed even if decoding or length checks fail.
+          billed = lineEstimate;
+          billedChars += text.length;
+          audio = await decode(file, SAMPLE_RATE, req.abortSignal);
+          const actualSeconds = audio.pcm.length / 2 / SAMPLE_RATE;
+          const expected = estimatedSeconds(text, req.language);
+          // A line far shorter or runaway longer than its text is broken audio; never cache it.
+          if (actualSeconds < expected * 0.3 || actualSeconds > expected * MAX_AUDIO_LENGTH_RATIO + 5) {
+            throw new TtsUnusableAudioError(
+              `The audio for one line of ${turn.speaker} is out of bounds (${actualSeconds.toFixed(1)}s vs ~${expected.toFixed(1)}s)`,
+              billed,
+            );
+          }
+          if (req.cacheDir) writeCachedSegment(req.cacheDir, key, audio);
+          ok = true;
+        } finally {
+          req.recordProviderCall?.({ billed, estimated: lineEstimate, ms: Date.now() - started, ok });
+        }
         if (previous) parts.push(silence(gapBeforeMs(previous, turn), SAMPLE_RATE));
         parts.push(audio.pcm);
-        // A line shorter than a fraction of its text is broken audio, not fast speech.
-        if (audio.pcm.length / 2 / SAMPLE_RATE < estimatedSeconds(text, req.language) * 0.3) {
-          throw new TtsUnusableAudioError(
-            `The audio for one line of ${turn.speaker} is far too short`,
-            estimateUsage(req),
-          );
-        }
         previous = turn;
+        req.onTurnProgress?.({ turnDone: idx + 1, turnTotal: spoken.length, cached: false });
       }
       return {
         pcm: Buffer.concat(parts),
         sampleRate: SAMPLE_RATE,
-        usage: estimateUsage(req),
+        usage: req.cacheDir ? { unit: 'characters', amount: billedChars } : estimateUsage(req),
         provider,
         model: modelId,
       };

@@ -105,10 +105,11 @@ export interface SynthesisResult {
   reused: number;
 }
 
-/** Progress carried in heartbeats: the cache keys of the finished segments. */
+/** Progress carried in heartbeats: the cache keys of the finished segments (plus in-segment turn progress). */
 export interface SynthesisProgress {
   done: string[];
   total: number;
+  currentTurn?: { done: number; total: number };
 }
 
 const HEARTBEAT_EVERY_MS = 10_000;
@@ -443,6 +444,24 @@ export function podcastActivities(deps: ActivityDeps) {
         let reused = 0;
         let lastCallAt = 0;
 
+        const recordTtsCall = (billed: Usage | undefined, fallbackUnit: Usage['unit'], ms: number, ok: boolean) => {
+          const usage = billed ?? { unit: fallbackUnit, amount: 0 };
+          db.insert(schema.ttsCalls)
+            .values({
+              date: editionDate,
+              language,
+              provider: voice.provider,
+              model: voice.model,
+              unit: usage.unit,
+              amount: usage.amount,
+              costUsd: billed ? costUsd(settings, voice.model, usage) : 0,
+              ms,
+              ok,
+              createdAt: deps.now().toISOString(),
+            })
+            .run();
+        };
+
         const callVoice = async (req: DialogueRequest): Promise<DialogueAudio> => {
           const estimate = voice.estimateUsage(req);
           let waits = 0;
@@ -453,11 +472,34 @@ export function podcastActivities(deps: ActivityDeps) {
             const pause = lastCallAt + settings.synthesis.minSecondsBetweenRequests * 1000 - Date.now();
             if (pause > 0) await sleep(pause, undefined, { signal });
             const started = Date.now();
-            lastCallAt = started;
             let billed: Usage | undefined;
             let ok = false;
+            let handledPerTurn = false;
             try {
-              const audio = await voice.synthesize(req);
+              const audio = await voice.synthesize({
+                ...req,
+                cacheDir,
+                ignoreTurnCache: unusable > 0,
+                onTurnProgress: ({ turnDone, turnTotal }) => {
+                  progress.currentTurn = { done: turnDone, total: turnTotal };
+                  ctx.heartbeat(progress);
+                },
+                beforeProviderCall: async (turnEstimate) => {
+                  signal.throwIfAborted();
+                  assertWithinBudget(db, settings, voice.model, turnEstimate, deps.now());
+                  const turnPause = lastCallAt + settings.synthesis.minSecondsBetweenRequests * 1000 - Date.now();
+                  if (turnPause > 0) await sleep(turnPause, undefined, { signal });
+                  lastCallAt = Date.now();
+                  ctx.heartbeat(progress);
+                },
+                onPerTurnLedger: () => {
+                  handledPerTurn = true;
+                },
+                recordProviderCall: (call) => {
+                  handledPerTurn = true;
+                  recordTtsCall(call.billed, call.estimated.unit, call.ms, call.ok);
+                },
+              });
               billed = audio.usage;
               const expected = req.turns.reduce((sum, t) => sum + estimatedSeconds(t.text, language), 0);
               const actual = pcmSeconds(audio);
@@ -467,6 +509,7 @@ export function podcastActivities(deps: ActivityDeps) {
                 );
               }
               ok = true;
+              delete progress.currentTurn;
               return audio;
             } catch (err) {
               if (err instanceof TtsUnusableAudioError) {
@@ -489,23 +532,12 @@ export function podcastActivities(deps: ActivityDeps) {
               }
               throw err;
             } finally {
-              // One row per request that reached the provider. A refused request
-              // bills nothing; audio that arrived is billed even if unusable.
-              const usage = billed ?? { unit: estimate.unit, amount: 0 };
-              db.insert(schema.ttsCalls)
-                .values({
-                  date: editionDate,
-                  language,
-                  provider: voice.provider,
-                  model: voice.model,
-                  unit: usage.unit,
-                  amount: usage.amount,
-                  costUsd: billed ? costUsd(settings, voice.model, usage) : 0,
-                  ms: Date.now() - started,
-                  ok,
-                  createdAt: deps.now().toISOString(),
-                })
-                .run();
+              // Single-request voices (e.g. geminiDialogueVoice, test fakes) record one row here;
+              // line-by-line adapters already recorded each provider HTTP call via recordProviderCall.
+              if (!handledPerTurn) {
+                lastCallAt = started;
+                recordTtsCall(billed, estimate.unit, Date.now() - started, ok);
+              }
             }
           }
         };
