@@ -50,6 +50,12 @@ export function dailyEditionScheduleOptions(podcastLanguages: readonly PodcastLa
       workflowType: 'dailyEditionWorkflow',
       taskQueue: TASK_QUEUE,
       args: [{ approval: 'auto', ...(podcastLanguages.length > 0 ? { podcastLanguages: [...podcastLanguages] } : {}) }],
+      retry: {
+        initialInterval: '2 minutes',
+        backoffCoefficient: 2,
+        maximumAttempts: 2,
+        nonRetryableErrorTypes: ['InvalidDailyEditionInput', 'HostAsleep'],
+      },
     },
     policies: {
       overlap: ScheduleOverlapPolicy.SKIP,

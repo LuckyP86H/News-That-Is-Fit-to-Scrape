@@ -10,6 +10,7 @@ import {
   type SummaryCheck,
   SummaryCheckAnswer,
   sourceMaterialProblems,
+  summaryEntityProblems,
   summaryFormatProblems,
   summaryNumberContexts,
   summaryNumberProblems,
@@ -52,8 +53,22 @@ function limitToTitle(summary: StorySummary): StorySummary {
 
 const AUDIENCE_PATH = new URL('../../../../content/editorial/audience.md', import.meta.url);
 
+export interface PreviousDraftFields {
+  headlineEn: string;
+  summaryEn: string;
+  whyEn: string;
+  headlineZh: string;
+  summaryZh: string;
+  whyZh: string;
+}
+
 /** The summary writer's brief (prompt v4). Exported for the offline evaluation. */
-export function buildPrompt(articles: ArticleExcerpt[], audience: string, feedback?: string): string {
+export function buildPrompt(
+  articles: ArticleExcerpt[],
+  audience: string,
+  feedback?: string,
+  previousDraft?: PreviousDraftFields,
+): string {
   const titleOnly = isTitleOnly(articles);
   const parts = [
     'You are the editor of a short daily AI news digest, published in English and in Simplified Chinese.',
@@ -86,9 +101,21 @@ export function buildPrompt(articles: ArticleExcerpt[], audience: string, feedba
   }
   parts.push('', formatSources(articles));
   if (feedback) {
+    if (previousDraft) {
+      parts.push(
+        '',
+        'Previous draft:',
+        `Headline (EN): ${previousDraft.headlineEn}`,
+        `Summary (EN): ${previousDraft.summaryEn}`,
+        `Why (EN): ${previousDraft.whyEn || '(none)'}`,
+        `Headline (ZH): ${previousDraft.headlineZh}`,
+        `Summary (ZH): ${previousDraft.summaryZh}`,
+        `Why (ZH): ${previousDraft.whyZh || '(none)'}`,
+      );
+    }
     parts.push(
       '',
-      'A fact-check of your previous version found these problems. Write a corrected version that fixes every one, still using only facts stated in the sources (do not add negative claims or speculation from the checker notes):',
+      'A fact-check of your previous version found these problems. Revise ONLY the flagged claims and keep every unflagged sentence and field unchanged, still using only facts explicitly stated in the sources above (do not add negative claims or speculation from the checker notes, and never insert a new date, number, or name from the checker notes unless it appears in the sources — when in doubt, delete the unsupported detail):',
       feedback,
     );
   }
@@ -269,7 +296,22 @@ export function llmActivities(deps: ActivityDeps) {
       promptVersion?: string;
       feedback?: string;
     }): Promise<SummarizeResult> {
-      if (feedback) deleteSummary(storyId, promptVersion);
+      let previousDraft: PreviousDraftFields | undefined;
+      if (feedback) {
+        previousDraft = db
+          .select({
+            headlineEn: schema.summaries.headlineEn,
+            summaryEn: schema.summaries.summaryEn,
+            whyEn: schema.summaries.whyEn,
+            headlineZh: schema.summaries.headlineZh,
+            summaryZh: schema.summaries.summaryZh,
+            whyZh: schema.summaries.whyZh,
+          })
+          .from(schema.summaries)
+          .where(and(eq(schema.summaries.storyId, storyId), eq(schema.summaries.promptVersion, promptVersion)))
+          .get();
+        deleteSummary(storyId, promptVersion);
+      }
       const done = db
         .select({ storyId: schema.summaries.storyId })
         .from(schema.summaries)
@@ -279,12 +321,12 @@ export function llmActivities(deps: ActivityDeps) {
 
       const articles = articlesForStory(storyId);
       const audience = readFileSync(AUDIENCE_PATH, 'utf8');
-      const draft = async (notes?: string, purpose = 'summarize') => {
+      const draft = async (notes?: string, purpose = 'summarize', prior?: PreviousDraftFields) => {
         const { object, modelName } = await generateStructured({
           db,
           chain: chainFor(deps, 'writer'),
           schema: StorySummary,
-          prompt: buildPrompt(articles, audience, notes),
+          prompt: buildPrompt(articles, audience, notes, prior),
           purpose,
           storyId,
         });
@@ -294,19 +336,23 @@ export function llmActivities(deps: ActivityDeps) {
           modelName,
         };
       };
-      let { summary, modelName } = await draft(feedback);
-      // Repair deterministic format and number faults inside summarizeStory so
+      let { summary, modelName } = await draft(feedback, 'summarize', previousDraft);
+      // Repair deterministic format, number, and entity faults inside summarizeStory so
       // they do not consume storyWorkflow's single rewrite before the model
       // check runs. Each repair draft is re-checked; at most two attempts, then
       // the draft is stored as-is and checkSummary surfaces whatever remains.
       for (let attempt = 0; attempt < 2; attempt++) {
-        const deterministicProblems = [...summaryFormatProblems(summary), ...summaryNumberProblems(summary, articles)];
+        const deterministicProblems = [
+          ...summaryFormatProblems(summary),
+          ...summaryNumberProblems(summary, articles),
+          ...summaryEntityProblems(summary, articles),
+        ];
         if (deterministicProblems.length === 0) break;
         const repairFeedback = [
           ...deterministicProblems.map((p) => `- ${p}`),
           ...(feedback ? ['', 'Keep these fixes from the earlier check too:', feedback] : []),
         ].join('\n');
-        ({ summary, modelName } = await draft(repairFeedback, 'summarize-repair'));
+        ({ summary, modelName } = await draft(repairFeedback, 'summarize-repair', summary));
       }
       db.insert(schema.summaries)
         .values({ storyId, promptVersion, model: modelName, ...summary })
@@ -446,12 +492,16 @@ export function llmActivities(deps: ActivityDeps) {
       // workflow rewrite receives every finding at once instead of spending its
       // only retry before the model checker has seen the summary.
       const formatProblems = summaryFormatProblems(summary);
-      const numberProblems = summaryNumberProblems(summary, articles);
+      const deterministicContentProblems = [
+        ...summaryNumberProblems(summary, articles),
+        ...summaryEntityProblems(summary, articles),
+      ];
       const metaProblems = sourceMaterialProblems(summary);
       if (formatProblems.length > 0 || metaProblems.length > 0) {
-        return { ok: false, problems: [...formatProblems, ...metaProblems, ...numberProblems] };
+        return { ok: false, problems: [...formatProblems, ...metaProblems, ...deterministicContentProblems] };
       }
 
+      const allSourceText = articles.flatMap((a) => [a.title, a.excerpt]).join('\n');
       let verdict: ReturnType<typeof verdictFromCheck>;
       try {
         const { object } = await generateStructured({
@@ -463,19 +513,21 @@ export function llmActivities(deps: ActivityDeps) {
           storyId,
           temperature: 0,
         });
-        verdict = verdictFromCheck(object, Object.values(summary).join('\n'));
+        verdict = verdictFromCheck(object, Object.values(summary).join('\n'), allSourceText);
       } catch (error) {
         // A checker outage must not turn a free deterministic fail into
-        // activity retries; with no number faults there is nothing to
+        // activity retries; with no deterministic faults there is nothing to
         // return, so the failure still propagates.
-        if (numberProblems.length === 0) throw error;
-        return { ok: false, problems: numberProblems };
+        if (deterministicContentProblems.length === 0) throw error;
+        return { ok: false, problems: deterministicContentProblems };
       }
-      if (numberProblems.length === 0) return verdict;
-      // Drop model findings that quote a figure a number problem already covers.
-      const quotedFigures = numberProblems.flatMap((p) => [...p.matchAll(/"([^"]+)"/g)].map((m) => m[1] as string));
-      const modelProblems = verdict.problems.filter((p) => !quotedFigures.some((q) => q && p.includes(q)));
-      const problems = [...numberProblems, ...modelProblems];
+      if (deterministicContentProblems.length === 0) return verdict;
+      // Drop model findings that quote a figure or token a deterministic problem already covers.
+      const quotedTokens = deterministicContentProblems.flatMap((p) =>
+        [...p.matchAll(/"([^"]+)"/g)].map((m) => m[1] as string),
+      );
+      const modelProblems = verdict.problems.filter((p) => !quotedTokens.some((q) => q && p.includes(q)));
+      const problems = [...deterministicContentProblems, ...modelProblems];
       return verdict.ignored ? { ok: false, problems, ignored: verdict.ignored } : { ok: false, problems };
     },
 

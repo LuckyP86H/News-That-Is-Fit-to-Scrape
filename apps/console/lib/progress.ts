@@ -16,19 +16,18 @@ export type EditionRunSource = 'manual' | 'scheduled';
 export type ProgressState =
   | { kind: 'running'; progress: EditionProgress; source: EditionRunSource }
   | { kind: 'finished'; result: DailyEditionResult; source: EditionRunSource }
+  | { kind: 'failed'; error: string; source: EditionRunSource; editionStatus?: string }
   | { kind: 'not-running'; editionStatus?: string }
   | { kind: 'unreachable'; error: string };
 
 /**
- * "Run now" is only ever offered for a date nothing has produced or is
- * producing: no workflow run of either origin (a run resolves to
- * 'running'/'finished') and no stored edition row. Anything else — a
- * running or finished scheduled run, a published/draft/rejected row —
- * makes starting a second run for the date a duplicate, so the panel does
- * not offer it and `startEdition` refuses it (PR #17 review fix).
+ * "Run now" is offered for a date with no active or completed run and no
+ * finalized edition row — including when an earlier run failed and rolled back.
  */
 export function canRunNow(state: ProgressState): boolean {
-  return state.kind === 'not-running' && state.editionStatus === undefined;
+  if (state.kind === 'not-running') return state.editionStatus === undefined;
+  if (state.kind === 'failed') return state.editionStatus === undefined;
+  return false;
 }
 
 /** Human-readable label for one drop reason, for the operator panel (not the reader-facing edition). */

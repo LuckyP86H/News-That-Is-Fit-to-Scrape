@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { normalizeNumberText, numberMentions } from './podcast-numbers.ts';
+import { bareMagnitudes, matchesSummaryNumber } from './summary-numbers.ts';
 
 /** Bump when the summarization prompt changes: summaries are keyed on (story, prompt version). */
 export const PROMPT_VERSION = 'v6';
@@ -182,22 +184,166 @@ function namesNoMismatch(mismatch: string): boolean {
   );
 }
 
+const NOT_STATED_SOURCE =
+  /^(?:not (?:stated|mentioned|in|found|specified|present)|none|n\/a|absent|nothing|no mention|无|未提及|未说明)/i;
+
+const NON_MODEL_PREFIXES = new Set([
+  'up',
+  'to',
+  'less',
+  'more',
+  'over',
+  'under',
+  'sub',
+  'top',
+  'tier',
+  'day',
+  'days',
+  'week',
+  'month',
+  'year',
+  'step',
+  'phase',
+  'stage',
+  'round',
+  'part',
+  'level',
+  'type',
+  'gen',
+  'mid',
+  'pre',
+  'post',
+  'non',
+  'covid',
+]);
+
+const VERSIONED_ID_PATTERN =
+  /\b([A-Za-z][A-Za-z0-9]{1,24})-(?:[vV]?\d+(?:\.\d+)*[A-Za-z0-9]*|[A-Za-z]{1,6}\d+[A-Za-z0-9.]*)\b/g;
+
+function extractVersionedIds(text: string): string[] {
+  const found: string[] = [];
+  for (const match of text.matchAll(VERSIONED_ID_PATTERN)) {
+    const prefix = (match[1] ?? '').toLowerCase();
+    if (NON_MODEL_PREFIXES.has(prefix)) continue;
+    found.push(match[0]);
+  }
+  return found;
+}
+
+function compactAlnum(text: string): string {
+  return text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\s\-_]+/g, '');
+}
+
+/**
+ * True when the checker's `sourceSays` field does not introduce specific numbers (>10) or
+ * versioned model IDs absent from `sourceText`. Prevents a hallucinating checker from
+ * poisoning the writer's rewrite prompt (e.g. story-311 Check #1 inventing "2026").
+ */
+export function isSourceCitationGrounded(sourceSays: string, sourceText: string): boolean {
+  const trimmed = sourceSays.trim();
+  if (!trimmed || NOT_STATED_SOURCE.test(trimmed)) return true;
+
+  const normalizedSource = normalizeNumberText(sourceText);
+  const allowedNumbers = [
+    ...numberMentions(normalizedSource).map((m) => ({ value: m.value, text: m.text })),
+    ...bareMagnitudes(sourceText).map((v) => ({ value: v, text: String(v) })),
+  ];
+  for (const m of numberMentions(normalizeNumberText(trimmed))) {
+    // Check every figure > 10 including standalone years (`m.claim` is false on standalone years like "2026").
+    if (m.value <= 10) continue;
+    if (!allowedNumbers.some((src) => matchesSummaryNumber({ value: m.value, text: m.text }, src))) {
+      return false;
+    }
+  }
+
+  const compactSource = compactAlnum(sourceText);
+  for (const id of extractVersionedIds(trimmed)) {
+    if (!compactSource.includes(compactAlnum(id))) return false;
+  }
+  return true;
+}
+
+const CLAIM_STOPWORDS = new Set([
+  'a',
+  'an',
+  'the',
+  'in',
+  'on',
+  'at',
+  'to',
+  'of',
+  'for',
+  'by',
+  'with',
+  'via',
+  'and',
+  'or',
+]);
+
+/**
+ * True when a single sentence of `sourceText` directly supports `claim`'s numbers
+ * and content words (preventing cross-clause bag-of-words false matches).
+ */
+function isClaimSupportedBySourceSentence(claim: string, sourceText: string): boolean {
+  const claimNums = numberMentions(normalizeNumberText(claim)).filter((m) => m.value > 10);
+  const contentToks = claimTokens(claim).filter((t) => !CLAIM_STOPWORDS.has(t));
+  if (contentToks.length === 0) return false;
+
+  for (const sentence of sourceText.split(/[.!?。！？;\n]+/)) {
+    if (!sentence.trim()) continue;
+    if (quotesSummary(claim, sentence)) return true;
+    const normSentence = normalizeNumberText(sentence);
+    const allowedNums = [
+      ...numberMentions(normSentence).map((m) => ({ value: m.value, text: m.text })),
+      ...bareMagnitudes(sentence).map((v) => ({ value: v, text: String(v) })),
+    ];
+    if (
+      claimNums.length > 0 &&
+      !claimNums.every((m) => allowedNums.some((src) => matchesSummaryNumber({ value: m.value, text: m.text }, src)))
+    ) {
+      continue;
+    }
+    const present = new Set(claimTokens(sentence));
+    const hitRatio = contentToks.filter((t) => present.has(t)).length / contentToks.length;
+    if (hitRatio >= (claimNums.length > 0 ? 0.66 : 0.8)) return true;
+  }
+  return false;
+}
+
 /**
  * The verdict from a check answer. Keeps `problems` entries that mark an error,
  * name a difference, and quote the summary (deduplicating repeated entries).
- * Entries that confirm a claim, think aloud, or quote only the sources are set
- * aside in `ignored`.
+ * When `sourceText` is provided, also guards against checker self-poisoning:
+ * if `sourceSays` cites numbers or versioned IDs absent from `sourceText`, the
+ * entry is ignored when `claim` itself is grounded in `sourceText`, or its
+ * `sourceSays` is sanitized so the hallucination is never fed into rewrites.
  */
-export function verdictFromCheck(answer: SummaryCheckAnswer, summaryText: string): SummaryCheck {
+export function verdictFromCheck(answer: SummaryCheckAnswer, summaryText: string, sourceText?: string): SummaryCheck {
   const problems: string[] = [];
   const ignored: string[] = [];
   for (const p of answer.problems) {
-    const line = `"${p.claim}": ${p.mismatch} (sources: ${p.sourceSays})`;
-    if (p.isError && !namesNoMismatch(p.mismatch) && quotesSummary(p.claim, summaryText)) {
-      if (!problems.includes(line)) problems.push(line);
-    } else {
-      ignored.push(line);
+    const rawLine = `"${p.claim}": ${p.mismatch} (sources: ${p.sourceSays})`;
+    if (!p.isError || namesNoMismatch(p.mismatch) || !quotesSummary(p.claim, summaryText)) {
+      ignored.push(rawLine);
+      continue;
     }
+    if (sourceText !== undefined && !isSourceCitationGrounded(p.sourceSays, sourceText)) {
+      if (
+        p.kind !== 'wrong-actor' &&
+        p.kind !== 'languages-differ' &&
+        isClaimSupportedBySourceSentence(p.claim, sourceText)
+      ) {
+        ignored.push(rawLine);
+        continue;
+      }
+      const sanitized = `"${p.claim}": ${p.mismatch} (sources: not stated in the sources)`;
+      if (!problems.includes(sanitized)) problems.push(sanitized);
+      continue;
+    }
+    if (!problems.includes(rawLine)) problems.push(rawLine);
   }
   return ignored.length > 0
     ? { ok: problems.length === 0, problems, ignored }
@@ -356,5 +502,90 @@ export function summaryFormatProblems(summary: {
       `Chinese "why" (${JSON.stringify(summary.whyZh)}) is malformed. Write a complete Chinese sentence or leave it empty.`,
     );
   }
+  return problems;
+}
+
+const ALLOWED_TITLE_EXPANSIONS = new Set([
+  'united states',
+  'european union',
+  'united kingdom',
+  'white house',
+  'artificial intelligence',
+  'machine learning',
+  'deep learning',
+  'large language',
+  'open source',
+  'silicon valley',
+  'wall street',
+  'new york',
+  'san francisco',
+]);
+
+/**
+ * Deterministic entity & versioned-model-ID grounding check:
+ * - Rejects hyphenated versioned model/product IDs (`DeepSeek-V3.5`, `DeepSeek-V3`, `GPT-5.2`)
+ *   that appear nowhere in the sources (preventing model-version hallucinations like story-341).
+ * - On title-only English stories (empty excerpts), rejects multi-word capitalized proper names
+ *   (`Dario Amodei` in story-338) absent from the source title and outlet names.
+ */
+export function summaryEntityProblems(
+  summary: {
+    headlineEn: string;
+    summaryEn: string;
+    headlineZh: string;
+    summaryZh: string;
+    whyEn?: string;
+    whyZh?: string;
+  },
+  sources: readonly { title: string; excerpt: string; source?: string }[],
+): string[] {
+  if (sources.length === 0) return [];
+  const allSourceText = sources.flatMap((s) => [s.title, s.excerpt, s.source ?? '']).join('\n');
+  const compactSource = compactAlnum(allSourceText);
+  const problems: string[] = [];
+  const seenIds = new Set<string>();
+
+  const fields = [
+    summary.headlineEn,
+    summary.summaryEn,
+    summary.whyEn ?? '',
+    summary.headlineZh,
+    summary.summaryZh,
+    summary.whyZh ?? '',
+  ];
+  for (const field of fields) {
+    if (!field) continue;
+    for (const id of extractVersionedIds(field)) {
+      const key = compactAlnum(id);
+      if (seenIds.has(key)) continue;
+      seenIds.add(key);
+      if (!compactSource.includes(key)) {
+        problems.push(
+          `"${id}" is not named in any source. Use the sources' exact model or product name, without inventing a version number.`,
+        );
+      }
+    }
+  }
+
+  const titleOnlyEnglish = sources.every((s) => s.excerpt.trim() === '' && hanCount(s.title) === 0);
+  if (titleOnlyEnglish) {
+    const lowerSource = allSourceText.toLowerCase();
+    const seenNames = new Set<string>();
+    for (const field of [summary.headlineEn, summary.summaryEn]) {
+      for (const match of field.matchAll(/\b([A-Z][a-z]{2,}\s+[A-Z][a-z]{2,})\b/g)) {
+        const phrase = match[1] ?? '';
+        const lower = phrase.toLowerCase();
+        if (seenNames.has(lower) || ALLOWED_TITLE_EXPANSIONS.has(lower)) continue;
+        seenNames.add(lower);
+        const words = lower.split(/\s+/);
+        if (!lowerSource.includes(lower) && !words.every((w) => lowerSource.includes(w))) {
+          problems.push(
+            `"${phrase}" is not named in the sources. State only what the title says, without adding names.`,
+          );
+        }
+      }
+    }
+  }
+
   return problems;
 }

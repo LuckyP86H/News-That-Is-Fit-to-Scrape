@@ -256,4 +256,34 @@ describe('summaryNumberContexts (deterministic side-by-side grounding for the ch
     expect(noise).not.toContain('- 5:');
     expect(noise).toContain('- 40:');
   });
+
+  test('accepts scale-aware journalistic rounding of large figures and pairs them in context, while rejecting >5% or year shifts', () => {
+    const src = source(
+      'The verification suite checked 100,327 modules and 14,577,554 lines of proof at 51.48% load in 2027.',
+    );
+    expect(
+      summaryNumberProblems(
+        summary(
+          'Suite checks over 100 thousand modules and 14 million lines at 51.5% load in 2027.',
+          '验证套件检查了超 10 万个模块与超 1450 万行证明。',
+        ),
+        src,
+      ),
+    ).toEqual([]);
+
+    const ctx = summaryNumberContexts(
+      summary(
+        'Suite checks over 100 thousand modules and 14 million lines.',
+        '验证套件检查了超 10 万个模块与超 1450 万行证明。',
+      ),
+      src,
+    ).join('\n');
+    expect(ctx).toContain('- 14 million:');
+    expect(ctx).toContain('- 1450 万:');
+    expect(ctx).toContain('14,577,554');
+
+    // Coarser-to-finer fabrications ($400M -> $410M) and year shifts (2027 -> 2020) still fail.
+    expect(summaryNumberProblems(summary('Startup raised $410M.'), source('Startup raised $400M.'))).not.toEqual([]);
+    expect(summaryNumberProblems(summary('Launch set for 2020.'), source('Launch set for 2027.'))).not.toEqual([]);
+  });
 });

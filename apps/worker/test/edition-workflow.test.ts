@@ -52,7 +52,7 @@ async function withEditionWorkers<T>(
     taskQueue: 'newsroom',
     workflowsPath: WORKFLOWS_PATH,
     plugins: [aiSdkTestPlugin()],
-    activities: newsroomActivities,
+    activities: { ...newsroomActivities, discardSummary },
   });
   const llmWorker = await Worker.create({
     connection: env.nativeConnection,
@@ -458,5 +458,85 @@ describe('dailyEditionWorkflow', () => {
     expect(flakyAttempts).toBe(2); // the activity's two attempts
     expect(result.pageExcerpts).toEqual({ enriched: 1, 'http-error': 1, failed: 1 });
     expect(result.storyCount).toBeGreaterThan(0);
+  });
+
+  test('(j) circuit breaker & rollback: when all stories fail, rolls back story_articles without publishing empty so retry recovers', async () => {
+    const overrides: Record<string, () => Response> = {};
+    for (const s of SOURCES) if (s.id !== 'verge-ai') overrides[s.feedUrl] = notFound;
+    let shouldFailAll = true;
+    const good = mockModel(GOOD_SUMMARY);
+    const checkOk = mockModel(CHECK_OK);
+    const checkFail = mockModel(CHECK_FAIL);
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) => {
+        const prompt = JSON.stringify(options.prompt);
+        if (prompt.includes('fact-checker')) {
+          return shouldFailAll ? checkFail.doStream(options) : checkOk.doStream(options);
+        }
+        return good.doStream(options);
+      },
+    });
+    const recorder = recordingExportUploader();
+    const deps = testDeps({ fetch: fixtureFetch(overrides), model, exportUploader: recorder });
+
+    await expect(runEdition(deps, 'edition-workflow-test-j-1')).rejects.toMatchObject({
+      cause: expect.objectContaining({ type: 'InsufficientStories' }),
+    });
+
+    // Nothing published or exported, and all story_articles locks were freed while spend history survived.
+    expect(deps.db.select().from(schema.editions).all()).toEqual([]);
+    expect(deps.db.select().from(schema.stories).all()).toEqual([]);
+    expect(deps.db.select().from(schema.storyArticles).all()).toEqual([]);
+    expect(recorder.puts).toEqual([]);
+    const preservedCalls = deps.db.select().from(schema.llmCalls).all();
+    expect(preservedCalls.length).toBeGreaterThan(0);
+    expect(preservedCalls.every((c) => c.storyId === null && c.workflowId?.startsWith('edition-2026-11-22-'))).toBe(
+      true,
+    );
+
+    // Retry on the same date now re-clusters the freed articles and publishes cleanly.
+    shouldFailAll = false;
+    const recovered = await runEdition(deps, 'edition-workflow-test-j-2');
+    expect(recovered.stage).toBe('published');
+    expect(recovered.storyCount).toBe(3);
+  });
+
+  test('(k) sustainable wake gate & reserve-pool sufficiency: waits out clamshell DarkWake and skips 0-body twitter links', async () => {
+    let wakeChecks = 0;
+    const overrides: Record<string, () => Response> = {};
+    for (const s of SOURCES) if (s.kind !== 'hackernews') overrides[s.feedUrl] = notFound;
+    overrides['https://hacker-news.firebaseio.com/v0/topstories.json'] = () => Response.json([101, 106]);
+    overrides['https://hacker-news.firebaseio.com/v0/item/106.json'] = () =>
+      Response.json({
+        id: 106,
+        type: 'story',
+        by: 'fixture',
+        time: 1795341600,
+        title: 'New Flash model gains 12 points on benchmark',
+        url: 'https://twitter.com/example/status/123456',
+      });
+    const deps = testDeps({
+      fetch: fixtureFetch(overrides),
+      checkWake: async () => {
+        wakeChecks++;
+        return wakeChecks < 3
+          ? { sustainable: false, reason: 'clamshell-sleep' }
+          : { sustainable: true, reason: 'awake' };
+      },
+    });
+
+    const result = await withEditionWorkers(deps, () =>
+      env.client.workflow.execute(dailyEditionWorkflow, {
+        taskQueue: 'newsroom',
+        workflowId: 'edition-workflow-test-k',
+        args: [{ editionDate: '2026-11-22', wakePollInterval: '1 second' }],
+      }),
+    );
+    expect(wakeChecks).toBe(3);
+    expect(result.stage).toBe('published');
+    // Only item 101 was clustered; the 0-body twitter.com link (106) was filtered out.
+    expect(result.storiesTotal).toBe(1);
+    expect(result.storyCount).toBe(1);
   });
 });

@@ -58,6 +58,14 @@ export interface DailyEditionInput {
    * owner has passed it at the listening audition.
    */
   podcastLanguages?: PodcastLanguage[];
+  /**
+   * Minimum stories that must survive summarization/fact-checking before the
+   * edition may publish; below this threshold the circuit breaker rolls back
+   * clustered rows so a retry can recover the day instead of publishing empty.
+   */
+  minStories?: number;
+  /** How long to sleep between sustainable-wake checks during clamshell DarkWake. Default '5 minutes'. */
+  wakePollInterval?: string;
 }
 
 /**
@@ -291,6 +299,19 @@ export function validateDailyEditionInput(input: DailyEditionInput): void {
         `Invalid podcast languages ${JSON.stringify(languages)} (expected a list of ${PODCAST_LANGUAGES.join(', ')} without repeats)`,
       );
     }
+  }
+  if (input.minStories !== undefined) {
+    if (typeof input.minStories !== 'number' || !Number.isInteger(input.minStories) || input.minStories < 1) {
+      throw new Error(`Invalid minStories "${String(input.minStories)}" (expected a whole number >= 1)`);
+    }
+  }
+  if (input.wakePollInterval !== undefined) {
+    if (typeof input.wakePollInterval !== 'string') {
+      throw new Error(
+        `Invalid wakePollInterval "${String(input.wakePollInterval)}" (examples: '5 minutes', '1 second')`,
+      );
+    }
+    parseApprovalTimeoutMs(input.wakePollInterval);
   }
 }
 

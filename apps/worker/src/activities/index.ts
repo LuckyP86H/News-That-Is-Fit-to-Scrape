@@ -2,6 +2,7 @@ import { DATA_DIR, openDb } from '@newsroom/core/db';
 import { ollama } from 'ollama-ai-provider-v2';
 import { loadNewsroomConfig, loadSecrets } from '../config.ts';
 import { modelChain } from '../models.ts';
+import { checkMacWakeSustainable } from '../power.ts';
 import { type ActivityDeps, roleSpecs } from './deps.ts';
 import { editionActivities } from './editions.ts';
 import { feedActivities } from './feeds.ts';
@@ -42,7 +43,13 @@ export function defaultDeps(overrides: Partial<ActivityDeps> = {}): ActivityDeps
     db: overrides.db ?? openDb(),
     model: overrides.model ?? ollama(modelName),
     modelName,
-    models: specs && Object.fromEntries(Object.entries(specs).map(([role, list]) => [role, modelChain(list)] as const)),
+    models:
+      specs &&
+      Object.fromEntries(
+        Object.entries(specs).map(
+          ([role, list]) => [role, modelChain(list, process.env, { ollamaThink: role === 'checker' })] as const,
+        ),
+      ),
     fetch: globalThis.fetch,
     now: () => new Date(),
     dataDir: DATA_DIR,
@@ -50,6 +57,7 @@ export function defaultDeps(overrides: Partial<ActivityDeps> = {}): ActivityDeps
     maxItemAgeHours: 48,
     maxItemsPerFeed: 30,
     pageFetch: pinnedPageFetch(),
+    checkWake: () => checkMacWakeSustainable(),
     ...overrides,
   };
 }

@@ -20,7 +20,13 @@ import {
   SCHEDULED_BY_ID_ATTRIBUTE,
   SCHEDULED_START_TIME_ATTRIBUTE,
 } from '@newsroom/core';
-import { Client, Connection, type WorkflowHandle, WorkflowNotFoundError } from '@temporalio/client';
+import {
+  Client,
+  Connection,
+  type WorkflowHandle,
+  WorkflowIdReusePolicy,
+  WorkflowNotFoundError,
+} from '@temporalio/client';
 import { loadClientConnectConfig } from '@temporalio/envconfig';
 import { getEditionRow } from './editions';
 import {
@@ -160,15 +166,26 @@ export async function getProgress(date: string): Promise<ProgressState> {
   try {
     const description = await run.handle.describe();
     if (description.status.name === 'RUNNING') {
-      // Normalize at this entry point (fix round, Fix 1): a run executed
-      // by pre-PR code returns a progress payload with no `droppedStories`
-      // key, which the panel reads unguarded — default it to [] here so
-      // both payload paths are safe.
       const progress = normalizeEditionProgress(await run.handle.query(progressQuery));
       return { kind: 'running', progress, source: run.source };
     }
-    const result = normalizeDailyEditionResult((await run.handle.result()) as DailyEditionResult);
-    return { kind: 'finished', result, source: run.source };
+    if (description.status.name === 'COMPLETED') {
+      const result = normalizeDailyEditionResult((await run.handle.result()) as DailyEditionResult);
+      return { kind: 'finished', result, source: run.source };
+    }
+    const row = getEditionRow(date);
+    let failureMessage = `Workflow ${description.status.name.toLowerCase()}`;
+    try {
+      await run.handle.result();
+    } catch (inner) {
+      failureMessage = errorMessage(inner);
+    }
+    return {
+      kind: 'failed',
+      error: failureMessage,
+      source: run.source,
+      ...(row?.status ? { editionStatus: row.status } : {}),
+    };
   } catch (err) {
     if (err instanceof WorkflowNotFoundError) {
       const row = getEditionRow(date);
@@ -197,22 +214,25 @@ export async function startEdition(date: string): Promise<ActionOutcome> {
     const client = await temporalClient();
     const existing = await findEditionRun(client, editionDate);
     if (existing) {
-      const status = (await existing.handle.describe()).status.name.toLowerCase();
-      return {
-        ok: false,
-        message: `Edition ${date} already has a ${existing.source} run (${existing.workflowId}, ${status}); "Run now" is only for a date with no run yet.`,
-      };
+      const statusName = (await existing.handle.describe()).status.name;
+      if (statusName === 'RUNNING' || statusName === 'COMPLETED') {
+        return {
+          ok: false,
+          message: `Edition ${date} already has a ${existing.source} run (${existing.workflowId}, ${statusName.toLowerCase()}); "Run now" is only for a date with no active or completed run.`,
+        };
+      }
     }
     const row = getEditionRow(date);
     if (row) {
       return {
         ok: false,
-        message: `Edition ${date} already exists with stored status "${row.status}"; "Run now" is only for a date with no run yet.`,
+        message: `Edition ${date} already exists with stored status "${row.status}"; "Run now" is only for a date with no stored edition.`,
       };
     }
     await client.workflow.start('dailyEditionWorkflow', {
       taskQueue: NEWSROOM_TASK_QUEUE,
       workflowId: editionWorkflowId(editionDate),
+      workflowIdReusePolicy: WorkflowIdReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
       args: [{ editionDate, approval: 'required', approvalTimeout: DEFAULT_APPROVAL_TIMEOUT }],
     });
     return { ok: true, message: `Edition ${date} started; it will wait for approval before publishing.` };

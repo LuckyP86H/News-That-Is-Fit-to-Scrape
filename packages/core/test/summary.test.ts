@@ -3,6 +3,7 @@ import {
   quotesSummary,
   StorySummary,
   sourceMaterialProblems,
+  summaryEntityProblems,
   summaryFormatProblems,
   verdictFromCheck,
 } from '../src/index.ts';
@@ -203,6 +204,72 @@ describe('summaryFormatProblems (2026-12-04 story-143 "," headline)', () => {
     expect(summaryFormatProblems({ ...valid, whyEn: ', ', whyZh: '...' })).toEqual([
       expect.stringContaining('English "why" (", ") is malformed'),
       expect.stringContaining('Chinese "why" ("...") is malformed'),
+    ]);
+  });
+});
+
+describe('anti-poisoning checker grounding & summaryEntityProblems', () => {
+  test('verdictFromCheck ignores a hallucinated checker counter-date when the summary claim is grounded in sourceText', () => {
+    const summaryText = 'Acme plans its largest hardware cycle starting early 2027.';
+    const sourceText = 'Acme will mark its 20-year milestone with new devices coming early in the year in 2027.';
+    const verdict = verdictFromCheck(
+      {
+        problems: [
+          {
+            claim: 'starting early 2027',
+            sourceSays: 'likely 2026 based on the 20-year milestone',
+            mismatch: 'timeline should be 2026 rather than 2027',
+            kind: 'contradicts',
+            isError: true,
+          },
+        ],
+      },
+      summaryText,
+      sourceText,
+    );
+    expect(verdict.ok).toBe(true);
+    expect(verdict.problems).toEqual([]);
+    expect(verdict.ignored).toHaveLength(1);
+  });
+
+  test('verdictFromCheck sanitizes ungrounded sourceSays when the summary claim itself is ungrounded', () => {
+    const summaryText = 'Acme cut latency to 1/20 via the TurboMesh router.';
+    const sourceText = 'Acme cut production latency to 1/20 overall, while TurboMesh reduced cost by 12%.';
+    const verdict = verdictFromCheck(
+      {
+        problems: [
+          {
+            claim: 'cut latency to 1/20 via the TurboMesh router',
+            sourceSays: 'TurboMesh achieved a 75% reduction on Model-X99',
+            mismatch: 'attributes the 1/20 latency cut to TurboMesh alone',
+            kind: 'wrong-actor',
+            isError: true,
+          },
+        ],
+      },
+      summaryText,
+      sourceText,
+    );
+    expect(verdict.ok).toBe(false);
+    expect(verdict.problems[0]).toContain('(sources: not stated in the sources)');
+    expect(verdict.problems[0]).not.toContain('Model-X99');
+  });
+
+  test('summaryEntityProblems flags invented versioned model IDs and invented names on title-only stories', () => {
+    expect(
+      summaryEntityProblems(
+        {
+          headlineEn: 'NovaModel-V3.5 climbs 12 spots over NovaModel-V3 on coding index',
+          summaryEn: 'Alex Mercer said NovaModel-V3.5 beat NovaModel-V3.',
+          headlineZh: 'NovaModel-V3.5 编码指数上升 12 位',
+          summaryZh: 'NovaModel-V3.5 较 NovaModel-V3 提升 12 位。',
+        },
+        [{ title: 'New NovaModel Flash gains 12 points on coding agent index', excerpt: '' }],
+      ),
+    ).toEqual([
+      expect.stringContaining('"NovaModel-V3.5" is not named in any source'),
+      expect.stringContaining('"NovaModel-V3" is not named in any source'),
+      expect.stringContaining('"Alex Mercer" is not named in the sources'),
     ]);
   });
 });

@@ -14,6 +14,7 @@ const POLL_MS = 3_000;
 function stageLabel(state: ProgressState): string {
   if (state.kind === 'running') return state.progress.stage;
   if (state.kind === 'finished') return state.result.stage;
+  if (state.kind === 'failed') return 'failed';
   if (state.kind === 'not-running') return state.editionStatus ?? 'not started';
   return 'unreachable';
 }
@@ -37,6 +38,7 @@ export default function EditionPanel({ date, initial }: { date: string; initial:
     const timer = setInterval(() => {
       if (
         stateRef.current.kind === 'running' ||
+        stateRef.current.kind === 'failed' ||
         stateRef.current.kind === 'not-running' ||
         stateRef.current.kind === 'unreachable'
       )
@@ -90,6 +92,11 @@ export default function EditionPanel({ date, initial }: { date: string; initial:
       {state.kind === 'unreachable' && (
         <p className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">
           Temporal is unreachable: {state.error}
+        </p>
+      )}
+      {state.kind === 'failed' && (
+        <p className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">
+          Run failed (rolled back): {state.error}
         </p>
       )}
 

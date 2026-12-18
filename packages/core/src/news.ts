@@ -77,6 +77,8 @@ export interface GroupableArticle {
   sourceId: string;
   /** ISO time used for the "same window" check and ranking. */
   seenAt: string;
+  /** Optional feed language ('en' | 'zh') for cross-timezone bilingual diversity quotas. */
+  language?: 'en' | 'zh';
 }
 
 export interface ArticleGroup<A extends GroupableArticle> {
@@ -110,13 +112,140 @@ export function groupArticles<A extends GroupableArticle>(
   return groups.map((g) => ({ headline: g.headline, articles: g.members.map((m) => m.article) }));
 }
 
-/** Rank groups: more distinct sources first, then most recent. */
-export function rankGroups<A extends GroupableArticle>(groups: ArticleGroup<A>[], limit: number): ArticleGroup<A>[] {
+export interface RankGroupsOptions {
+  /** Minimum slots reserved for groups containing a Chinese (`zh`) source when available. */
+  minZh?: number;
+  /** Soft ceiling on single-source groups from the same `sourceId` (relaxed only if needed to fill `limit`). */
+  maxPerSource?: number;
+  /** Per-additional-story timestamp decay within one single-source feed so prolific outlets don't starve earlier timezones. */
+  sourceDecayHours?: number;
+}
+
+/**
+ * Rank groups: more distinct sources first, then most recent — with optional
+ * per-source diminishing returns, single-source ceiling, and bilingual (`zh`) floor.
+ */
+export function rankGroups<A extends GroupableArticle>(
+  groups: ArticleGroup<A>[],
+  limit: number,
+  options?: RankGroupsOptions,
+): ArticleGroup<A>[] {
+  if (limit <= 0 || groups.length === 0) return [];
   // ISO timestamps compare correctly as strings; Math.max would coerce them to NaN.
   // biome-ignore lint/complexity/useMathMinMax: string comparison, not numeric
   const latest = (g: ArticleGroup<A>) => g.articles.reduce((m, a) => (a.seenAt > m ? a.seenAt : m), '');
   const sourceCount = (g: ArticleGroup<A>) => new Set(g.articles.map((a) => a.sourceId)).size;
-  return [...groups]
-    .sort((x, y) => sourceCount(y) - sourceCount(x) || latest(y).localeCompare(latest(x)))
-    .slice(0, limit);
+  if (!options) {
+    return [...groups]
+      .sort((x, y) => sourceCount(y) - sourceCount(x) || latest(y).localeCompare(latest(x)))
+      .slice(0, limit);
+  }
+
+  const decayMs = (options.sourceDecayHours ?? 0) * 3_600_000;
+  const bySource = new Map<string, ArticleGroup<A>[]>();
+  for (const g of groups) {
+    if (sourceCount(g) === 1 && g.articles[0]) {
+      const sid = g.articles[0].sourceId;
+      bySource.set(sid, [...(bySource.get(sid) ?? []), g]);
+    }
+  }
+  const localRank = new Map<ArticleGroup<A>, number>();
+  for (const list of bySource.values()) {
+    list
+      .sort((x, y) => latest(y).localeCompare(latest(x)))
+      .forEach((g, idx) => {
+        localRank.set(g, idx);
+      });
+  }
+  const effectiveScore = (g: ArticleGroup<A>): number => {
+    const parsed = Date.parse(latest(g));
+    const base = Number.isNaN(parsed) ? 0 : parsed;
+    return base - (localRank.get(g) ?? 0) * decayMs;
+  };
+
+  const sorted = [...groups].sort(
+    (x, y) =>
+      sourceCount(y) - sourceCount(x) || effectiveScore(y) - effectiveScore(x) || latest(y).localeCompare(latest(x)),
+  );
+
+  const isZh = (g: ArticleGroup<A>) => g.articles.some((a) => a.language === 'zh');
+  const maxPerSource = options.maxPerSource ?? Number.POSITIVE_INFINITY;
+  const zhFloor = Math.min(options.minZh ?? 0, limit, sorted.filter(isZh).length);
+
+  const selected = new Set<ArticleGroup<A>>();
+  const sourceUsed = new Map<string, number>();
+  const canTake = (g: ArticleGroup<A>): boolean => {
+    if (sourceCount(g) > 1 || !g.articles[0]) return true;
+    return (sourceUsed.get(g.articles[0].sourceId) ?? 0) < maxPerSource;
+  };
+  const take = (g: ArticleGroup<A>) => {
+    selected.add(g);
+    if (sourceCount(g) === 1 && g.articles[0]) {
+      const sid = g.articles[0].sourceId;
+      sourceUsed.set(sid, (sourceUsed.get(sid) ?? 0) + 1);
+    }
+  };
+
+  // Reserve the bilingual floor first (in rank order, respecting maxPerSource when possible).
+  for (const g of sorted) {
+    if (selected.size >= zhFloor) break;
+    if (isZh(g) && canTake(g)) take(g);
+  }
+  for (const g of sorted) {
+    if (selected.size >= zhFloor) break;
+    if (isZh(g) && !selected.has(g)) take(g);
+  }
+
+  // Fill remaining slots in decayed rank order respecting maxPerSource.
+  for (const g of sorted) {
+    if (selected.size >= limit) break;
+    if (!selected.has(g) && canTake(g)) take(g);
+  }
+  // If caps left room because other feeds were quiet, relax maxPerSource to fill up to limit.
+  for (const g of sorted) {
+    if (selected.size >= limit) break;
+    if (!selected.has(g)) take(g);
+  }
+
+  return sorted.filter((g) => selected.has(g));
+}
+
+const HAN_GLOBAL = /\p{Script=Han}/gu;
+
+/** Han-weighted effective character count of source excerpts (Chinese carries ~2.5x density per char). */
+export function effectiveExcerptChars(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  const han = (trimmed.match(HAN_GLOBAL) ?? []).length;
+  return Math.round(trimmed.length + han * 1.5);
+}
+
+export type GroupSufficiency = { ok: true } | { ok: false; reason: 'empty-or-too-short' | 'off-topic-teaser' };
+
+/**
+ * Post-enrichment input-sufficiency check for a candidate story group:
+ * - Rejects zero-body / ultra-short stubs (`< minEffectiveChars`, default 150) that force title fabrication.
+ * - Rejects un-enriched short RSS anecdote hooks (`< thinChars`, default 500) that share zero content tokens
+ *   with the headline (e.g. a 1916 Piggly Wiggly opening anecdote on an "AI shopping" headline).
+ */
+export function assessGroupSufficiency(
+  articles: readonly { title: string; excerpt: string }[],
+  { minEffectiveChars = 150, thinChars = 500 }: { minEffectiveChars?: number; thinChars?: number } = {},
+): GroupSufficiency {
+  const combinedExcerpt = articles
+    .map((a) => a.excerpt.trim())
+    .filter(Boolean)
+    .join('\n');
+  if (effectiveExcerptChars(combinedExcerpt) < minEffectiveChars) {
+    return { ok: false, reason: 'empty-or-too-short' };
+  }
+  const longestRaw = articles.reduce((max, a) => Math.max(max, a.excerpt.trim().length), 0);
+  if (longestRaw < thinChars) {
+    const headlineToks = titleTokens(articles.map((a) => a.title).join(' '));
+    const excerptToks = titleTokens(combinedExcerpt);
+    if (headlineToks.size >= 2 && excerptToks.size >= 5 && jaccard(headlineToks, excerptToks) === 0) {
+      return { ok: false, reason: 'off-topic-teaser' };
+    }
+  }
+  return { ok: true };
 }

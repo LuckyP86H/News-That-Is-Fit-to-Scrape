@@ -88,7 +88,7 @@ describe('dailyEditionWorkflow Hacker News filter (Step 10)', () => {
       taskQueue: 'newsroom',
       workflowsPath: WORKFLOWS_PATH,
       plugins: [aiSdkTestPlugin()],
-      activities: newsroomActivities,
+      activities: { ...newsroomActivities, discardSummary },
     });
     const llmWorker = await Worker.create({
       connection: env.nativeConnection,
@@ -174,7 +174,7 @@ describe('dailyEditionWorkflow Hacker News filter (Step 10)', () => {
       taskQueue: 'newsroom',
       workflowsPath: WORKFLOWS_PATH,
       plugins: [aiSdkTestPlugin()],
-      activities: newsroomActivities,
+      activities: { ...newsroomActivities, discardSummary },
     });
     const llmWorker = await Worker.create({
       connection: env.nativeConnection,
@@ -233,7 +233,7 @@ describe('dailyEditionWorkflow Hacker News filter (Step 10)', () => {
       taskQueue: 'newsroom',
       workflowsPath: WORKFLOWS_PATH,
       plugins: [aiSdkTestPlugin()],
-      activities: newsroomActivities,
+      activities: { ...newsroomActivities, discardSummary },
     });
     const llmWorker = await Worker.create({
       connection: env.nativeConnection,

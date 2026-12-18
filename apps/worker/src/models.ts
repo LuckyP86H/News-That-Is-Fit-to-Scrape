@@ -44,14 +44,23 @@ const HEARTBEAT_EVERY_MS = 5_000;
  * Turns `provider:model` specs into model choices. A hosted spec whose key
  * (GOOGLE_GENERATIVE_AI_API_KEY or DEEPSEEK_API_KEY) is missing is left out, so a machine without the key runs on the local model.
  */
-export function modelChain(specs: readonly string[], env: NodeJS.ProcessEnv = process.env): ModelChoice[] {
+export function modelChain(
+  specs: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+  options?: { ollamaThink?: boolean },
+): ModelChoice[] {
   const chain: ModelChoice[] = [];
   for (const spec of specs) {
     const split = spec.indexOf(':');
     const provider = spec.slice(0, split);
     const id = spec.slice(split + 1);
     if (provider === 'ollama') {
-      chain.push({ name: id, provider, model: ollama(id), providerOptions: { ollama: { think: false } } });
+      chain.push({
+        name: id,
+        provider,
+        model: ollama(id),
+        providerOptions: { ollama: { think: options?.ollamaThink ?? false } },
+      });
     } else if (provider === 'google' || provider === 'deepseek') {
       const apiKey = provider === 'google' ? env.GOOGLE_GENERATIVE_AI_API_KEY : env.DEEPSEEK_API_KEY;
       if (!apiKey) continue;

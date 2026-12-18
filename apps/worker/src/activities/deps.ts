@@ -3,23 +3,44 @@ import type { Db } from '@newsroom/core/db';
 import type { LanguageModel } from 'ai';
 import type { ModelChoice } from '../models.ts';
 import type { PodcastConfig } from '../podcast/config.ts';
+import type { WakeCheckResult } from '../power.ts';
 import type { DialogueVoice } from '../voice/port.ts';
 import type { EditionUploader } from './publish.ts';
 
 /** `scriptChecker` is set only when podcast scripts are checked by other models than summaries. */
 export type ModelRole = 'writer' | 'checker' | 'vocabulary' | 'script' | 'scriptChecker';
 
+const ALL_ROLES: readonly ModelRole[] = ['writer', 'checker', 'vocabulary', 'script', 'scriptChecker'];
+
 /**
- * Which model specs each role gets. NEWSROOM_LOCAL_ONLY=1 keeps every language
- * model call on this machine, so no role is set and all use the local model;
- * adding NEWSROOM_HOSTED_PODCAST=1 lets only podcast scripts be written and
- * checked by the configured hosted models. Speech synthesis is not a language
- * model call and always uses the voice's provider.
+ * Which model specs each role gets.
+ * - `NEWSROOM_HOSTED_ROLES` ("all" or comma-separated role names like
+ *   "writer,checker,vocabulary,script,scriptChecker") explicitly selects which
+ *   roles may use their configured hosted chains (overriding NEWSROOM_LOCAL_ONLY).
+ * - Otherwise, NEWSROOM_LOCAL_ONLY=1 keeps every language model call on this
+ *   machine, and adding NEWSROOM_HOSTED_PODCAST=1 enables hosted podcast scripts.
  */
 export function roleSpecs(
   models: Record<'writer' | 'checker' | 'vocabulary' | 'script', string[]> & { scriptChecker?: string[] },
   env: NodeJS.ProcessEnv,
 ): Partial<Record<ModelRole, string[]>> | undefined {
+  const rawRoles = env.NEWSROOM_HOSTED_ROLES?.trim();
+  if (rawRoles) {
+    const tokens = rawRoles
+      .split(',')
+      .map((r) => r.trim())
+      .filter(Boolean);
+    if (tokens.includes('all')) return models;
+    const picked: Partial<Record<ModelRole, string[]>> = {};
+    for (const token of tokens) {
+      if ((ALL_ROLES as readonly string[]).includes(token)) {
+        const role = token as ModelRole;
+        const list = role === 'scriptChecker' ? (models.scriptChecker ?? models.checker) : models[role];
+        if (list) picked[role] = list;
+      }
+    }
+    return Object.keys(picked).length > 0 ? picked : undefined;
+  }
   if (env.NEWSROOM_LOCAL_ONLY !== '1') return models;
   if (env.NEWSROOM_HOSTED_PODCAST !== '1') return undefined;
   return { script: models.script, scriptChecker: models.scriptChecker ?? models.checker };
@@ -71,16 +92,19 @@ export interface ActivityDeps {
   voiceFor?: (language: PodcastLanguage) => DialogueVoice;
   /** ffmpeg's path; found through NEWSROOM_FFMPEG, PATH or Homebrew when absent. */
   ffmpegPath?: string;
+  /** Sustainable-wake check seam (`checkMacWakeSustainable` in production, always awake in tests). */
+  checkWake?: () => Promise<WakeCheckResult>;
 }
 
 /**
  * The model chain for one role. A role with no usable model, whether unset or
  * emptied because its hosted models have no API key, uses the local model.
+ * Local checker fallback enables thinking so arithmetic/date reasoning does not hallucinate.
  */
 export function chainFor(deps: ActivityDeps, role: ModelRole): ModelChoice[] {
   const chain = deps.models?.[role];
   if (chain && chain.length > 0) return chain;
-  return [{ name: deps.modelName, model: deps.model, providerOptions: { ollama: { think: false } } }];
+  return [{ name: deps.modelName, model: deps.model, providerOptions: { ollama: { think: role === 'checker' } } }];
 }
 
 /** One line naming each role's models in the order tried. Names only, never keys. */

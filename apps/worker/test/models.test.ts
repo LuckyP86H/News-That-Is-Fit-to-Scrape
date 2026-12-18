@@ -10,7 +10,7 @@ import { MockActivityEnvironment } from '@temporalio/testing';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, test } from 'vitest';
 import { z } from 'zod';
-import { chainFor, describeModelChains } from '../src/activities/deps.ts';
+import { chainFor, describeModelChains, roleSpecs } from '../src/activities/deps.ts';
 import { loadNewsroomConfig } from '../src/config.ts';
 import { generateStructured, type ModelChoice, modelChain, thinkingOptions } from '../src/models.ts';
 import { mockModel, testDeps } from './helpers.ts';
@@ -174,5 +174,17 @@ describe('the model chain', () => {
     // Writing a script is two calls (plan, then script); a check is one.
     expect(2 * hosted(script) * SCRIPT_MODEL_TIMEOUT_MS).toBeLessThan(SCRIPT_ACTIVITY_TIMEOUT_MS);
     expect(hosted(scriptChecker) * SCRIPT_MODEL_TIMEOUT_MS).toBeLessThan(SCRIPT_ACTIVITY_TIMEOUT_MS);
+  });
+
+  test('NEWSROOM_HOSTED_ROLES overrides NEWSROOM_LOCAL_ONLY per role, and local checker fallback enables thinking', () => {
+    const { models } = loadNewsroomConfig();
+    expect(roleSpecs(models, { NEWSROOM_LOCAL_ONLY: '1', NEWSROOM_HOSTED_ROLES: 'all' })).toEqual(models);
+    expect(roleSpecs(models, { NEWSROOM_LOCAL_ONLY: '1', NEWSROOM_HOSTED_ROLES: 'writer,checker' })).toEqual({
+      writer: models.writer,
+      checker: models.checker,
+    });
+    const deps = testDeps();
+    expect(chainFor(deps, 'writer')[0]?.providerOptions).toEqual({ ollama: { think: false } });
+    expect(chainFor(deps, 'checker')[0]?.providerOptions).toEqual({ ollama: { think: true } });
   });
 });

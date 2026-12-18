@@ -70,6 +70,13 @@ describe('canRunNow (PR #17 fix)', () => {
   test('an unreachable Temporal offers no Run now (its start would fail anyway)', () => {
     expect(canRunNow({ kind: 'unreachable', error: 'boom' })).toBe(false);
   });
+
+  test('a failed run that rolled back (no stored edition) unlocks Run now, while a stored edition blocks it', () => {
+    expect(canRunNow({ kind: 'failed', error: 'InsufficientStories', source: 'scheduled' })).toBe(true);
+    expect(
+      canRunNow({ kind: 'failed', error: 'InsufficientStories', source: 'scheduled', editionStatus: 'published' }),
+    ).toBe(false);
+  });
 });
 
 describe('dropped-stories panel labels (LEARNING.md proposal 2)', () => {

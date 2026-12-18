@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   BRAND,
@@ -8,8 +8,9 @@ import {
 } from '@newsroom/core';
 import { getEditionStories, schema } from '@newsroom/core/db';
 import { ApplicationFailure } from '@temporalio/activity';
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { generateRssFeed } from 'feedsmith';
+import { checkMacWakeSustainable, type WakeCheckResult } from '../power.ts';
 import type { ActivityDeps } from './deps.ts';
 
 export interface RenderResult {
@@ -170,6 +171,65 @@ export function editionActivities(deps: ActivityDeps) {
         .where(eq(schema.editions.date, editionDate))
         .run();
       return { alreadyRejected: false };
+    },
+
+    /**
+     * Checks whether the Mac is in a sustainable wake state (`AppleClamshellCausesSleep == No`)
+     * rather than a short closed-lid DarkWake maintenance burst.
+     */
+    async checkSustainableWake(): Promise<WakeCheckResult> {
+      return deps.checkWake ? await deps.checkWake() : await checkMacWakeSustainable();
+    },
+
+    /**
+     * Atomically rolls back an unpublished edition that failed its minimum-story
+     * circuit breaker (or was cancelled before publishing): frees all `story_articles`
+     * rows so the next retry/wake can re-cluster and summarize those articles, while
+     * preserving `llm_calls` spend attribution under `edition-<date>-...`.
+     * Never modifies an already-published or rejected edition.
+     */
+    async rollbackEdition({
+      editionDate,
+    }: {
+      editionDate: string;
+    }): Promise<{ rolledBack: boolean; freedStories: number }> {
+      const outcome = db.transaction((tx) => {
+        const current = tx.select().from(schema.editions).where(eq(schema.editions.date, editionDate)).get();
+        if (current?.status === 'published' || current?.status === 'rejected') {
+          return { rolledBack: false, freedStories: 0 };
+        }
+        const storyIds = tx
+          .select({ id: schema.stories.id })
+          .from(schema.stories)
+          .where(eq(schema.stories.editionDate, editionDate))
+          .all()
+          .map((r) => r.id);
+
+        if (storyIds.length > 0) {
+          tx.update(schema.llmCalls)
+            .set({
+              storyId: null,
+              workflowId: sql`case when ${schema.llmCalls.workflowId} like ${`edition-${editionDate}-%`} then ${schema.llmCalls.workflowId} else ${`edition-${editionDate}-`} || coalesce(${schema.llmCalls.workflowId}, 'story') end`,
+            })
+            .where(inArray(schema.llmCalls.storyId, storyIds))
+            .run();
+          tx.delete(schema.vocabularyVerdicts).where(inArray(schema.vocabularyVerdicts.storyId, storyIds)).run();
+          tx.delete(schema.summaries).where(inArray(schema.summaries.storyId, storyIds)).run();
+          tx.delete(schema.storyArticles).where(inArray(schema.storyArticles.storyId, storyIds)).run();
+          tx.delete(schema.stories).where(inArray(schema.stories.id, storyIds)).run();
+        }
+        tx.delete(schema.editions)
+          .where(and(eq(schema.editions.date, editionDate), eq(schema.editions.status, 'draft')))
+          .run();
+        return { rolledBack: true, freedStories: storyIds.length };
+      });
+
+      if (outcome.rolledBack) {
+        for (const ext of ['md', 'json', 'xml']) {
+          rmSync(join(editionsDir, `${editionDate}.${ext}`), { force: true });
+        }
+      }
+      return outcome;
     },
   };
 }

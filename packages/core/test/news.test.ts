@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import {
+  assessGroupSufficiency,
   canonicalizeUrl,
   groupArticles,
   jaccard,
@@ -83,6 +84,102 @@ describe('groupArticles', () => {
       'Nvidia record revenue AI chips',
       'DeepMind unveils weather forecasting system',
     ]);
+  });
+
+  test('rankGroups diversity options preserve bilingual floor and prevent single-feed UTC floods', () => {
+    const zhTopics = [
+      '国产人形机器人灵巧手刷新精密装配纪录',
+      '开源多模态大模型推理显存占用降低一半',
+      '自动驾驶端到端视觉规划系统通过冬季路测',
+      '科学计算超算中心部署异构算力调度平台',
+      '语音合成引擎支持方言实时情感韵律转换',
+    ];
+    const usTopicsA = [
+      'Quantum compiler startup closes seed financing in Boston',
+      'Cloud database vendor launches vector indexing hardware appliance',
+      'Healthcare imaging lab validates chest radiograph triage tool',
+      'Browser automation platform adds sandboxed credential vault',
+      'Chiplet interconnect consortium ratifies optical backplane spec',
+      'Robotics warehouse fleet hits millionth autonomous pallet pick',
+      'Legal contract review assistant passes bar ethics audit',
+      'Weather forecasting transformer predicts tropical cyclone track',
+      'Synthetic biology foundry trains protein folding diffusion net',
+      'Audio mastering studio releases neural stem separation plugin',
+      'Grid operator deploys battery dispatch reinforcement controller',
+      'Satellite constellation tests onboard hyperspectral fire detector',
+    ];
+    const usTopicsB = [
+      ' Semiconductor lithography maker upgrades extreme ultraviolet mirror',
+      'Mobile operating system embeds local speech translation engine',
+      'Cybersecurity responder uncovers polymorphic phishing toolkit',
+      'Game physics middleware introduces neural cloth solver',
+      'Spreadsheet analytics suite ships natural language pivot builder',
+      'Agricultural drone maker maps orchard canopy nitrogen levels',
+      'Telecom carrier trials edge inference base station blades',
+      'Materials institute discovers solid electrolyte crystal family',
+    ];
+    const zhItems = zhTopics.map((title, i) => ({
+      id: 100 + i,
+      title,
+      sourceId: 'qbitai',
+      language: 'zh' as const,
+      // Beijing daytime (06:00-10:00 UTC previous day), older than US afternoon items.
+      seenAt: `2026-11-20T0${6 + i}:00:00Z`,
+    }));
+    const usFlood = usTopicsA.map((title, i) => ({
+      id: 200 + i,
+      title,
+      sourceId: 'techcrunch-ai',
+      language: 'en' as const,
+      seenAt: `2026-11-20T${String(12 + i).padStart(2, '0')}:00:00Z`,
+    }));
+    const otherUs = usTopicsB.map((title, i) => ({
+      id: 300 + i,
+      title: title.trim(),
+      sourceId: i % 2 === 0 ? 'verge-ai' : 'openai',
+      language: 'en' as const,
+      seenAt: `2026-11-20T${String(14 + i).padStart(2, '0')}:30:00Z`,
+    }));
+
+    const groups = groupArticles([...zhItems, ...usFlood, ...otherUs]);
+    // Without options: 0 zh stories survive because 20 US items have newer timestamps.
+    expect(rankGroups(groups, 15).filter((g) => g.articles[0]?.language === 'zh')).toHaveLength(0);
+
+    // With diversity options: zh floor (4) holds and techcrunch-ai is capped at 5.
+    const diverse = rankGroups(groups, 15, { minZh: 4, maxPerSource: 5, sourceDecayHours: 6 });
+    expect(diverse).toHaveLength(15);
+    expect(diverse.filter((g) => g.articles[0]?.language === 'zh').length).toBeGreaterThanOrEqual(4);
+    expect(diverse.filter((g) => g.articles[0]?.sourceId === 'techcrunch-ai').length).toBeLessThanOrEqual(5);
+  });
+});
+
+describe('assessGroupSufficiency', () => {
+  test('rejects empty/tiny excerpts and off-topic historical teaser stubs while passing grounded excerpts', () => {
+    expect(assessGroupSufficiency([{ title: 'New reasoning model ships', excerpt: '' }])).toEqual({
+      ok: false,
+      reason: 'empty-or-too-short',
+    });
+    expect(
+      assessGroupSufficiency([
+        {
+          title: 'Autonomous AI coding assistants reshape software teams',
+          excerpt:
+            'In October 1924, a small railway depot in rural Ohio installed rotary signal levers that let stationmasters switch tracks from a single wooden booth before winter storms arrived.',
+        },
+      ]),
+    ).toEqual({
+      ok: false,
+      reason: 'off-topic-teaser',
+    });
+    expect(
+      assessGroupSufficiency([
+        {
+          title: 'Autonomous AI coding assistants reshape software teams',
+          excerpt:
+            'Engineering teams adopting autonomous AI coding assistants reported faster test triage across monorepos, while reviewers noted stricter verification gates remain essential for production deployments.',
+        },
+      ]),
+    ).toEqual({ ok: true });
   });
 });
 
