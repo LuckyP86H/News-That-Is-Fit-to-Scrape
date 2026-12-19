@@ -163,6 +163,31 @@ export function formatDroppedVocabulary(dropped: readonly DroppedVocabulary[]): 
     .join('; ');
 }
 
+/**
+ * Why the reserve pool's input-sufficiency gate kept a candidate out of the edition
+ * (proposal 2.1): 'unreadable-host' — a 0-body link to a host no page fetch can read
+ * (twitter.com / x.com); 'empty' — still no text after its page fetch failed or was refused
+ * (2026-12-16 story-338); 'off-topic-teaser' — a short "[…]" hook that does not share the
+ * headline's subject (story-339); 'thin' — on topic but under the minimum body, and not needed
+ * because grounded stories filled the edition.
+ */
+export type CandidateSkipReason = 'unreadable-host' | 'empty' | 'off-topic-teaser' | 'thin';
+
+/** One candidate story the gate kept out, by headline and (first) source. Operator visibility only. */
+export interface SkippedCandidate {
+  headline: string;
+  sourceId: string;
+  reason: CandidateSkipReason;
+}
+
+/** One line for the skipped candidates, shared wording for `edition:report` and the console. */
+export function formatSkippedCandidates(skipped: readonly SkippedCandidate[]): string {
+  return [...skipped]
+    .sort((a, b) => a.reason.localeCompare(b.reason) || a.headline.localeCompare(b.headline))
+    .map((s) => `"${s.headline}" (${s.sourceId}, ${s.reason})`)
+    .join('; ');
+}
+
 /** Live state of one edition run, returned by `progressQuery` and at completion. */
 export interface EditionProgress {
   editionDate: string;
@@ -185,6 +210,11 @@ export interface EditionProgress {
    * 'page-excerpts' patch, and until the fetches start.
    */
   pageExcerpts?: Record<string, number>;
+  /**
+   * Candidates the reserve pool's sufficiency gate kept out of the edition, with reasons.
+   * Absent for runs before the 'reserve-pool-selection' patch, and until the commit step.
+   */
+  skippedCandidates?: SkippedCandidate[];
   /**
    * One entry per requested podcast language, once the episode children have
    * been started. 'started' says nothing about how the episode ends: that is in

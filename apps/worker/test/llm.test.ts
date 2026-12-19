@@ -15,7 +15,9 @@ function seedStory(deps: ReturnType<typeof testDeps>): number {
       sourceId: 'verge-ai',
       canonicalUrl: 'https://a.test/nvidia',
       title: 'Nvidia reports record revenue',
-      excerpt: 'Nvidia said quarterly revenue reached a record on AI chip demand.',
+      // Past the reserve pool's 150-character minimum body, so the writer gets the full brief.
+      excerpt:
+        'Nvidia said quarterly revenue reached a record on AI chip demand. The figures were given in its quarterly report, with a breakdown by product line and by region.',
       firstSeenAt: NOW.toISOString(),
     })
     .returning({ id: schema.articles.id })
@@ -770,6 +772,32 @@ describe('checkVocabulary', () => {
     await env.run(acts.discardSummary, { storyId });
     expect(verdicts(deps)).toEqual([]);
   });
+});
+
+test('(2026-12-16 Layer F) a thin last-resort story gets the title-only brief: one sentence, no analysis, no cards', async () => {
+  const eager = { ...JSON.parse(GOOD_SUMMARY), whyEn: 'It matters.', whyZh: '很重要。', importance: 5 };
+  const prompts: string[] = [];
+  const writer = mockModel(JSON.stringify(eager));
+  const model = new MockLanguageModelV4({
+    modelId: 'mock-model',
+    doStream: async (options) => {
+      prompts.push(JSON.stringify(options.prompt));
+      return writer.doStream(options);
+    },
+  });
+  const deps = testDeps({ model });
+  const acts = createActivities(deps);
+  await acts.listSources();
+  const storyId = seedStory(deps);
+  // A qbitai-style tagline (synthetic) left after the page fetch failed: 8 Han characters.
+  deps.db.update(schema.articles).set({ excerpt: '专为本地部署而生' }).run();
+
+  await new MockActivityEnvironment().run(acts.summarizeStory, { storyId });
+
+  expect(prompts[0]).toContain('These sources give only a title and a line of text.');
+  expect(deps.db.select().from(schema.summaries).all()).toMatchObject([
+    { whyEn: '', whyZh: '', importance: 2, vocabulary: [] },
+  ]);
 });
 
 test('a title-only story keeps no analysis and no cards, whatever the writer returns', async () => {

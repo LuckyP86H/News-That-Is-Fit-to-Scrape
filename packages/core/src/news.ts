@@ -119,6 +119,11 @@ export interface RankGroupsOptions {
   maxPerSource?: number;
   /** Per-additional-story timestamp decay within one single-source feed so prolific outlets don't starve earlier timezones. */
   sourceDecayHours?: number;
+  /**
+   * Single-source stories per `sourceId` that are already in the edition (or were chosen from a
+   * better tier): they count against `maxPerSource`, so a later call cannot exceed the cap again.
+   */
+  sourceCounts?: ReadonlyMap<string, number>;
 }
 
 /**
@@ -173,7 +178,7 @@ export function rankGroups<A extends GroupableArticle>(
   const zhFloor = Math.min(options.minZh ?? 0, limit, sorted.filter(isZh).length);
 
   const selected = new Set<ArticleGroup<A>>();
-  const sourceUsed = new Map<string, number>();
+  const sourceUsed = new Map<string, number>(options.sourceCounts ?? []);
   const canTake = (g: ArticleGroup<A>): boolean => {
     if (sourceCount(g) > 1 || !g.articles[0]) return true;
     return (sourceUsed.get(g.articles[0].sourceId) ?? 0) < maxPerSource;
@@ -211,6 +216,22 @@ export function rankGroups<A extends GroupableArticle>(
 }
 
 const HAN_GLOBAL = /\p{Script=Han}/gu;
+const HAN_RUN = /(\p{Script=Han}+)/gu;
+
+/**
+ * Minimum Han-weighted excerpt length that can ground a summary (proposal 2.1 minimum body
+ * gate). Below it a candidate is a last resort for the edition, and the writer gets the strict
+ * one-sentence brief.
+ */
+export const MIN_EFFECTIVE_EXCERPT_CHARS = 150;
+
+/**
+ * Overlap tokens for the teaser rule: Han runs are split from Latin and digit runs first, so a
+ * name glued to Chinese text ("前Halcyon团队") yields the same "halcyon" token as the headline's
+ * "Halcyon V1" — `titleTokens` alone turns a glued run into character bigrams ("ha", "al", …),
+ * which made an on-topic qbitai excerpt share nothing with its own headline.
+ */
+const overlapTokens = (text: string) => titleTokens(text.replace(HAN_RUN, ' $1 '));
 
 /** Han-weighted effective character count of source excerpts (Chinese carries ~2.5x density per char). */
 export function effectiveExcerptChars(text: string): number {
@@ -234,7 +255,10 @@ const TRUNCATED_EXCERPT_END = /(?:\[\u2026\]|\[\.\.\.\]|…|\.\.\.)\s*$/u;
  */
 export function assessGroupSufficiency(
   articles: readonly { title: string; excerpt: string }[],
-  { minEffectiveChars = 150, thinChars = 500 }: { minEffectiveChars?: number; thinChars?: number } = {},
+  {
+    minEffectiveChars = MIN_EFFECTIVE_EXCERPT_CHARS,
+    thinChars = 500,
+  }: { minEffectiveChars?: number; thinChars?: number } = {},
 ): GroupSufficiency {
   const combinedExcerpt = articles
     .map((a) => a.excerpt.trim())
@@ -246,8 +270,8 @@ export function assessGroupSufficiency(
   const longestRaw = articles.reduce((max, a) => Math.max(max, a.excerpt.trim().length), 0);
   if (longestRaw < thinChars) {
     const rawTitles = articles.map((a) => a.title).join(' ');
-    const headlineToks = titleTokens(rawTitles);
-    const excerptToks = titleTokens(combinedExcerpt);
+    const headlineToks = overlapTokens(rawTitles);
+    const excerptToks = overlapTokens(combinedExcerpt);
     const matched: string[] = [];
     for (const t of headlineToks) if (excerptToks.has(t)) matched.push(t);
     if (headlineToks.size >= 2 && excerptToks.size >= 5 && matched.length === 0) {

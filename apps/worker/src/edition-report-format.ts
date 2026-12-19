@@ -15,6 +15,7 @@ import {
   type EditionProgress,
   formatDroppedVocabulary,
   formatPageExcerpts,
+  formatSkippedCandidates,
   type StoryDropReason,
 } from '@newsroom/core';
 
@@ -81,6 +82,17 @@ function pageExcerptsLine(payload: EditionProgress | DailyEditionResult): string
   return `Page excerpts: ${formatPageExcerpts(payload.pageExcerpts)}`;
 }
 
+/**
+ * The skipped-candidates line (reserve pool, proposal 2.1): which candidates the sufficiency
+ * gate kept out and why, so the morning check can explain a missing story. Runs before the
+ * 'reserve-pool-selection' patch, or still before its commit step, print no line.
+ */
+function skippedCandidatesLines(payload: EditionProgress | DailyEditionResult): string[] {
+  if (payload.skippedCandidates === undefined) return [];
+  if (payload.skippedCandidates.length === 0) return ['Skipped candidates: none'];
+  return [`Skipped candidates: ${formatSkippedCandidates(payload.skippedCandidates)}`];
+}
+
 export function formatEditionReport(input: {
   editionDate: string;
   source: 'manual' | 'scheduled';
@@ -95,6 +107,7 @@ export function formatEditionReport(input: {
     lines.push(droppedStoriesLine(data.progress));
     lines.push(droppedVocabularyLine(data.progress));
     lines.push(pageExcerptsLine(data.progress));
+    lines.push(...skippedCandidatesLines(data.progress));
   } else if (data.kind === 'finished') {
     lines.push(`Status: completed (${data.result.stage})`);
     if (data.result.decision) {
@@ -107,6 +120,7 @@ export function formatEditionReport(input: {
     lines.push(droppedStoriesLine(data.result));
     lines.push(droppedVocabularyLine(data.result));
     lines.push(pageExcerptsLine(data.result));
+    lines.push(...skippedCandidatesLines(data.result));
     // Step 12: a pre-Step-12 result has no exportStatus key at all, which
     // is reported distinctly from a present value, mirroring the
     // dropped-stories line's treatment of a missing key.

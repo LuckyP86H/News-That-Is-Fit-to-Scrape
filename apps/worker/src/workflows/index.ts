@@ -303,6 +303,7 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
     droppedStories: [...state.droppedStories],
     ...(state.droppedVocabulary ? { droppedVocabulary: [...state.droppedVocabulary] } : {}),
     ...(state.pageExcerpts ? { pageExcerpts: { ...state.pageExcerpts } } : {}),
+    ...(state.skippedCandidates ? { skippedCandidates: [...state.skippedCandidates] } : {}),
     ...(state.episodes ? { episodes: [...state.episodes] } : {}),
   }));
   const refuseUnlessAwaiting = (action: string): void => {
@@ -427,9 +428,13 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
     };
 
     if (patched('reserve-pool-selection')) {
-      const { poolGroups, thinArticleIds } = await io.selectCandidatePool({ editionDate });
-      await enrichThinBatch(thinArticleIds);
-      storyIds = await io.commitSufficientStories({ editionDate, poolGroups });
+      const pool = await io.selectCandidatePool({ editionDate });
+      await enrichThinBatch(pool.thinArticleIds);
+      const committed = await io.commitSufficientStories({ editionDate, poolGroups: pool.poolGroups });
+      // The candidates the sufficiency gate kept out, for the progress query and the
+      // morning report. (An array result is the pre-review activity's shape.)
+      storyIds = Array.isArray(committed) ? committed : committed.storyIds;
+      state.skippedCandidates = [...(pool.skipped ?? []), ...(Array.isArray(committed) ? [] : committed.skipped)];
       state.storiesTotal = storyIds.length;
     } else {
       storyIds = await io.clusterStories({ editionDate });

@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'vitest';
 import {
+  type ArticleGroup,
   assessGroupSufficiency,
   canonicalizeUrl,
+  effectiveExcerptChars,
+  type GroupableArticle,
   groupArticles,
   jaccard,
   rankGroups,
@@ -213,6 +216,131 @@ describe('assessGroupSufficiency', () => {
         },
       ]),
     ).toEqual({ ok: true });
+  });
+});
+
+describe('assessGroupSufficiency on Chinese sources (qbitai)', () => {
+  // Synthetic qbitai-shaped items (public-repo rule): the live feed's <description>
+  // is a 0-46 character tagline that rarely repeats the headline, and headlines
+  // glue Latin names to Han text ("开源Agent").
+  const title = '刚刚，Halcyon V1作者创业项目曝光：开源Agent';
+
+  test('(2026-12-10 qbitai) a short enriched page excerpt that names the subject inside Han text is not an off-topic teaser', () => {
+    const excerpt =
+      '量子位获悉，前Halcyon团队核心成员已离职并成立新公司，主打可在笔记本电脑上运行的智能体框架，首个版本将以宽松许可证公开代码。据知情人士透露，团队目前约有十人，已完成种子轮融资，投资方包括多家国内机构。';
+    expect(effectiveExcerptChars(excerpt)).toBeGreaterThanOrEqual(150);
+    expect(excerpt.length).toBeLessThan(500);
+    expect(assessGroupSufficiency([{ title, excerpt }])).toEqual({ ok: true });
+  });
+
+  test('a tagline-only qbitai item is thin (insufficient), never an off-topic teaser', () => {
+    expect(assessGroupSufficiency([{ title, excerpt: '专为本地部署而生' }])).toEqual({
+      ok: false,
+      reason: 'empty-or-too-short',
+    });
+    // 60 Han characters weigh 150 effective characters: the gate's minimum.
+    expect(effectiveExcerptChars('字'.repeat(60))).toBe(150);
+  });
+
+  test('a Chinese hook about an unrelated anecdote is still an off-topic teaser', () => {
+    const hook =
+      '一九一三年春天，俄亥俄州一位五金店主打开一间窄小的店铺，让顾客自己提着篮子从货架上取下锤子、钉子和麻绳，而不必把清单念给柜台后的店员听。邻居们在街区外排起长队，第二年冬天他又开了三家分店。';
+    expect(assessGroupSufficiency([{ title: '人形机器人灵巧手刷新精密装配纪录', excerpt: hook }])).toEqual({
+      ok: false,
+      reason: 'off-topic-teaser',
+    });
+  });
+});
+
+describe('rankGroups edge cases', () => {
+  type A = GroupableArticle;
+  /** The pre-PR implementation, verbatim: the no-options path must stay identical to it. */
+  const legacyRank = (groups: ArticleGroup<A>[], limit: number) => {
+    // biome-ignore lint/complexity/useMathMinMax: string comparison, not numeric
+    const latest = (g: ArticleGroup<A>) => g.articles.reduce((m, a) => (a.seenAt > m ? a.seenAt : m), '');
+    const sourceCount = (g: ArticleGroup<A>) => new Set(g.articles.map((a) => a.sourceId)).size;
+    return [...groups]
+      .sort((x, y) => sourceCount(y) - sourceCount(x) || latest(y).localeCompare(latest(x)))
+      .slice(0, limit);
+  };
+
+  test('without options the ranking is the pre-PR ranking (the legacy clusterStories order)', () => {
+    let seed = 7;
+    const rnd = () => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed / 2_147_483_648;
+    };
+    const sources = ['qbitai', 'techcrunch-ai', 'verge-ai', 'hackernews', 'openai'];
+    for (let round = 0; round < 50; round++) {
+      let id = 0;
+      const groups: ArticleGroup<A>[] = Array.from({ length: 1 + Math.floor(rnd() * 30) }, (_, g) => ({
+        headline: `g${g}`,
+        articles: Array.from({ length: 1 + Math.floor(rnd() * 3) }, () => ({
+          id: id++,
+          title: `t${id}`,
+          sourceId: sources[Math.floor(rnd() * sources.length)] ?? 'openai',
+          // Coarse times so ties are common.
+          seenAt: `2026-12-1${Math.floor(rnd() * 3)}T0${Math.floor(rnd() * 3)}:00:00.000Z`,
+        })),
+      }));
+      for (const limit of [0, 1, 5, 20, 35]) {
+        expect(rankGroups(groups, limit)).toEqual(legacyRank(groups, limit));
+      }
+    }
+  });
+
+  test('(2026-12-16 qbitai 0/20) UTC+8 daytime items survive a US-evening flood: floor in the pool and in the edition', () => {
+    // Edition at 11:30 UTC on Dec 16. qbitai posted Dec 15 01:00-10:00 UTC
+    // (Beijing daytime); 24 English items arrived Dec 15 11:00-23:00 UTC.
+    const zh = Array.from({ length: 8 }, (_, i) => ({
+      id: 100 + i,
+      title: `量子位第${i}号独家报道`,
+      sourceId: 'qbitai',
+      language: 'zh' as const,
+      seenAt: `2026-12-15T${String(1 + i).padStart(2, '0')}:10:00.000Z`,
+    }));
+    const en = Array.from({ length: 24 }, (_, i) => ({
+      id: 200 + i,
+      title: `English item ${i}`,
+      sourceId: ['techcrunch-ai', 'verge-ai', 'hackernews', 'google-ai'][i % 4] ?? 'openai',
+      language: 'en' as const,
+      seenAt: `2026-12-15T${String(11 + Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '45' : '15'}:00.000Z`,
+    }));
+    const groups = [...zh, ...en].map((a) => ({ headline: a.title, articles: [a] }));
+    const zhCount = (gs: ArticleGroup<A>[]) => gs.filter((g) => g.articles[0]?.language === 'zh').length;
+
+    expect(zhCount(rankGroups(groups, 20))).toBe(0); // the audited starvation
+    expect(zhCount(rankGroups(groups, 35, { minZh: 7, maxPerSource: 8, sourceDecayHours: 6 }))).toBe(8);
+    const edition = rankGroups(groups, 20, { minZh: 4, maxPerSource: 5, sourceDecayHours: 6 });
+    expect(edition).toHaveLength(20);
+    expect(zhCount(edition)).toBeGreaterThanOrEqual(4);
+    // The cap holds for every source because the others can fill the edition.
+    for (const s of ['qbitai', 'techcrunch-ai', 'verge-ai', 'hackernews', 'google-ai']) {
+      expect(edition.filter((g) => g.articles[0]?.sourceId === s).length).toBeLessThanOrEqual(5);
+    }
+  });
+
+  test('a future-dated or unparseable timestamp cannot take more than its source cap', () => {
+    const groups = [
+      ...Array.from({ length: 8 }, (_, i) => ({
+        headline: `f${i}`,
+        articles: [{ id: i, title: `f${i}`, sourceId: 'verge-ai', seenAt: `2027-0${1 + (i % 8)}-01T00:00:00.000Z` }],
+      })),
+      ...Array.from({ length: 8 }, (_, i) => ({
+        headline: `n${i}`,
+        articles: [
+          {
+            id: 50 + i,
+            title: `n${i}`,
+            sourceId: 'openai',
+            seenAt: i === 0 ? 'not a date' : `2026-12-1${i}T00:00:00.000Z`,
+          },
+        ],
+      })),
+    ];
+    const ranked = rankGroups(groups, 10, { maxPerSource: 5, sourceDecayHours: 6 });
+    expect(ranked.filter((g) => g.articles[0]?.sourceId === 'verge-ai')).toHaveLength(5);
+    expect(ranked.filter((g) => g.articles[0]?.sourceId === 'openai')).toHaveLength(5);
   });
 });
 

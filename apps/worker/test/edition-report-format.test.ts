@@ -86,6 +86,27 @@ describe('formatEditionReport', () => {
     expect(report({})).toContain('Page excerpts: none needed');
   });
 
+  test('(2026-12-16 story-338/339/341) skipped candidates: each with its source and reason; no line before the patch', () => {
+    const report = (skippedCandidates?: DailyEditionResult['skippedCandidates']) =>
+      formatEditionReport({
+        editionDate: '2026-11-27',
+        source: 'manual',
+        workflowId: 'edition-2026-11-27',
+        data: { kind: 'finished', result: { ...baseResult, ...(skippedCandidates ? { skippedCandidates } : {}) } },
+      });
+    expect(
+      report([
+        { headline: 'New Halcyon Flash gains 12 points', sourceId: 'hackernews', reason: 'unreadable-host' },
+        { headline: 'AI errands are clumsy', sourceId: 'verge-ai', reason: 'off-topic-teaser' },
+        { headline: 'Marlo Venn hints at Quillmark', sourceId: 'hackernews', reason: 'empty' },
+      ]),
+    ).toContain(
+      'Skipped candidates: "Marlo Venn hints at Quillmark" (hackernews, empty); "AI errands are clumsy" (verge-ai, off-topic-teaser); "New Halcyon Flash gains 12 points" (hackernews, unreadable-host)',
+    );
+    expect(report([])).toContain('Skipped candidates: none');
+    expect(report()).not.toContain('Skipped candidates');
+  });
+
   test('finished old-shape payload with no droppedStories key prints the not-recorded line', () => {
     const oldResult = {
       editionDate: '2026-11-27',

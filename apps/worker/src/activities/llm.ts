@@ -2,8 +2,10 @@ import { readFileSync } from 'node:fs';
 import {
   type AiRelevanceVerdict,
   type DroppedVocabulary,
+  effectiveExcerptChars,
   isSameCard,
   MAX_VOCABULARY_CARDS,
+  MIN_EFFECTIVE_EXCERPT_CHARS,
   PROMPT_VERSION,
   parseAiRelevance,
   StorySummary,
@@ -41,6 +43,13 @@ function formatSources(articles: ArticleExcerpt[]): string {
 }
 
 const isTitleOnly = (articles: ArticleExcerpt[]): boolean => articles.every((a) => a.excerpt.trim() === '');
+/**
+ * Below the reserve pool's minimum body (proposal 2.1) a story is only a last resort for the
+ * edition, and a line of text supports a restatement and nothing more — a qbitai tagline whose
+ * page fetch failed, a one-sentence feed description. Such stories get the title-only treatment.
+ */
+const isThinSource = (articles: ArticleExcerpt[]): boolean =>
+  effectiveExcerptChars(articles.map((a) => a.excerpt).join('\n')) < MIN_EFFECTIVE_EXCERPT_CHARS;
 
 /**
  * A title supports a one-line restatement and nothing else. The prompt says so;
@@ -97,6 +106,11 @@ export function buildPrompt(
     parts.push(
       '',
       'These sources are titles only. Write the summary as one plain sentence stating what the title says, in both languages, adding nothing about who made it, whether it is open source, or what happened beyond the title. Leave both why fields empty, give no vocabulary cards, and set importance to at most 2.',
+    );
+  } else if (isThinSource(articles)) {
+    parts.push(
+      '',
+      'These sources give only a title and a line of text. Write the summary as one plain sentence stating what the title and that line say, in both languages, adding nothing about who made it, whether it is open source, or what happened beyond them. Leave both why fields empty, give no vocabulary cards, and set importance to at most 2.',
     );
   }
   parts.push('', formatSources(articles));
@@ -330,7 +344,7 @@ export function llmActivities(deps: ActivityDeps) {
           purpose,
           storyId,
         });
-        const limited = isTitleOnly(articles) ? limitToTitle(object) : object;
+        const limited = isThinSource(articles) ? limitToTitle(object) : object;
         return {
           summary: withNamesRestored({ ...limited, vocabulary: limited.vocabulary.slice(0, MAX_VOCABULARY_CARDS) }),
           modelName,

@@ -227,17 +227,20 @@ describe('dailyEditionWorkflow', () => {
     expect(result.droppedStories).toEqual([{ storyId: skippedId, reason: 'summary-check-failed' }]);
   });
 
-  test('(e) HN link-only story whose summary describes the missing text: rejected without a model check, dropped; title-only stories still publish', async () => {
+  test('(e) HN link story with one line of text whose summary describes the missing text: rejected without a model check, dropped; a link-only story never reaches the writer (2026-12-16 story-338)', async () => {
     // The 2026-11-27 story-2 case. Only Hacker News succeeds: item 101 (real
-    // text) plus a custom link-only item 104 (a URL, no `text`, so its
-    // article carries excerpt ''). The mock model writes a meta-summary
-    // ("the excerpt contains no text") for item 104 on both attempts and a
-    // normal summary for the rest. The deterministic source-material guard
-    // in checkSummary must reject it twice with no model check call, and
-    // the child must then be dropped as summary-check-failed.
+    // text) plus a custom item 104 (a URL and one line of `text`, so its
+    // article is thin: admitted only as a last resort). The mock model
+    // writes a meta-summary ("the excerpt contains no text") for item 104 on
+    // both attempts and a normal summary for the rest. The deterministic
+    // source-material guard in checkSummary must reject it twice with no
+    // model check call, and the child must then be dropped as
+    // summary-check-failed. Item 105 is link-only (excerpt '') and its page
+    // fetch fails: since the reserve pool it is skipped as 'empty' and stays
+    // unclaimed instead of becoming a title-only story.
     const overrides: Record<string, () => Response> = {};
     for (const s of SOURCES) if (s.kind !== 'hackernews') overrides[s.feedUrl] = notFound;
-    overrides['https://hacker-news.firebaseio.com/v0/topstories.json'] = () => Response.json([101, 104]);
+    overrides['https://hacker-news.firebaseio.com/v0/topstories.json'] = () => Response.json([101, 104, 105]);
     overrides['https://hacker-news.firebaseio.com/v0/item/104.json'] = () =>
       Response.json({
         id: 104,
@@ -246,6 +249,16 @@ describe('dailyEditionWorkflow', () => {
         time: 1795341600,
         title: 'An AI announcement shared as a social media link',
         url: 'https://example.com/social-media-link',
+        text: 'Shared from a social feed.',
+      });
+    overrides['https://hacker-news.firebaseio.com/v0/item/105.json'] = () =>
+      Response.json({
+        id: 105,
+        type: 'story',
+        by: 'fixture',
+        time: 1795341600,
+        title: 'Orbitline posts its robotics roadmap as a bare link',
+        url: 'https://example.com/orbitline-roadmap',
       });
     const good = mockModel(GOOD_SUMMARY);
     const checkOk = mockModel(CHECK_OK);
@@ -282,6 +295,9 @@ describe('dailyEditionWorkflow', () => {
     const metaStory = stories.find((s) => !summaries.some((sum) => sum.storyId === s.id));
     expect(metaStory).toBeDefined();
     expect(result.droppedStories).toEqual([{ storyId: metaStory?.id, reason: 'summary-check-failed' }]);
+    expect(result.skippedCandidates).toEqual([
+      { headline: 'Orbitline posts its robotics roadmap as a bare link', sourceId: 'hackernews', reason: 'empty' },
+    ]);
 
     // Its trail: two summarize calls, and no model check call (the guard
     // rejected both summaries before the model was asked).
@@ -535,8 +551,12 @@ describe('dailyEditionWorkflow', () => {
     );
     expect(wakeChecks).toBe(3);
     expect(result.stage).toBe('published');
-    // Only item 101 was clustered; the 0-body twitter.com link (106) was filtered out.
+    // Only item 101 was clustered; the 0-body twitter.com link (106) was filtered out,
+    // and the morning report can say why (2026-12-16 story-341).
     expect(result.storiesTotal).toBe(1);
     expect(result.storyCount).toBe(1);
+    expect(result.skippedCandidates).toEqual([
+      { headline: 'New Flash model gains 12 points on benchmark', sourceId: 'hackernews', reason: 'unreadable-host' },
+    ]);
   });
 });
