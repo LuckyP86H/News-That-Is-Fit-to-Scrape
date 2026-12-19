@@ -8,6 +8,7 @@ import type {
   DroppedVocabulary,
   EditionProgress,
   StoryDropReason,
+  WakeWait,
 } from '@newsroom/core';
 
 /** Which start path produced a date's workflow run: a person (console/CLI) or the daily schedule. */
@@ -132,6 +133,22 @@ export function formatPageExcerpts(counts: Readonly<Record<string, number>>): st
     .sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
     .map(([k, n]) => `${n} ${k}`);
   return `${enriched} of ${total} enriched${others.length > 0 ? ` (${others.join(', ')})` : ''}`;
+}
+
+/**
+ * A run waiting at the sustainable-wake gate (stage 'waiting-for-wake').
+ * Mirrors `wakeWaitText` in @newsroom/core (pnpm status, edition:report);
+ * duplicated because that module pulls the Temporal workflow package into
+ * this client bundle — keep the two in sync. Clock times in the edition's
+ * time zone, so the server render and the browser agree.
+ */
+export function formatWakeWait(wait: WakeWait, timeZone = 'America/Toronto'): string {
+  const at = (iso: string) =>
+    new Intl.DateTimeFormat('en-CA', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(
+      new Date(iso),
+    );
+  const why = wait.last === 'check-failed' ? 'the wake check did not complete' : 'lid closed';
+  return `Waiting for the Mac to wake since ${at(wait.since)} (${why}; ${wait.checks} ${wait.checks === 1 ? 'check' : 'checks'}; gives up at ${at(wait.deadline)}). Open the lid, or connect power and a display, and it runs within minutes.`;
 }
 
 /**

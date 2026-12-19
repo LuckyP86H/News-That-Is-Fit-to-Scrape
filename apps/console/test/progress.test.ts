@@ -5,7 +5,7 @@
 // 'scheduled') and after it published (a finished run, or a stored
 // 'published' row) — so every state except a truly untouched date must
 // refuse here, and `startEdition` backstops the same rule server-side.
-import type { DailyEditionResult, EditionProgress } from '@newsroom/core';
+import { type DailyEditionResult, type EditionProgress, wakeWaitText } from '@newsroom/core';
 import { describe, expect, test } from 'vitest';
 import {
   canRunNow,
@@ -13,6 +13,7 @@ import {
   failedRunText,
   formatDroppedStories,
   formatPageExcerpts,
+  formatWakeWait,
   isAttemptPending,
   normalizeDailyEditionResult,
   normalizeEditionProgress,
@@ -223,5 +224,34 @@ const PAGE_CASES: [Record<string, number>, string][] = [
 describe('formatPageExcerpts (pinned to @newsroom/core formatPageExcerpts: same cases)', () => {
   test.each(PAGE_CASES)('%o → %s', (counts, line) => {
     expect(formatPageExcerpts(counts)).toBe(line);
+  });
+});
+
+describe('formatWakeWait (mirrors @newsroom/core wakeWaitText)', () => {
+  test('a scheduled run waiting at the wake gate, in the edition time zone', () => {
+    expect(
+      formatWakeWait({
+        since: '2026-11-30T11:30:04Z',
+        checks: 3,
+        last: 'clamshell-sleep',
+        deadline: '2026-11-30T23:30:00Z',
+      }),
+    ).toBe(
+      'Waiting for the Mac to wake since 06:30 (lid closed; 3 checks; gives up at 18:30). Open the lid, or connect power and a display, and it runs within minutes.',
+    );
+  });
+
+  // The console keeps its own copy (the core module would pull the workflow
+  // package into the client bundle): this holds it to what pnpm status says.
+  test.each([
+    ['clamshell-sleep', 1],
+    ['clamshell-sleep', 4],
+    ['check-failed', 2],
+  ] as const)('says what pnpm status says for last=%s, %i check(s)', (last, checks) => {
+    const wait = { since: '2026-11-30T11:30:04Z', checks, last, deadline: '2026-11-30T23:30:00Z' };
+    const status = wakeWaitText(wait, 'America/Toronto');
+    expect(formatWakeWait(wait)).toBe(
+      `${status[0]?.toUpperCase()}${status.slice(1)}. Open the lid, or connect power and a display, and it runs within minutes.`,
+    );
   });
 });

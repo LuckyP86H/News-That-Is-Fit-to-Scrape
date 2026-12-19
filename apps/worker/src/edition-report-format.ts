@@ -17,6 +17,7 @@ import {
   formatPageExcerpts,
   formatSkippedCandidates,
   type StoryDropReason,
+  wakeWaitText,
 } from '@newsroom/core';
 
 export type EditionReportData =
@@ -98,11 +99,17 @@ export function formatEditionReport(input: {
   source: 'manual' | 'scheduled';
   workflowId: string;
   data: EditionReportData;
+  /** For clock times in the text (a run waiting at the wake gate); default America/Toronto. */
+  timeZone?: string;
 }): string {
   const lines: string[] = [`Edition ${input.editionDate} (${input.source} run ${input.workflowId})`];
   const { data } = input;
   if (data.kind === 'running') {
-    lines.push(`Status: running (stage: ${data.progress.stage})`);
+    lines.push(
+      data.progress.stage === 'waiting-for-wake' && data.progress.wakeWait
+        ? `Status: running, ${wakeWaitText(data.progress.wakeWait, input.timeZone ?? 'America/Toronto')}`
+        : `Status: running (stage: ${data.progress.stage})`,
+    );
     lines.push(`Stories: ${data.progress.storiesDone} done of ${data.progress.storiesTotal} clustered`);
     lines.push(droppedStoriesLine(data.progress));
     lines.push(droppedVocabularyLine(data.progress));

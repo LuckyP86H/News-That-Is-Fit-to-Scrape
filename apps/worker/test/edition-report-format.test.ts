@@ -164,6 +164,32 @@ describe('formatEditionReport', () => {
     expect(out).toContain('Dropped stories: story 2 (summary check failed)');
   });
 
+  test('a run waiting at the wake gate prints the wait, not "stage: waiting-for-wake"', () => {
+    const out = formatEditionReport({
+      editionDate: '2026-11-27',
+      source: 'scheduled',
+      workflowId: 'daily-edition-workflow-2026-11-27T11:30:00Z',
+      data: {
+        kind: 'running',
+        progress: {
+          ...baseProgress,
+          stage: 'waiting-for-wake',
+          storiesDone: 0,
+          storiesTotal: 0,
+          wakeWait: {
+            since: '2026-11-27T11:30:02Z',
+            checks: 1,
+            last: 'check-failed',
+            deadline: '2026-11-27T23:30:00Z',
+          },
+        },
+      },
+    });
+    expect(out).toContain(
+      'Status: running, waiting for the Mac to wake since 06:30 (the wake check did not complete; 1 check; gives up at 18:30)',
+    );
+  });
+
   test('running old-shape payload with no droppedStories key prints the not-recorded line', () => {
     const oldProgress = {
       editionDate: '2026-11-27',

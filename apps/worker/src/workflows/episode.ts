@@ -11,7 +11,6 @@ import {
   ActivityFailure,
   ApplicationFailure,
   ChildWorkflowFailure,
-  condition,
   executeChild,
   isCancellation,
   log,
@@ -20,6 +19,7 @@ import {
   workflowInfo,
 } from '@temporalio/workflow';
 import type { Activities } from '../activities/index.ts';
+import { waitForSustainableWake } from './wake-gate.ts';
 
 export interface EpisodeWorkflowInput {
   /** The edition's date, or the last day of a weekly episode's week. */
@@ -77,7 +77,6 @@ const wake = proxyActivities<Pick<Activities, 'checkSustainableWake'>>({
   startToCloseTimeout: '1 minute',
   retry: { maximumAttempts: 3 },
 });
-const MAX_EPISODE_WAKE_WAIT_POLLS = 144;
 
 /** The innermost message of a failure chain, with its type: what the console should show. */
 function failureReason(err: unknown): string {
@@ -98,19 +97,13 @@ export async function episodeWorkflow(input: EpisodeWorkflowInput): Promise<Epis
   };
   let result: Omit<EpisodeWorkflowResult, 'pageUpdated'>;
   let pageDate = editionDate;
+  // Wall-clock bound and failed checks as "still asleep": see wake-gate.ts.
   const waitUntilSustainableWake = async () => {
     if (!patched('episode-sustainable-wake-gate')) return;
-    const pollMs = parseApprovalTimeoutMs(input.wakePollInterval ?? '5 minutes');
-    let polls = 0;
-    while (!(await wake.checkSustainableWake()).sustainable) {
-      if (++polls > MAX_EPISODE_WAKE_WAIT_POLLS) {
-        throw ApplicationFailure.nonRetryable(
-          `Episode ${editionDate} (${language}): host remained in clamshell sleep across the 12-hour catch-up window`,
-          'HostAsleep',
-        );
-      }
-      await condition(() => false, pollMs);
-    }
+    await waitForSustainableWake(() => wake.checkSustainableWake(), {
+      pollMs: parseApprovalTimeoutMs(input.wakePollInterval ?? '5 minutes'),
+      label: `Episode ${editionDate} (${language})`,
+    });
   };
   try {
     await waitUntilSustainableWake();

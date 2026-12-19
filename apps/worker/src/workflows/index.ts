@@ -34,13 +34,13 @@ import {
   patched,
   proxyActivities,
   setHandler,
-  sleep,
   startChild,
   WorkflowIdReusePolicy,
   workflowInfo,
 } from '@temporalio/workflow';
 import type { Activities } from '../activities/index.ts';
 import { episodeWorkflow } from './episode.ts';
+import { waitForSustainableWake } from './wake-gate.ts';
 
 export type { DailyEditionInput, DailyEditionResult } from '@newsroom/core';
 
@@ -115,8 +115,6 @@ const PAGE_FETCH_CONCURRENCY = 4;
 /** Minimum stories required to publish a full 20-story edition before the circuit breaker rolls back. */
 const DEFAULT_MIN_PUBLISHED_STORIES = 5;
 const MIN_SURVIVAL_RATIO = 0.5;
-/** Maximum 5-minute workflow sleep checks (12 hours) while waiting out closed-lid clamshell DarkWake. */
-const MAX_WAKE_WAIT_POLLS = 144;
 
 const llm = proxyActivities<
   Pick<Activities, 'summarizeStory' | 'checkSummary' | 'discardSummary' | 'checkHackerNewsArticle' | 'checkVocabulary'>
@@ -305,6 +303,7 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
     ...(state.pageExcerpts ? { pageExcerpts: { ...state.pageExcerpts } } : {}),
     ...(state.skippedCandidates ? { skippedCandidates: [...state.skippedCandidates] } : {}),
     ...(state.episodes ? { episodes: [...state.episodes] } : {}),
+    ...(state.wakeWait ? { wakeWait: { ...state.wakeWait } } : {}),
   }));
   const refuseUnlessAwaiting = (action: string): void => {
     if (decision !== undefined) {
@@ -379,18 +378,17 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
   // Option 1A: if a closed-lid DarkWake started this run, wait on a durable
   // workflow timer (consuming zero DB locks, zero retries, and zero LLM queue
   // timeouts) until the lid is opened or an external display is attached.
+  // The bound is wall-clock (scheduled start + the 12-hour catch-up window),
+  // and a check that fails outright counts as "still asleep" (wake-gate.ts).
   if (patched('sustainable-wake-gate')) {
-    const pollMs = parseApprovalTimeoutMs(input.wakePollInterval ?? '5 minutes');
-    let polls = 0;
-    while (!(await io.checkSustainableWake()).sustainable) {
-      if (++polls > MAX_WAKE_WAIT_POLLS) {
-        throw ApplicationFailure.nonRetryable(
-          `Edition ${editionDate}: host remained in clamshell sleep across the 12-hour catch-up window`,
-          'HostAsleep',
-        );
-      }
-      await sleep(pollMs);
-    }
+    await waitForSustainableWake(() => io.checkSustainableWake(), {
+      pollMs: parseApprovalTimeoutMs(input.wakePollInterval ?? '5 minutes'),
+      label: `Edition ${editionDate}`,
+      onWait: (wait) => {
+        state.stage = 'waiting-for-wake';
+        state.wakeWait = wait;
+      },
+    });
   }
 
   // The circuit breaker's way out: roll the date back, then fail. Retryable

@@ -12,6 +12,7 @@ import {
   formatDroppedStories,
   formatDroppedVocabulary,
   formatPageExcerpts,
+  formatWakeWait,
 } from '@/lib/progress';
 import type { ActionOutcome, ProgressState } from '@/lib/temporal';
 
@@ -129,6 +130,11 @@ export default function EditionPanel({ date, initial }: { date: string; initial:
               style={{ width: `${isFinished && state.result.stage === 'published' ? 100 : pct}%` }}
             />
           </div>
+          {progress.stage === 'waiting-for-wake' && progress.wakeWait && (
+            <p data-testid="wake-wait" className="mt-3 text-sm text-amber-700 dark:text-amber-400">
+              {formatWakeWait(progress.wakeWait)}
+            </p>
+          )}
           {progress.missingSources.length > 0 && (
             <p className="mt-3 text-sm text-amber-700 dark:text-amber-400">
               Missing sources: {progress.missingSources.join(', ')}

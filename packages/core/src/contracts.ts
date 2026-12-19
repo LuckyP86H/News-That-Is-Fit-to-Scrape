@@ -191,6 +191,32 @@ export function formatSkippedCandidates(skipped: readonly SkippedCandidate[]): s
     .join('; ');
 }
 
+/** A run waiting at the sustainable-wake gate (proposal Track 1, Option 1A). */
+export interface WakeWait {
+  /** When the gate first found the host not sustainably awake (ISO). */
+  since: string;
+  /** Wake checks made so far. */
+  checks: number;
+  /** The last check's reason: 'clamshell-sleep', or 'check-failed' when the check itself did not complete. */
+  last: string;
+  /** When the gate gives up with HostAsleep (ISO): the scheduled start plus the 12-hour catch-up window. */
+  deadline: string;
+}
+
+/**
+ * Plain wording for a run at the wake gate, shared by `pnpm status`,
+ * `edition:report` and the console: "waiting for the Mac to wake since 06:30
+ * (lid closed; 12 checks; gives up at 18:30)". Pure (Intl only).
+ */
+export function wakeWaitText(wait: WakeWait, timeZone: string): string {
+  const at = (iso: string) =>
+    new Intl.DateTimeFormat('en-CA', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(
+      new Date(iso),
+    );
+  const why = wait.last === 'check-failed' ? 'the wake check did not complete' : 'lid closed';
+  return `waiting for the Mac to wake since ${at(wait.since)} (${why}; ${wait.checks} ${wait.checks === 1 ? 'check' : 'checks'}; gives up at ${at(wait.deadline)})`;
+}
+
 /** Live state of one edition run, returned by `progressQuery` and at completion. */
 export interface EditionProgress {
   editionDate: string;
@@ -224,6 +250,12 @@ export interface EditionProgress {
    * the child workflow and the `episodes` row. Absent when none were requested.
    */
   episodes?: EpisodeOutcome[];
+  /**
+   * Set while the run waits at the sustainable-wake gate (stage
+   * 'waiting-for-wake') and kept afterwards as the record of that wait.
+   * Absent when the host was awake at the first check.
+   */
+  wakeWait?: WakeWait;
   /** Set once an approve/reject update lands (or the timeout decides). */
   decision?: ApprovalDecision;
   /** The reason passed with a reject update, when one was given. */

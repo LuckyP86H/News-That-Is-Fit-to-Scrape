@@ -241,6 +241,36 @@ describe('episode workflows', () => {
     });
     expect(calls.slice(0, 4)).toEqual(['wake:1', 'wake:2', 'wake:3', 'en:write']);
   });
+
+  test('(2026-12-12 shape: a DarkWake ends mid-check) a wake check that fails every attempt keeps the episode waiting', async () => {
+    // Before synthesis the gate checks again; the check starts at the end of a
+    // DarkWake and times out on the next wake, every attempt. That must not
+    // fail the episode (before the fix it was marked failed with the
+    // check's ActivityFailure); it polls again and synthesizes once awake.
+    const { calls, activities } = standIns();
+    let wakeChecks = 0;
+    const gated = {
+      ...activities,
+      async checkSustainableWake() {
+        wakeChecks += 1;
+        // Check 1 (before the script) passes; all 3 attempts of check 2 fail.
+        if (wakeChecks >= 2 && wakeChecks <= 4) throw new Error('synthetic: the host slept mid-check');
+        return { sustainable: true, reason: 'awake' as const };
+      },
+      async exportEdition() {},
+    };
+    await withWorkers(gated, async () => {
+      const result = await env.client.workflow.execute(episodeWorkflow, {
+        taskQueue: 'newsroom',
+        workflowId: 'episode-wake-check-fails',
+        args: [{ editionDate: DATE, language: 'en', wakePollInterval: '1 second' }],
+      });
+      expect(result).toMatchObject({ audioKey: 'audio/en.mp3' });
+    });
+    expect(wakeChecks).toBe(5);
+    expect(calls).toContain('en:synthesize');
+    expect(calls.some((c) => c.startsWith('en:failed'))).toBe(false);
+  });
 });
 
 /** A published synthetic edition with a passed three-segment script. */

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SITE_ASSETS, SOURCES, siteStaticFiles } from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
+import { Context } from '@temporalio/activity';
 import { ActivityFailure, ApplicationFailure, CancelledFailure, WorkflowFailedError } from '@temporalio/client';
 import { TestWorkflowEnvironment } from '@temporalio/testing';
 import { Worker } from '@temporalio/worker';
@@ -37,6 +38,7 @@ async function withEditionWorkers<T>(
   deps: ActivityDeps,
   body: () => Promise<T>,
   wrap?: (acts: ReturnType<typeof createActivities>) => ReturnType<typeof createActivities>,
+  testEnv: TestWorkflowEnvironment = env,
 ): Promise<T> {
   const acts = wrap ? wrap(createActivities(deps)) : createActivities(deps);
   const {
@@ -48,14 +50,14 @@ async function withEditionWorkers<T>(
     ...newsroomActivities
   } = acts;
   const newsroom = await Worker.create({
-    connection: env.nativeConnection,
+    connection: testEnv.nativeConnection,
     taskQueue: 'newsroom',
     workflowsPath: WORKFLOWS_PATH,
     plugins: [aiSdkTestPlugin()],
     activities: { ...newsroomActivities, discardSummary },
   });
   const llmWorker = await Worker.create({
-    connection: env.nativeConnection,
+    connection: testEnv.nativeConnection,
     taskQueue: 'llm',
     activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, checkVocabulary },
     maxConcurrentActivityTaskExecutions: 1,
@@ -776,6 +778,8 @@ describe('dailyEditionWorkflow', () => {
     );
     expect(wakeChecks).toBe(3);
     expect(result.stage).toBe('published');
+    // The wait is kept in the result (and was the progress query's stage while it lasted).
+    expect(result.wakeWait).toMatchObject({ checks: 2, last: 'clamshell-sleep' });
     // Only item 101 was clustered; the 0-body twitter.com link (106) was filtered out,
     // and the morning report can say why (2026-12-16 story-341).
     expect(result.storiesTotal).toBe(1);
@@ -783,5 +787,77 @@ describe('dailyEditionWorkflow', () => {
     expect(result.skippedCandidates).toEqual([
       { headline: 'New Flash model gains 12 points on benchmark', sourceId: 'hackernews', reason: 'unreadable-host' },
     ]);
+  });
+
+  test('(l) wake gate (2026-12-11 shape: a DarkWake ends mid-check): a check that fails every attempt keeps the run waiting', async () => {
+    // The check activity is scheduled at the end of a short DarkWake; the Mac
+    // sleeps with it started and its start-to-close expires on the next wake,
+    // attempt after attempt. That is the host sleeping, not a reason to fail
+    // the run (before the fix the ActivityFailure escaped and failed it).
+    let wakeChecks = 0;
+    const deps = testDeps({
+      checkWake: async () => {
+        wakeChecks++;
+        if (wakeChecks <= 3) throw new Error('synthetic: the host slept before the check reported back');
+        return { sustainable: true, reason: 'awake' };
+      },
+    });
+    const result = await withEditionWorkers(deps, () =>
+      env.client.workflow.execute(dailyEditionWorkflow, {
+        taskQueue: 'newsroom',
+        workflowId: 'edition-workflow-test-l',
+        args: [{ editionDate: '2026-11-22', wakePollInterval: '1 second' }],
+      }),
+    );
+    // Three failed attempts (one activity), then the next poll's check passes.
+    expect(wakeChecks).toBe(4);
+    expect(result.stage).toBe('published');
+    expect(result.storyCount).toBeGreaterThan(0);
+  });
+
+  test('(m) wake gate (2026-12-15 shape: lid closed all day): gives up at the wall-clock deadline, not after a poll count', async () => {
+    // While the lid is closed a timer only fires at the next DarkWake (~15
+    // minutes apart), so the time a poll takes is not its interval: 144 polls
+    // of "5 minutes" stretched to ~36 h, past the next weekday's 06:30 slot
+    // (which overlap SKIP then skips while this run waits). The bound must be
+    // wall-clock. Shown here with a 1-hour poll: a poll count waits 144 h; the
+    // deadline is 12 h after the run's start (this test server sets no
+    // scheduled start time), the schedules' catch-up window.
+    // Server-clock time of each check (the activity's scheduled time).
+    const checkedAt: number[] = [];
+    const deps = testDeps({
+      checkWake: async () => {
+        checkedAt.push(Context.current().info.currentAttemptScheduledTimestampMs);
+        return { sustainable: false, reason: 'clamshell-sleep' };
+      },
+    });
+    // A fresh server: a run an earlier test left behind can hold this file's
+    // server's time skipping, and this test needs 12 hours skipped.
+    const isolated = await TestWorkflowEnvironment.createTimeSkipping();
+    const failure = await withEditionWorkers(
+      deps,
+      () =>
+        isolated.client.workflow.execute(dailyEditionWorkflow, {
+          taskQueue: 'newsroom',
+          workflowId: 'edition-workflow-test-m',
+          args: [{ editionDate: '2026-11-22', wakePollInterval: '1 hour' }],
+        }),
+      undefined,
+      isolated,
+    )
+      .then(
+        () => undefined,
+        (err: unknown) => err,
+      )
+      .finally(() => isolated.teardown());
+    expect(failure).toMatchObject({ cause: expect.objectContaining({ type: 'HostAsleep' }) });
+    const waitedHours = ((checkedAt.at(-1) ?? 0) - (checkedAt[0] ?? 0)) / 3_600_000;
+    expect(waitedHours).toBeGreaterThanOrEqual(11.9);
+    expect(waitedHours).toBeLessThanOrEqual(12.1);
+    expect(checkedAt).toHaveLength(13); // at 0 h, 1 h, ... 12 h
+    expect((failure as WorkflowFailedError).cause?.message).toContain('13 checks, last: clamshell-sleep');
+    // Waited without touching the database: nothing clustered, nothing published.
+    expect(deps.db.select().from(schema.stories).all()).toEqual([]);
+    expect(deps.db.select().from(schema.editions).all()).toEqual([]);
   });
 });
