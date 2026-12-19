@@ -212,6 +212,22 @@ pnpm schedule:upsert
 #    weekly-episode: Saturday 08:00 America/Toronto, defaulting to English
 #    (override with NEWSROOM_PODCAST_LANGUAGES=en,zh or none). Pausing this
 #    schedule is the podcast off switch.
+#    Re-run it after every pull that changes src/schedule.ts: restarting the
+#    worker never updates a schedule on the server. The worker at startup,
+#    pnpm status and the morning check warn while the live schedules differ
+#    from the code.
+```
+
+**Keep the Mac able to run the 06:30 edition.** With the lid closed on battery nothing can keep a Mac awake: the edition waits at its wake gate (shown as "waiting for the Mac to wake" in `pnpm status`, the console and the morning check) and runs within minutes of the lid opening, or gives up at 18:30. To have it run on time:
+
+```sh
+# Wake (or power on) the Mac just before each run; Saturday covers the weekly show.
+sudo pmset repeat wakeorpoweron MTWRFS 06:28:00
+pmset -g sched                      # check it; undo with: sudo pmset repeat cancel
+# On power with an external display, a closed lid does not sleep the Mac
+# (AppleClamshellCausesSleep = No), which the wake gate accepts.
+pmset -g assertions                 # while a run works, PreventUserIdleSystemSleep is held
+pmset -g log | grep -E 'DarkWake|Wake from'   # what the Mac did overnight
 ```
 
 **Missed a morning?**

@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { Client, Connection } from '@temporalio/client';
 import { loadClientConnectConfig } from '@temporalio/envconfig';
 import { AiSdkPlugin } from '@temporalio/vercel-ai-sdk';
 import { NativeConnection, Worker } from '@temporalio/worker';
@@ -6,6 +7,7 @@ import { ollama } from 'ollama-ai-provider-v2';
 import { createActivities, defaultDeps, describeModelChains, modelChainWarnings } from './activities/index.ts';
 import { createSleepLockManager } from './power.ts';
 import { AUDIO_TASK_QUEUE, LLM_TASK_QUEUE, TASK_QUEUE } from './queues.ts';
+import { liveScheduleDrift, scheduleDriftWarning } from './schedule.ts';
 import { activitiesByQueue } from './worker-queues.ts';
 
 export { AUDIO_TASK_QUEUE, LLM_TASK_QUEUE, TASK_QUEUE } from './queues.ts';
@@ -18,6 +20,23 @@ try {
   const deps = defaultDeps();
   console.log(`Model chains: ${describeModelChains(deps)}`);
   for (const warning of modelChainWarnings(deps)) console.warn(`Warning: ${warning}`);
+  // Restarting the worker never updates the server-side schedules: say so when
+  // they lag the code (a skipped `pnpm schedule:upsert`). In the background, so
+  // the check can neither delay nor stop the workers.
+  void (async () => {
+    const clientConnection = await Connection.connect(config.connectionOptions);
+    try {
+      const client = new Client({ connection: clientConnection, namespace: config.namespace ?? 'default' });
+      const warning = scheduleDriftWarning(await liveScheduleDrift(client.schedule));
+      if (warning) console.warn(`Warning: ${warning}`);
+    } finally {
+      await clientConnection.close();
+    }
+  })().catch((err: unknown) =>
+    console.warn(
+      `Warning: could not compare the live schedules with the code: ${err instanceof Error ? err.message : String(err)}`,
+    ),
+  );
   const byQueue = activitiesByQueue(createActivities(deps));
   // Step 10: the deep-dive agent's model calls become activities through
   // this plugin; its model provider is the same local Ollama as the rest

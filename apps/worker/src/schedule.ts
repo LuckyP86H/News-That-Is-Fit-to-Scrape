@@ -3,10 +3,18 @@
 // edition date — the workflow dates itself from the schedule's scheduled start
 // time, so a run the Mac slept through still editions the morning it was
 // scheduled for.
-import { DAILY_EDITION_SCHEDULE_ID, PODCAST_LANGUAGES, type PodcastLanguage } from '@newsroom/core';
 import {
+  DAILY_EDITION_SCHEDULE_ID,
+  PODCAST_LANGUAGES,
+  type PodcastLanguage,
+  parseApprovalTimeoutMs,
+} from '@newsroom/core';
+import {
+  type RetryPolicy,
   ScheduleAlreadyRunning,
   type ScheduleClient,
+  type ScheduleDescription,
+  ScheduleNotFoundError,
   type ScheduleOptions,
   ScheduleOverlapPolicy,
 } from '@temporalio/client';
@@ -174,4 +182,118 @@ export async function upsertWeeklyEpisodeSchedule(
     }));
     return 'updated';
   }
+}
+
+type Duration = string | number;
+
+/** A duration as milliseconds: the server describes durations in ms, the code writes '2 minutes'. */
+function durationMs(value: Duration | undefined): number | undefined {
+  return value === undefined ? undefined : typeof value === 'number' ? value : parseApprovalTimeoutMs(value);
+}
+
+/** A calendar field as text: the code's loose form (6, or {start, end}) and the server's ranges read alike. */
+function rangesText(value: unknown): string {
+  const list: unknown[] = Array.isArray(value) ? value : [value];
+  return list
+    .map((range) => {
+      if (typeof range !== 'object' || range === null) return String(range);
+      const { start, end = start, step = 1 } = range as { start: unknown; end?: unknown; step?: number };
+      return `${String(start)}${end === start ? '' : `-${String(end)}`}${step === 1 ? '' : `/${step}`}`;
+    })
+    .join(',');
+}
+
+function retryText(retry: RetryPolicy | undefined): string {
+  if (!retry) return 'none';
+  return JSON.stringify({
+    initialIntervalMs: durationMs(retry.initialInterval),
+    backoffCoefficient: retry.backoffCoefficient,
+    maximumAttempts: retry.maximumAttempts,
+    maximumIntervalMs: durationMs(retry.maximumInterval),
+    nonRetryableErrorTypes: retry.nonRetryableErrorTypes ?? [],
+  });
+}
+
+/**
+ * How a live schedule differs from the code's options, one line per field;
+ * empty when they agree. Compared: the action's workflow, task queue, input
+ * (unless `input: false`) and retry policy; the overlap and catch-up
+ * policies; the time zone and the calendar fields the code sets (the server
+ * fills the others in).
+ *
+ * Why (recurring error: a deploy step skipped): restarting the worker never
+ * touches the server-side schedule, so a change to it reaches production only
+ * through `pnpm schedule:upsert`, a step deploys have skipped (PR #63; PR
+ * #67's retry policy would have reached no live schedule).
+ */
+export function scheduleDrift(
+  live: ScheduleDescription,
+  want: ScheduleOptions,
+  options: { input?: boolean } = {},
+): string[] {
+  const drift: string[] = [];
+  const compare = (what: string, liveValue: string, codeValue: string) => {
+    if (liveValue !== codeValue) drift.push(`${what}: live ${liveValue}, code ${codeValue}`);
+  };
+  const json = (value: unknown) => JSON.stringify(value ?? null);
+  const { action } = live;
+  if (action.type !== 'startWorkflow' || want.action.type !== 'startWorkflow') {
+    return [`action: live ${action.type}, code ${want.action.type}`];
+  }
+  const wantType = want.action.workflowType;
+  compare('workflow', action.workflowType, typeof wantType === 'string' ? wantType : wantType.name);
+  compare('task queue', action.taskQueue, want.action.taskQueue);
+  if (options.input !== false) compare('input', json(action.args), json(want.action.args));
+  compare('retry policy', retryText(action.retry), retryText(want.action.retry));
+  compare('overlap', String(live.policies.overlap), String(want.policies?.overlap ?? ScheduleOverlapPolicy.SKIP));
+  compare(
+    'catch-up window (ms)',
+    String(durationMs(live.policies.catchupWindow)),
+    String(durationMs(want.policies?.catchupWindow) ?? 365 * 24 * 60 * 60 * 1000),
+  );
+  compare('time zone', live.spec.timezone ?? 'UTC', want.spec.timezone ?? 'UTC');
+  const liveCalendars = live.spec.calendars ?? [];
+  const wantCalendars = want.spec.calendars ?? [];
+  if (liveCalendars.length !== wantCalendars.length) {
+    compare('calendars', String(liveCalendars.length), String(wantCalendars.length));
+  } else {
+    wantCalendars.forEach((calendar, i) => {
+      const liveCalendar: Record<string, unknown> = { ...liveCalendars[i] };
+      for (const [field, value] of Object.entries(calendar)) {
+        if (field === 'comment') continue;
+        compare(`calendar ${field}`, rangesText(liveCalendar[field]), rangesText(value));
+      }
+    });
+  }
+  return drift;
+}
+
+/**
+ * Where the live schedules differ from the code: what `pnpm schedule:upsert`
+ * would change. Only differences: a paused or missing daily schedule is
+ * already a fault in pnpm status and the morning check. The weekly show's
+ * languages come from the environment of whoever upserted it, so its input
+ * is not compared.
+ */
+export async function liveScheduleDrift(schedule: ScheduleClient): Promise<string[]> {
+  const drift: string[] = [];
+  const compared: [string, ScheduleOptions, { input?: boolean }][] = [
+    [DAILY_SCHEDULE_ID, dailyEditionScheduleOptions(), {}],
+    [WEEKLY_EPISODE_SCHEDULE_ID, weeklyEpisodeScheduleOptions(DEFAULT_WEEKLY_PODCAST_LANGUAGES), { input: false }],
+  ];
+  for (const [id, want, options] of compared) {
+    try {
+      const live = await schedule.getHandle(id).describe();
+      drift.push(...scheduleDrift(live, want, options).map((d) => `${id} ${d}`));
+    } catch (err) {
+      if (!(err instanceof ScheduleNotFoundError)) throw err;
+    }
+  }
+  return drift;
+}
+
+/** One warning for schedule drift, with the fix; undefined when there is none. */
+export function scheduleDriftWarning(drift: readonly string[]): string | undefined {
+  if (drift.length === 0) return undefined;
+  return `The live Temporal schedules differ from the code (${drift.join('; ')}). Run pnpm schedule:upsert to apply the code's schedules.`;
 }
