@@ -148,11 +148,6 @@ async function findEditionRun(client: Client, editionDate: EditionDate): Promise
 }
 
 /**
- * Current state of one date's edition: live progress from progressQuery while the
- * workflow runs (manual or schedule-started); its result once finished;
- * otherwise the SQLite edition status (or nothing, if that date has no edition yet).
- */
-/**
  * The progress of a RUNNING run, without ever blocking the page: the query
  * gets a deadline, and a workflow retry's pending attempt (RUNNING, but no
  * workflow task until its backoff ends) reads as 'retrying', not as an
@@ -177,6 +172,11 @@ export async function runningProgress(
   }
 }
 
+/**
+ * Current state of one date's edition: live progress from progressQuery while the
+ * workflow runs (manual or schedule-started); its result once finished;
+ * otherwise the SQLite edition status (or nothing, if that date has no edition yet).
+ */
 export async function getProgress(date: string): Promise<ProgressState> {
   let editionDate: EditionDate;
   try {
