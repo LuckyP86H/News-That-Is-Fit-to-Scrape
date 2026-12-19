@@ -230,17 +230,20 @@ export function storyActivities(deps: ActivityDeps) {
         else tierEmptyFallback.push({ headline: pg.headline, articles });
       }
 
-      const rankOpts = (limit: number) => ({
-        minZh: Math.min(MIN_ZH_STORIES, limit),
-        maxPerSource: MAX_PER_SOURCE,
-        sourceDecayHours: SOURCE_DECAY_HOURS,
-      });
-
+      const isZhGroup = (g: ArticleGroup<HydratedArticle>) => g.articles.some((a) => a.language === 'zh');
+      const zhTarget = Math.min(MIN_ZH_STORIES, room);
       const chosen: ArticleGroup<HydratedArticle>[] = [];
       for (const tier of [tierFull, tierShortOnTopic, tierEmptyFallback]) {
         const left = room - chosen.length;
         if (left <= 0 || tier.length === 0) continue;
-        chosen.push(...rankGroups(tier, left, rankOpts(left)));
+        const chosenZh = chosen.filter(isZhGroup).length;
+        chosen.push(
+          ...rankGroups(tier, left, {
+            minZh: Math.min(Math.max(0, zhTarget - chosenZh), left),
+            maxPerSource: MAX_PER_SOURCE,
+            sourceDecayHours: SOURCE_DECAY_HOURS,
+          }),
+        );
       }
 
       db.transaction((tx) => {

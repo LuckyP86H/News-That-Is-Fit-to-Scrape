@@ -98,13 +98,13 @@ export interface ActivityDeps {
 
 /**
  * The model chain for one role. A role with no usable model, whether unset or
- * emptied because its hosted models have no API key, uses the local model.
- * Local checker fallback enables thinking so arithmetic/date reasoning does not hallucinate.
+ * emptied because its hosted models have no API key, uses the local model with
+ * `think: false` (preventing `qwen3.5` MLX structured-output thinking loops).
  */
 export function chainFor(deps: ActivityDeps, role: ModelRole): ModelChoice[] {
   const chain = deps.models?.[role];
   if (chain && chain.length > 0) return chain;
-  return [{ name: deps.modelName, model: deps.model, providerOptions: { ollama: { think: role === 'checker' } } }];
+  return [{ name: deps.modelName, model: deps.model, providerOptions: { ollama: { think: false } } }];
 }
 
 /** One line naming each role's models in the order tried. Names only, never keys. */

@@ -176,7 +176,7 @@ describe('the model chain', () => {
     expect(hosted(scriptChecker) * SCRIPT_MODEL_TIMEOUT_MS).toBeLessThan(SCRIPT_ACTIVITY_TIMEOUT_MS);
   });
 
-  test('NEWSROOM_HOSTED_ROLES overrides NEWSROOM_LOCAL_ONLY per role, and local checker fallback enables thinking', () => {
+  test('NEWSROOM_HOSTED_ROLES overrides NEWSROOM_LOCAL_ONLY per role, and local fallback keeps thinking disabled for structured output', () => {
     const { models } = loadNewsroomConfig();
     expect(roleSpecs(models, { NEWSROOM_LOCAL_ONLY: '1', NEWSROOM_HOSTED_ROLES: 'all' })).toEqual(models);
     expect(roleSpecs(models, { NEWSROOM_LOCAL_ONLY: '1', NEWSROOM_HOSTED_ROLES: 'writer,checker' })).toEqual({
@@ -185,6 +185,6 @@ describe('the model chain', () => {
     });
     const deps = testDeps();
     expect(chainFor(deps, 'writer')[0]?.providerOptions).toEqual({ ollama: { think: false } });
-    expect(chainFor(deps, 'checker')[0]?.providerOptions).toEqual({ ollama: { think: true } });
+    expect(chainFor(deps, 'checker')[0]?.providerOptions).toEqual({ ollama: { think: false } });
   });
 });

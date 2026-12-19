@@ -2,10 +2,20 @@ import { describe, expect, test, vi } from 'vitest';
 import { checkMacWakeSustainable, createSleepLockManager, parseMacWakeState } from '../src/power.ts';
 
 describe('macOS wake sustainability & caffeinate sleep lock (Option 1A)', () => {
-  test('parseMacWakeState distinguishes closed-lid clamshell DarkWake from sustainable open/docked wake', () => {
+  test('parseMacWakeState distinguishes closed-lid clamshell DarkWake from open-lid and docked wake', () => {
+    // Undocked closed-lid DarkWake: physical lid closed AND clamshell causes sleep.
     expect(parseMacWakeState('  "AppleClamshellState" = Yes\n  "AppleClamshellCausesSleep" = Yes\n')).toEqual({
       sustainable: false,
       reason: 'clamshell-sleep',
+    });
+    // Real Apple Silicon open-lid undocked MacBook: AppleClamshellState = No while AppleClamshellCausesSleep = Yes.
+    expect(
+      parseMacWakeState(
+        '  "IOPMUserTriggeredFullWake" = Yes\n  "AppleClamshellState" = No\n  "AppleClamshellCausesSleep" = Yes\n',
+      ),
+    ).toEqual({
+      sustainable: true,
+      reason: 'awake',
     });
     expect(parseMacWakeState('  "AppleClamshellState" = No\n  "AppleClamshellCausesSleep" = No\n')).toEqual({
       sustainable: true,

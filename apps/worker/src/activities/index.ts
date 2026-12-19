@@ -45,11 +45,7 @@ export function defaultDeps(overrides: Partial<ActivityDeps> = {}): ActivityDeps
     modelName,
     models:
       specs &&
-      Object.fromEntries(
-        Object.entries(specs).map(
-          ([role, list]) => [role, modelChain(list, process.env, { ollamaThink: role === 'checker' })] as const,
-        ),
-      ),
+      Object.fromEntries(Object.entries(specs).map(([role, list]) => [role, modelChain(list, process.env)] as const)),
     fetch: globalThis.fetch,
     now: () => new Date(),
     dataDir: DATA_DIR,

@@ -159,6 +159,39 @@ describe('assessGroupSufficiency', () => {
       ok: false,
       reason: 'empty-or-too-short',
     });
+    // Ellipsis-truncated magazine teaser sharing only one generic word ("freight") with an AI headline.
+    expect(
+      assessGroupSufficiency([
+        {
+          title: 'AI freight brokers face messy pricing wars across logistics',
+          excerpt:
+            'Business ambition was thriving in November 1918 at a riverfront warehouse in Toledo, Ohio. There, at the opening of a self-service dry-goods hall, merchants introduced a novel freight ledger […]',
+        },
+      ]),
+    ).toEqual({
+      ok: false,
+      reason: 'off-topic-teaser',
+    });
+    // Truncated interview intro whose single shared word is the capitalized proper-noun subject stays valid.
+    expect(
+      assessGroupSufficiency([
+        {
+          title: 'Can Northwind afford to put safety first?',
+          excerpt:
+            'Today I am talking with our senior AI reporter about the Northwind IPO and how the research lab behind its flagship enterprise assistant went public on Nasdaq last Thursday […]',
+        },
+      ]),
+    ).toEqual({ ok: true });
+    // Complete (non-truncated) short first-party summary sharing one token stays valid.
+    expect(
+      assessGroupSufficiency([
+        {
+          title: 'Scaling a coordinated response to critical vulnerabilities',
+          excerpt:
+            'Learn how security engineers use automated agents to coordinate vulnerability response, assess risks across software products, and test defenses before patches ship.',
+        },
+      ]),
+    ).toEqual({ ok: true });
     expect(
       assessGroupSufficiency([
         {

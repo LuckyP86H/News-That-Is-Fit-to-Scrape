@@ -143,6 +143,9 @@ describe('the weekly workflow', () => {
     const asked: { language: string; editionDate: string; fromDate?: string }[] = [];
     const exportedPages: string[] = [];
     const activities = {
+      async checkSustainableWake() {
+        return { sustainable: true, reason: 'awake' as const };
+      },
       async writeEpisodeScript(ref: { language: string; editionDate: string; fromDate?: string }) {
         asked.push({ language: ref.language, editionDate: ref.editionDate, fromDate: ref.fromDate });
         if (ref.language === 'zh') throw new Error('no zh today');

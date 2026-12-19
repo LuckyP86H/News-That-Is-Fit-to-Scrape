@@ -62,6 +62,9 @@ describe('episode workflows', () => {
     const feedbacks: string[] = [];
     let checks = 0;
     const activities = {
+      async checkSustainableWake() {
+        return { sustainable: true, reason: 'awake' as const };
+      },
       async writeEpisodeScript({ language, feedback }: { language: string; feedback?: string }) {
         calls.push(`${language}:write${feedback ? ':rewrite' : ''}`);
         if (feedback) feedbacks.push(feedback);
@@ -212,6 +215,31 @@ describe('episode workflows', () => {
     });
     expect(calls.filter((c) => c === 'en:synthesize')).toHaveLength(1);
     expect(calls.at(-1)).toBe('en:failed:TtsBudgetExceeded');
+  });
+
+  test('waits on a durable timer during closed-lid DarkWake before writing or synthesizing an episode', async () => {
+    const { calls, activities } = standIns();
+    let wakeChecks = 0;
+    const gated = {
+      ...activities,
+      async checkSustainableWake() {
+        wakeChecks += 1;
+        calls.push(`wake:${wakeChecks}`);
+        return wakeChecks < 3
+          ? { sustainable: false, reason: 'clamshell-sleep' as const }
+          : { sustainable: true, reason: 'awake' as const };
+      },
+      async exportEdition() {},
+    };
+    await withWorkers(gated, async () => {
+      const result = await env.client.workflow.execute(episodeWorkflow, {
+        taskQueue: 'newsroom',
+        workflowId: 'episode-wake-gate',
+        args: [{ editionDate: DATE, language: 'en', wakePollInterval: '1 second' }],
+      });
+      expect(result).toMatchObject({ audioKey: 'audio/en.mp3' });
+    });
+    expect(calls.slice(0, 4)).toEqual(['wake:1', 'wake:2', 'wake:3', 'en:write']);
   });
 });
 

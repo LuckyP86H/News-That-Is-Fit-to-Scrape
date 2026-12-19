@@ -136,7 +136,7 @@ Safe to repeat: an episode that is already made is not made again, and a failed 
 
 Model and cost settings, in the secrets file:
 
-- `NEWSROOM_LOCAL_ONLY=1` keeps language-model calls on the Mac. Add `NEWSROOM_HOSTED_PODCAST=1` to let only podcast scripts be written and checked by the hosted models. Speech always goes to its provider.
+- `NEWSROOM_LOCAL_ONLY=1` keeps language-model calls on the Mac. Add `NEWSROOM_HOSTED_PODCAST=1` to let only podcast scripts be written and checked by the hosted models, or set `NEWSROOM_HOSTED_ROLES=all` (or a comma-separated list such as `writer,checker,vocabulary,script,scriptChecker`) to enable the cross-family hosted chains per role. Speech always goes to its provider.
 - `config/podcast.json` holds list prices (Google's, as announced from 2027-01-01, which are higher than today's), so the monthly speech cap (`budget.monthlyCapUsd`, $5) counts them even on a free-tier key, which is not actually charged. Script writing is not capped; `pnpm status` ends with the month's text spend beside speech and the cap.
 
 Schedule the weekly show (Saturday 08:00 America/Toronto, recapping the week's weekday editions — English by default; override with `NEWSROOM_PODCAST_LANGUAGES=en,zh` or `none`):

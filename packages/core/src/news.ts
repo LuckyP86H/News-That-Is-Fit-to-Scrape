@@ -222,11 +222,15 @@ export function effectiveExcerptChars(text: string): number {
 
 export type GroupSufficiency = { ok: true } | { ok: false; reason: 'empty-or-too-short' | 'off-topic-teaser' };
 
+const TRUNCATED_EXCERPT_END = /(?:\[\u2026\]|\[\.\.\.\]|…|\.\.\.)\s*$/u;
+
 /**
  * Post-enrichment input-sufficiency check for a candidate story group:
  * - Rejects zero-body / ultra-short stubs (`< minEffectiveChars`, default 150) that force title fabrication.
- * - Rejects un-enriched short RSS anecdote hooks (`< thinChars`, default 500) that share zero content tokens
- *   with the headline (e.g. a 1916 Piggly Wiggly opening anecdote on an "AI shopping" headline).
+ * - Rejects un-enriched short RSS anecdote hooks (`< thinChars`, default 500) that either share zero
+ *   content tokens with the headline, or are ellipsis-truncated teaser hooks (`[…]` / `…` / `...`) sharing
+ *   at most one incidental token and `< 25%` of the headline (e.g. a paywalled 337-char 1916 Piggly Wiggly
+ *   grocery anecdote ending in `[…]` that shares only `"shopping"` with `"AI shopping is glitchy..."`).
  */
 export function assessGroupSufficiency(
   articles: readonly { title: string; excerpt: string }[],
@@ -241,9 +245,24 @@ export function assessGroupSufficiency(
   }
   const longestRaw = articles.reduce((max, a) => Math.max(max, a.excerpt.trim().length), 0);
   if (longestRaw < thinChars) {
-    const headlineToks = titleTokens(articles.map((a) => a.title).join(' '));
+    const rawTitles = articles.map((a) => a.title).join(' ');
+    const headlineToks = titleTokens(rawTitles);
     const excerptToks = titleTokens(combinedExcerpt);
-    if (headlineToks.size >= 2 && excerptToks.size >= 5 && jaccard(headlineToks, excerptToks) === 0) {
+    const matched: string[] = [];
+    for (const t of headlineToks) if (excerptToks.has(t)) matched.push(t);
+    if (headlineToks.size >= 2 && excerptToks.size >= 5 && matched.length === 0) {
+      return { ok: false, reason: 'off-topic-teaser' };
+    }
+    const onlyMatch = matched[0] ?? '';
+    if (
+      TRUNCATED_EXCERPT_END.test(combinedExcerpt) &&
+      headlineToks.size >= 4 &&
+      excerptToks.size >= 15 &&
+      matched.length === 1 &&
+      1 / headlineToks.size < 0.25 &&
+      /^[a-z0-9]+$/.test(onlyMatch) &&
+      new RegExp(`\\b${onlyMatch}\\b`).test(rawTitles)
+    ) {
       return { ok: false, reason: 'off-topic-teaser' };
     }
   }
