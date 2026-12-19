@@ -273,9 +273,30 @@ describe('episode workflows', () => {
   });
 });
 
-/** A published synthetic edition with a passed three-segment script. */
+/**
+ * A published synthetic edition with a passed three-segment script. The
+ * edition has one summarized story: exportEdition refuses an empty one.
+ */
 function seedScript(deps: ReturnType<typeof testDeps>): { scriptVersion: string; script: EpisodeScript } {
-  deps.db.insert(schema.editions).values({ date: DATE, status: 'published', storyCount: 0 }).run();
+  deps.db.insert(schema.editions).values({ date: DATE, status: 'published', storyCount: 1 }).run();
+  const story = deps.db
+    .insert(schema.stories)
+    .values({ editionDate: DATE, headline: 'Northwind moves its query cache' })
+    .returning()
+    .get();
+  deps.db
+    .insert(schema.summaries)
+    .values({
+      storyId: story.id,
+      promptVersion: PROMPT_VERSION,
+      headlineEn: 'Northwind moves its query cache next to its servers',
+      summaryEn: 'Northwind moved its query cache onto the machines that answer requests.',
+      headlineZh: 'Northwind 把查询缓存移到服务器旁',
+      summaryZh: 'Northwind 把查询缓存搬到了响应请求的机器上。',
+      importance: 3,
+      model: 'mock',
+    })
+    .run();
   const line = 'Northwind moved its query cache onto the same machines that answer requests, which is the odd part.';
   const turn = (speaker: string, kind: 'greeting' | 'observe' | 'signoff') => ({ speaker, kind, text: line });
   const script: EpisodeScript = {
