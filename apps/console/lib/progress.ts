@@ -16,18 +16,67 @@ export type EditionRunSource = 'manual' | 'scheduled';
 export type ProgressState =
   | { kind: 'running'; progress: EditionProgress; source: EditionRunSource }
   | { kind: 'finished'; result: DailyEditionResult; source: EditionRunSource }
-  | { kind: 'failed'; error: string; source: EditionRunSource; editionStatus?: string }
+  /** The run closed without completing; `status` is Temporal's close status, e.g. 'FAILED' or 'TERMINATED'. */
+  | { kind: 'failed'; status: string; error: string; source: EditionRunSource; editionStatus?: string }
   | { kind: 'not-running'; editionStatus?: string }
+  /**
+   * The last attempt failed and the workflow retry policy (the schedule's: 2
+   * minutes, 2 attempts) has not started the next one yet. Temporal already
+   * reports that attempt RUNNING, but it has no workflow task to answer a
+   * query; `startsAt` is when it starts, when known.
+   */
+  | { kind: 'retrying'; source: EditionRunSource; startsAt?: string }
   | { kind: 'unreachable'; error: string };
+
+/** How long the console waits for a run to answer the progress query. */
+export const PROGRESS_QUERY_TIMEOUT_MS = 5_000;
+
+/**
+ * Whether a progress query failed because the run has no workflow task yet:
+ * a workflow retry's next attempt waits out its backoff first. With a
+ * deadline the server answers `9 FAILED_PRECONDITION: Workflow task is not
+ * scheduled yet.`; without one the query blocked for the whole backoff
+ * (PR #67 review: 18.7 s of a 20 s backoff). The client wraps the gRPC error
+ * as the cause of a ServiceError, so this walks the cause chain.
+ */
+export function isAttemptPending(err: unknown): boolean {
+  let e: unknown = err;
+  for (let depth = 0; e instanceof Error && depth < 5; depth++, e = e.cause) {
+    const code = (e as { code?: unknown }).code;
+    if ((code === undefined || code === 9) && /workflow task is not scheduled yet/i.test(e.message)) return true;
+  }
+  return false;
+}
 
 /**
  * "Run now" is offered for a date with no active or completed run and no
- * finalized edition row — including when an earlier run failed and rolled back.
+ * finalized edition row — including when an earlier run failed and rolled back,
+ * and when a run that closed without completing (terminated, or failed after
+ * rendering) left only a 'draft' row: nothing is producing that draft, and a
+ * new run re-renders it from the date's stories. A published or rejected row
+ * still blocks it (PR #17 review fix).
  */
 export function canRunNow(state: ProgressState): boolean {
   if (state.kind === 'not-running') return state.editionStatus === undefined;
-  if (state.kind === 'failed') return state.editionStatus === undefined;
+  if (state.kind === 'failed') return state.editionStatus === undefined || state.editionStatus === 'draft';
   return false;
+}
+
+/**
+ * The panel's line for a run that closed without completing. Only a failed or
+ * cancelled run gets to roll its date back; a terminated or timed-out run runs
+ * no code at all, so its clustered stories (and any draft) are still there.
+ */
+export function failedRunText(state: { status: string; error: string }): string {
+  switch (state.status) {
+    case 'TERMINATED':
+    case 'TIMED_OUT':
+      return `Run ${state.status === 'TERMINATED' ? 'terminated' : 'timed out'}: ${state.error}. Nothing was rolled back; Run now picks up the date's stories again.`;
+    case 'CANCELED':
+      return `Run cancelled: ${state.error}`;
+    default:
+      return `Run failed: ${state.error}`;
+  }
 }
 
 /** Human-readable label for one drop reason, for the operator panel (not the reader-facing edition). */

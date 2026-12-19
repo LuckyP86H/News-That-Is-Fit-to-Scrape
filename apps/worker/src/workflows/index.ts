@@ -393,6 +393,18 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
     }
   }
 
+  // The circuit breaker's way out: roll the date back, then fail. Retryable
+  // only when the rollback freed the date; a refused rollback (the date is
+  // already published or rejected) would fail the same way on every retry.
+  const failInsufficient = async (why: string): Promise<never> => {
+    const { rolledBack } = await io.rollbackEdition({ editionDate });
+    throw ApplicationFailure.create({
+      type: 'InsufficientStories',
+      nonRetryable: !rolledBack,
+      message: `Edition ${editionDate}: ${why}; ${rolledBack ? 'rolled back for retry' : 'not rolled back: the date is already published or rejected'}`,
+    });
+  };
+
   let rendered: Awaited<ReturnType<typeof io.renderEdition>>;
   try {
     state.stage = 'fetching';
@@ -480,20 +492,20 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
 
     // Minimum-story publication circuit breaker: never publish or export a 0-story
     // or sleep-decimated edition. Roll back clustered rows so retry recovers cleanly.
+    // The minimum is never below one: a quiet window with nothing clustered
+    // (every candidate already used, feeds answering 304) fails visibly instead
+    // of publishing "_No stories today_" (2026-12-15/17/18).
     if (patched('edition-circuit-breaker')) {
-      const minRequired =
-        input.minStories ??
-        (storyIds.length === 0
-          ? state.missingSources.length > 0
-            ? 1
-            : 0
-          : Math.max(1, Math.min(DEFAULT_MIN_PUBLISHED_STORIES, Math.ceil(storyIds.length * MIN_SURVIVAL_RATIO))));
+      const minRequired = Math.max(
+        1,
+        input.minStories ?? Math.min(DEFAULT_MIN_PUBLISHED_STORIES, Math.ceil(storyIds.length * MIN_SURVIVAL_RATIO)),
+      );
       if (state.storiesDone < minRequired) {
-        await io.rollbackEdition({ editionDate });
-        throw ApplicationFailure.create({
-          type: 'InsufficientStories',
-          message: `Edition ${editionDate}: only ${state.storiesDone} of ${storyIds.length} stories passed (minimum ${minRequired}); rolled back for retry`,
-        });
+        await failInsufficient(
+          storyIds.length === 0
+            ? 'no stories were clustered (no unused candidate articles)'
+            : `only ${state.storiesDone} of ${storyIds.length} stories passed (minimum ${minRequired})`,
+        );
       }
     }
 
@@ -504,6 +516,11 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
       missingSources: state.missingSources,
       layout: 'v2',
     });
+    // The same gate on what was actually rendered, whatever storiesDone said:
+    // an edition about to be published must hold at least one story.
+    if (patched('edition-circuit-breaker') && rendered.storyCount === 0 && !rendered.alreadyPublished) {
+      await failInsufficient('the rendered edition has no stories');
+    }
 
     if ((input.approval ?? 'auto') === 'required') {
       state.stage = 'awaiting-approval';
@@ -524,7 +541,12 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
     }
   } catch (err) {
     if (isCancellation(err) && patched('edition-circuit-breaker')) {
-      await CancellationScope.nonCancellable(() => io.rollbackEdition({ editionDate }));
+      try {
+        await CancellationScope.nonCancellable(() => io.rollbackEdition({ editionDate }));
+      } catch {
+        // Best-effort: a failed rollback must not turn the cancellation into a
+        // failure, which the schedule's workflow retry would run again.
+      }
     }
     throw err;
   }

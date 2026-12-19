@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SITE_ASSETS, SOURCES, siteStaticFiles } from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
-import { CancelledFailure, WorkflowFailedError } from '@temporalio/client';
+import { ActivityFailure, ApplicationFailure, CancelledFailure, WorkflowFailedError } from '@temporalio/client';
 import { TestWorkflowEnvironment } from '@temporalio/testing';
 import { Worker } from '@temporalio/worker';
 import { MockLanguageModelV4 } from 'ai/test';
@@ -516,6 +516,231 @@ describe('dailyEditionWorkflow', () => {
     const recovered = await runEdition(deps, 'edition-workflow-test-j-2');
     expect(recovered.stage).toBe('published');
     expect(recovered.storyCount).toBe(3);
+  });
+
+  test('(l) circuit breaker: nothing clustered while every feed answers 304 fails visibly and never publishes or exports (2026-12-15/17/18: "_No stories today_" on the live index)', async () => {
+    // A quiet window: every source is reachable (no missing source) but has
+    // nothing new, and nothing unused is left to cluster. The breaker's old
+    // minimum was 0 here, so the run rendered, published and exported an
+    // empty edition.
+    const overrides: Record<string, () => Response> = {};
+    for (const s of SOURCES) {
+      if (s.kind !== 'hackernews') overrides[s.feedUrl] = () => new Response(null, { status: 304 });
+    }
+    overrides['https://hacker-news.firebaseio.com/v0/topstories.json'] = () => Response.json([]);
+    const recorder = recordingExportUploader();
+    const deps = testDeps({ fetch: fixtureFetch(overrides), exportUploader: recorder });
+
+    const failure = await runEdition(deps, 'edition-workflow-test-l').catch((err: unknown) => err);
+
+    expect(failure).toBeInstanceOf(WorkflowFailedError);
+    const cause = (failure as WorkflowFailedError).cause;
+    expect(cause).toBeInstanceOf(ApplicationFailure);
+    expect(cause).toMatchObject({ type: 'InsufficientStories', nonRetryable: false });
+    expect(cause?.message).toMatch(/no stories were clustered/);
+    expect(deps.db.select().from(schema.editions).all()).toEqual([]);
+    expect(recorder.puts).toEqual([]);
+    expect(existsSync(join(deps.dataDir, 'editions', '2026-11-22.md'))).toBe(false);
+    expect(existsSync(join(deps.dataDir, 'published', '2026-11-22.md'))).toBe(false);
+  });
+
+  test('(m) circuit breaker: the workflow retry recovers a rolled-back day on the same workflow ID with fresh story IDs', async () => {
+    // The schedule's action retries a failed run (2 minutes, 2 attempts). The
+    // first attempt fails every check and rolls back; the second must find the
+    // freed articles, cluster them into new stories (new `story-<id>` child
+    // IDs) and publish. The backoff here is 1 second: after the earlier tests
+    // in this file the time-skipping server did not skip a 2-minute backoff
+    // within the test timeout, and the interval is not what this gates.
+    const overrides: Record<string, () => Response> = {};
+    for (const s of SOURCES) if (s.id !== 'verge-ai') overrides[s.feedUrl] = notFound;
+    let failChecks = true;
+    const good = mockModel(GOOD_SUMMARY);
+    const checkOk = mockModel(CHECK_OK);
+    const checkFail = mockModel(CHECK_FAIL);
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) => {
+        const prompt = JSON.stringify(options.prompt);
+        if (prompt.includes('fact-checker')) return (failChecks ? checkFail : checkOk).doStream(options);
+        return good.doStream(options);
+      },
+    });
+    const deps = testDeps({ fetch: fixtureFetch(overrides), model });
+    const rolledBack: number[][] = [];
+
+    const result = await withEditionWorkers(
+      deps,
+      () =>
+        env.client.workflow.execute(dailyEditionWorkflow, {
+          taskQueue: 'newsroom',
+          workflowId: 'edition-workflow-test-m',
+          args: [{ editionDate: '2026-11-22' }],
+          retry: { initialInterval: '1 second', backoffCoefficient: 2, maximumAttempts: 2 },
+        }),
+      (acts) => ({
+        ...acts,
+        rollbackEdition: async (input: { editionDate: string }) => {
+          rolledBack.push(
+            deps.db
+              .select()
+              .from(schema.stories)
+              .all()
+              .map((s) => s.id),
+          );
+          const outcome = await acts.rollbackEdition(input);
+          failChecks = false;
+          return outcome;
+        },
+      }),
+    );
+
+    expect(rolledBack).toHaveLength(1);
+    expect(result.stage).toBe('published');
+    expect(result.storyCount).toBe(3);
+    const firstIds = rolledBack[0] ?? [];
+    const stories = deps.db.select().from(schema.stories).all();
+    expect(stories).toHaveLength(3);
+    expect(stories.every((s) => s.id > Math.max(...firstIds))).toBe(true);
+  });
+
+  test('(n) circuit breaker: a refused rollback (the date was already rejected) says so and is not retried', async () => {
+    // A human rejected this date earlier; a later run for it trips the
+    // breaker. rollbackEdition keeps a rejected (or published) edition as it
+    // is, so the run must not claim it rolled back, and retrying cannot help.
+    const overrides: Record<string, () => Response> = {};
+    for (const s of SOURCES) if (s.id !== 'verge-ai') overrides[s.feedUrl] = notFound;
+    const good = mockModel(GOOD_SUMMARY);
+    const checkFail = mockModel(CHECK_FAIL);
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) =>
+        JSON.stringify(options.prompt).includes('fact-checker') ? checkFail.doStream(options) : good.doStream(options),
+    });
+    const deps = testDeps({ fetch: fixtureFetch(overrides), model });
+    deps.db
+      .insert(schema.editions)
+      .values({ date: '2026-11-22', status: 'rejected', missingSources: [], rejectionReason: 'off-topic lineup' })
+      .run();
+
+    const failure = await runEdition(deps, 'edition-workflow-test-n').catch((err: unknown) => err);
+
+    expect(failure).toBeInstanceOf(WorkflowFailedError);
+    const cause = (failure as WorkflowFailedError).cause;
+    expect(cause).toMatchObject({ type: 'InsufficientStories', nonRetryable: true });
+    expect(cause?.message).toMatch(/not rolled back/);
+    const [edition] = deps.db.select().from(schema.editions).all();
+    expect(edition).toMatchObject({ status: 'rejected', rejectionReason: 'off-topic lineup' });
+  });
+
+  test('(o) cancellation during summarizing: a rollback that keeps failing still ends the run Cancelled, not Failed (which the schedule would retry)', async () => {
+    let summarizeStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      summarizeStarted = resolve;
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let rollbackAttempts = 0;
+    const deps = testDeps();
+
+    const outcome = await withEditionWorkers(
+      deps,
+      async () => {
+        const handle = await env.client.workflow.start(dailyEditionWorkflow, {
+          taskQueue: 'newsroom',
+          workflowId: 'edition-workflow-test-o',
+          args: [{ editionDate: '2026-11-22' }],
+        });
+        await started;
+        await handle.cancel();
+        try {
+          return await handle.result().catch((err: unknown) => err);
+        } finally {
+          release();
+        }
+      },
+      (acts) => ({
+        ...acts,
+        summarizeStory: async (input: Parameters<typeof acts.summarizeStory>[0]) => {
+          summarizeStarted();
+          await released;
+          return acts.summarizeStory(input);
+        },
+        rollbackEdition: async () => {
+          rollbackAttempts++;
+          throw new Error('database is locked');
+        },
+      }),
+    );
+
+    expect(rollbackAttempts).toBe(3);
+    expect(outcome).toBeInstanceOf(WorkflowFailedError);
+    expect((outcome as WorkflowFailedError).cause).toBeInstanceOf(CancelledFailure);
+    expect((outcome as WorkflowFailedError).cause).not.toBeInstanceOf(ActivityFailure);
+  });
+
+  test('(p) cancellation during summarizing rolls the date back, and a summarize that finishes afterwards leaves no orphan rows but keeps its spend', async () => {
+    // A frozen model call (the Mac slept mid-summarize) resumes after the
+    // cancel has already rolled the date back: its story row is gone. The
+    // foreign keys must keep it from writing a summary for a deleted story,
+    // and its llm_calls row (real hosted spend) must not be lost.
+    let summarizeStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      summarizeStarted = resolve;
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let zombieDone!: () => void;
+    const zombieFinished = new Promise<void>((resolve) => {
+      zombieDone = resolve;
+    });
+    let blocked = false;
+    const deps = testDeps();
+
+    const outcome = await withEditionWorkers(
+      deps,
+      async () => {
+        const handle = await env.client.workflow.start(dailyEditionWorkflow, {
+          taskQueue: 'newsroom',
+          workflowId: 'edition-workflow-test-p',
+          args: [{ editionDate: '2026-11-22' }],
+        });
+        await started;
+        await handle.cancel();
+        const result = await handle.result().catch((err: unknown) => err);
+        // The rollback has committed; now the frozen call wakes up and finishes.
+        expect(deps.db.select().from(schema.stories).all()).toEqual([]);
+        expect(deps.db.select().from(schema.storyArticles).all()).toEqual([]);
+        release();
+        await zombieFinished;
+        return result;
+      },
+      (acts) => ({
+        ...acts,
+        summarizeStory: async (input: Parameters<typeof acts.summarizeStory>[0]) => {
+          if (blocked) return acts.summarizeStory(input);
+          blocked = true;
+          summarizeStarted();
+          await released;
+          try {
+            return await acts.summarizeStory(input);
+          } finally {
+            zombieDone();
+          }
+        },
+      }),
+    );
+
+    expect((outcome as WorkflowFailedError).cause).toBeInstanceOf(CancelledFailure);
+    expect(deps.db.select().from(schema.editions).all()).toEqual([]);
+    expect(deps.db.select().from(schema.summaries).all()).toEqual([]);
+    const calls = deps.db.select().from(schema.llmCalls).all();
+    const summarizeCalls = calls.filter((c) => c.purpose === 'summarize');
+    expect(summarizeCalls).toHaveLength(1);
+    expect(summarizeCalls[0]?.storyId).toBeNull();
   });
 
   test('(k) sustainable wake gate & reserve-pool sufficiency: waits out clamshell DarkWake and skips 0-body twitter links', async () => {

@@ -11,6 +11,7 @@ import {
   type DeepDiveProgress,
   deepDiveQuery,
   type EditionDate,
+  type EditionProgress,
   editionDateForInstant,
   editionWorkflowId,
   NEWSROOM_TASK_QUEUE,
@@ -31,8 +32,10 @@ import { loadClientConnectConfig } from '@temporalio/envconfig';
 import { getEditionRow } from './editions';
 import {
   type EditionRunSource,
+  isAttemptPending,
   normalizeDailyEditionResult,
   normalizeEditionProgress,
+  PROGRESS_QUERY_TIMEOUT_MS,
   type ProgressState,
 } from './progress';
 
@@ -92,7 +95,8 @@ function scheduledStartOf(searchAttributes: Record<string, unknown>): Date | und
 /**
  * Finds the workflow run that owns one edition date, across both ID spaces
  * (PR #17 review fix). Manual runs (console "Run now", the CLI) carry the
- * `edition-<date>` ID and win when present. Schedule-started runs carry
+ * `edition-<date>` ID and win when present, unless they are closed while a
+ * scheduled run for the date is still running. Schedule-started runs carry
  * server-generated schedule-prefixed IDs, so they are found through the
  * visibility index instead: every run the daily schedule started carries
  * `TemporalScheduledById = 'daily-edition'`, and the one whose
@@ -106,9 +110,11 @@ function scheduledStartOf(searchAttributes: Record<string, unknown>): Date | und
 async function findEditionRun(client: Client, editionDate: EditionDate): Promise<EditionRun | undefined> {
   const manualId = editionWorkflowId(editionDate);
   const manual = client.workflow.getHandle(manualId);
+  let manualRun: EditionRun | undefined;
   try {
-    await manual.describe();
-    return { handle: manual, source: 'manual', workflowId: manualId };
+    const { status } = await manual.describe();
+    manualRun = { handle: manual, source: 'manual', workflowId: manualId };
+    if (status.name === 'RUNNING') return manualRun;
   } catch (err) {
     if (!(err instanceof WorkflowNotFoundError)) throw err;
   }
@@ -131,8 +137,14 @@ async function findEditionRun(client: Client, editionDate: EditionDate): Promise
       best = candidate;
     }
   }
-  if (!best) return undefined;
-  return { handle: client.workflow.getHandle(best.workflowId), source: 'scheduled', workflowId: best.workflowId };
+  // A closed manual run still wins over a closed scheduled one, but never over
+  // a RUNNING scheduled run: a failed "Run now" must not hide the run that is
+  // producing the date, or the panel would offer a second, concurrent run
+  // (and the circuit breaker's rollback is per date).
+  if (best && (best.running || !manualRun)) {
+    return { handle: client.workflow.getHandle(best.workflowId), source: 'scheduled', workflowId: best.workflowId };
+  }
+  return manualRun;
 }
 
 /**
@@ -140,6 +152,31 @@ async function findEditionRun(client: Client, editionDate: EditionDate): Promise
  * workflow runs (manual or schedule-started); its result once finished;
  * otherwise the SQLite edition status (or nothing, if that date has no edition yet).
  */
+/**
+ * The progress of a RUNNING run, without ever blocking the page: the query
+ * gets a deadline, and a workflow retry's pending attempt (RUNNING, but no
+ * workflow task until its backoff ends) reads as 'retrying', not as an
+ * unreachable Temporal (PR #67 review).
+ */
+export async function runningProgress(
+  client: Pick<Client, 'withDeadline'>,
+  run: { handle: { query(def: typeof progressQuery): Promise<EditionProgress> }; source: EditionRunSource },
+  description: { executionTime?: Date },
+  now = Date.now(),
+): Promise<ProgressState> {
+  const startsAt = description.executionTime;
+  if (startsAt && startsAt.getTime() > now) {
+    return { kind: 'retrying', source: run.source, startsAt: startsAt.toISOString() };
+  }
+  try {
+    const progress = await client.withDeadline(now + PROGRESS_QUERY_TIMEOUT_MS, () => run.handle.query(progressQuery));
+    return { kind: 'running', progress: normalizeEditionProgress(progress), source: run.source };
+  } catch (err) {
+    if (isAttemptPending(err)) return { kind: 'retrying', source: run.source };
+    throw err;
+  }
+}
+
 export async function getProgress(date: string): Promise<ProgressState> {
   let editionDate: EditionDate;
   try {
@@ -165,10 +202,7 @@ export async function getProgress(date: string): Promise<ProgressState> {
   }
   try {
     const description = await run.handle.describe();
-    if (description.status.name === 'RUNNING') {
-      const progress = normalizeEditionProgress(await run.handle.query(progressQuery));
-      return { kind: 'running', progress, source: run.source };
-    }
+    if (description.status.name === 'RUNNING') return await runningProgress(client, run, description);
     if (description.status.name === 'COMPLETED') {
       const result = normalizeDailyEditionResult((await run.handle.result()) as DailyEditionResult);
       return { kind: 'finished', result, source: run.source };
@@ -176,12 +210,15 @@ export async function getProgress(date: string): Promise<ProgressState> {
     const row = getEditionRow(date);
     let failureMessage = `Workflow ${description.status.name.toLowerCase()}`;
     try {
-      await run.handle.result();
+      // The run describe() just saw, not the latest one: an unpinned handle
+      // follows the chain, and would wait out a run started since.
+      await client.workflow.getHandle(run.workflowId, description.runId, { followRuns: false }).result();
     } catch (inner) {
       failureMessage = errorMessage(inner);
     }
     return {
       kind: 'failed',
+      status: description.status.name,
       error: failureMessage,
       source: run.source,
       ...(row?.status ? { editionStatus: row.status } : {}),
@@ -213,6 +250,7 @@ export async function startEdition(date: string): Promise<ActionOutcome> {
     const editionDate = parseEditionDate(date);
     const client = await temporalClient();
     const existing = await findEditionRun(client, editionDate);
+    let closedRun = false;
     if (existing) {
       const statusName = (await existing.handle.describe()).status.name;
       if (statusName === 'RUNNING' || statusName === 'COMPLETED') {
@@ -221,9 +259,12 @@ export async function startEdition(date: string): Promise<ActionOutcome> {
           message: `Edition ${date} already has a ${existing.source} run (${existing.workflowId}, ${statusName.toLowerCase()}); "Run now" is only for a date with no active or completed run.`,
         };
       }
+      closedRun = true;
     }
     const row = getEditionRow(date);
-    if (row) {
+    // A draft left by a run that closed without completing is not being
+    // produced by anything: re-running re-renders it (see canRunNow).
+    if (row && !(row.status === 'draft' && closedRun)) {
       return {
         ok: false,
         message: `Edition ${date} already exists with stored status "${row.status}"; "Run now" is only for a date with no stored edition.`,

@@ -4,7 +4,7 @@
 // into worker internals. This module must stay free of Node APIs and I/O: workflow
 // code imports it too, inside Temporal's deterministic sandbox.
 import { defineQuery, defineSignal, defineUpdate } from '@temporalio/workflow';
-import type { EditionStage } from './edition.ts';
+import { type EditionStage, parseEditionDate } from './edition.ts';
 import { type EpisodeOutcome, PODCAST_LANGUAGES, type PodcastLanguage } from './episode.ts';
 import type { DroppedVocabulary } from './vocabulary.ts';
 
@@ -310,6 +310,14 @@ export const APPROVAL_MODES: readonly ApprovalMode[] = ['required', 'auto'];
  * unaffected.
  */
 export function validateDailyEditionInput(input: DailyEditionInput): void {
+  // The date names files the edition writes and the circuit breaker's rollback
+  // deletes (.data/editions/<date>.md|json|xml): only a real YYYY-MM-DD passes.
+  if (input.editionDate !== undefined) {
+    if (typeof input.editionDate !== 'string') {
+      throw new Error(`Invalid edition date "${String(input.editionDate)}", expected YYYY-MM-DD`);
+    }
+    parseEditionDate(input.editionDate);
+  }
   if (input.approval !== undefined && !APPROVAL_MODES.includes(input.approval)) {
     throw new Error(`Invalid approval mode "${input.approval}" (expected 'required' or 'auto')`);
   }

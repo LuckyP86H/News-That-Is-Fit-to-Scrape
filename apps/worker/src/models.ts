@@ -8,6 +8,7 @@ import { HOSTED_MODEL_TIMEOUT_MS } from '@newsroom/core';
 import { type Db, schema } from '@newsroom/core/db';
 import { Context } from '@temporalio/activity';
 import { type LanguageModel, Output, streamText } from 'ai';
+import { sql } from 'drizzle-orm';
 import { ollama } from 'ollama-ai-provider-v2';
 import type { z } from 'zod';
 
@@ -191,7 +192,14 @@ export async function generateStructured<S extends z.ZodType>(options: {
       release?.();
       db.insert(schema.llmCalls)
         .values({
-          storyId,
+          // The story may be gone: the edition's circuit breaker rolls its
+          // stories back while a frozen call can still finish afterwards. The
+          // call is then kept unattached (storyId null) instead of failing the
+          // foreign key and losing a paid call's record.
+          storyId:
+            storyId === null
+              ? null
+              : sql`(select ${schema.stories.id} from ${schema.stories} where ${schema.stories.id} = ${storyId})`,
           purpose,
           model: choice.name,
           inputTokens: usage.inputTokens ?? null,

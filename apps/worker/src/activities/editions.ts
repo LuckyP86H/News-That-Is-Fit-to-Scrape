@@ -2,6 +2,7 @@ import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   BRAND,
+  parseEditionDate,
   renderEditionMarkdown,
   renderEditionMarkdownV2,
   resolveEditionDate as resolveEditionDatePure,
@@ -193,6 +194,15 @@ export function editionActivities(deps: ActivityDeps) {
     }: {
       editionDate: string;
     }): Promise<{ rolledBack: boolean; freedStories: number }> {
+      // The date names files this deletes: refuse anything but YYYY-MM-DD, as exportEdition does.
+      try {
+        parseEditionDate(editionDate);
+      } catch {
+        throw ApplicationFailure.nonRetryable(
+          `Edition date ${editionDate} is not a YYYY-MM-DD date; refusing to roll back`,
+          'InvalidEditionDate',
+        );
+      }
       const outcome = db.transaction((tx) => {
         const current = tx.select().from(schema.editions).where(eq(schema.editions.date, editionDate)).get();
         if (current?.status === 'published' || current?.status === 'rejected') {
