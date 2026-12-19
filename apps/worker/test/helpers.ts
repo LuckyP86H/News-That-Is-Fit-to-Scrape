@@ -209,6 +209,7 @@ export function testDeps(overrides: Partial<ActivityDeps> = {}): ActivityDeps {
     // never touch real DNS (PR #31 review, S4). A public documentation-free
     // address, so fixture hosts pass the check.
     lookupHost: async () => ['93.184.215.14'],
+    checkWake: async () => ({ sustainable: true, reason: 'awake' }),
     ...overrides,
   };
 }

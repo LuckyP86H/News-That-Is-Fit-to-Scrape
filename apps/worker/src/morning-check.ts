@@ -18,6 +18,7 @@ import { loadClientConnectConfig } from '@temporalio/envconfig';
 import { loadNewsroomConfig } from './config.ts';
 import { errorMessage, temporalRunLookup } from './edition-runs.ts';
 import { checkMorning, type MorningLook, type MorningNotification, notifyMac } from './morning.ts';
+import { liveScheduleDrift, scheduleDriftWarning } from './schedule.ts';
 
 const EDITION_TIME_ZONE = process.env.NEWSROOM_TIME_ZONE ?? 'America/Toronto';
 const USAGE = 'Usage: morning:check [--date YYYY-MM-DD] [--min-stories N] [--wait-minutes N] [--dry-run]';
@@ -116,6 +117,25 @@ try {
     },
     { minStories, waitMinutes, graceMinutes: GRACE_MINUTES, pollSeconds: POLL_SECONDS },
   );
+  // A deploy that skipped `pnpm schedule:upsert` leaves the old schedule running
+  // (recurring: PR #63, PR #67's retry policy): say so every morning until fixed.
+  if (connection) {
+    try {
+      const config = loadClientConnectConfig();
+      const client = new Client({ connection, namespace: config.namespace ?? 'default' });
+      const drift = await liveScheduleDrift(client.schedule);
+      if (drift.length > 0) {
+        console.log(`${stamp()} ${scheduleDriftWarning(drift)}`);
+        await notify({
+          title: 'Cicada',
+          subtitle: `Morning check, ${date}`,
+          message: `The live schedule differs from the code (${drift.map((d) => d.split(':')[0]).join(', ')}). Run pnpm schedule:upsert.`,
+        });
+      }
+    } catch (err) {
+      console.error(`${stamp()} could not compare the live schedules with the code: ${errorMessage(err)}`);
+    }
+  }
 } catch (err) {
   // A check that cannot run must not stay silent: that would read as a good morning.
   const message = `The morning check could not run: ${errorMessage(err)} (database ${DEFAULT_DB_PATH}).`;

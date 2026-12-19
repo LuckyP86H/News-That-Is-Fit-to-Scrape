@@ -15,7 +15,9 @@ function seedStory(deps: ReturnType<typeof testDeps>): number {
       sourceId: 'verge-ai',
       canonicalUrl: 'https://a.test/nvidia',
       title: 'Nvidia reports record revenue',
-      excerpt: 'Nvidia said quarterly revenue reached a record on AI chip demand.',
+      // Past the reserve pool's 150-character minimum body, so the writer gets the full brief.
+      excerpt:
+        'Nvidia said quarterly revenue reached a record on AI chip demand. The figures were given in its quarterly report, with a breakdown by product line and by region.',
       firstSeenAt: NOW.toISOString(),
     })
     .returning({ id: schema.articles.id })
@@ -547,6 +549,24 @@ test('the rewrite prompt tells the writer not to echo checker speculation as neg
   expect(prompt).toContain('do not add negative claims or speculation from the checker notes');
 });
 
+test('the rewrite is deletion-first and treats checker notes as no source (2026-12-14 stories 306 and 311)', () => {
+  const prompt = buildPrompt([{ title: 'T', excerpt: 'E', source: 'S' }], 'audience', '- some problem');
+  expect(prompt).toContain('delete the claim, or replace it with wording the sources above state');
+  expect(prompt).toContain('They are not a source and may themselves be wrong');
+  expect(prompt).toContain('never copy a date, number, name, attribution or cause from them');
+  // The checker is asked for the sources' own words, so verdictFromCheck can verify them.
+  expect(
+    buildCheckPrompt([{ title: 'T', excerpt: 'E', source: 'S' }], {
+      headlineEn: 'H',
+      summaryEn: 'S',
+      whyEn: '',
+      headlineZh: '标题',
+      summaryZh: '摘要',
+      whyZh: '',
+    }),
+  ).toContain('copied exactly in their own language (never a paraphrase or a translation)');
+});
+
 describe('checkVocabulary', () => {
   const summaryWith = (vocabulary: { term: string; definitionEn: string; glossZh: string }[]) =>
     mockModel(JSON.stringify({ ...JSON.parse(GOOD_SUMMARY), vocabulary }));
@@ -772,6 +792,32 @@ describe('checkVocabulary', () => {
   });
 });
 
+test('(2026-12-16 Layer F) a thin last-resort story gets the title-only brief: one sentence, no analysis, no cards', async () => {
+  const eager = { ...JSON.parse(GOOD_SUMMARY), whyEn: 'It matters.', whyZh: '很重要。', importance: 5 };
+  const prompts: string[] = [];
+  const writer = mockModel(JSON.stringify(eager));
+  const model = new MockLanguageModelV4({
+    modelId: 'mock-model',
+    doStream: async (options) => {
+      prompts.push(JSON.stringify(options.prompt));
+      return writer.doStream(options);
+    },
+  });
+  const deps = testDeps({ model });
+  const acts = createActivities(deps);
+  await acts.listSources();
+  const storyId = seedStory(deps);
+  // A qbitai-style tagline (synthetic) left after the page fetch failed: 8 Han characters.
+  deps.db.update(schema.articles).set({ excerpt: '专为本地部署而生' }).run();
+
+  await new MockActivityEnvironment().run(acts.summarizeStory, { storyId });
+
+  expect(prompts[0]).toContain('These sources give only a title and a line of text.');
+  expect(deps.db.select().from(schema.summaries).all()).toMatchObject([
+    { whyEn: '', whyZh: '', importance: 2, vocabulary: [] },
+  ]);
+});
+
 test('a title-only story keeps no analysis and no cards, whatever the writer returns', async () => {
   const eager = { ...JSON.parse(GOOD_SUMMARY), whyEn: 'It matters.', whyZh: '很重要。', importance: 5 };
   const deps = testDeps({ model: mockModel(JSON.stringify(eager)) });
@@ -785,4 +831,50 @@ test('a title-only story keeps no analysis and no cards, whatever the writer ret
   expect(deps.db.select().from(schema.summaries).all()).toMatchObject([
     { whyEn: '', whyZh: '', importance: 2, vocabulary: [] },
   ]);
+});
+
+test('a checker attribution the sources do not contain never reaches the rewrite prompt (2026-12-14 story-306)', async () => {
+  // GOOD_SUMMARY's claim, checked against the seeded excerpt; the checker "explains" with a component
+  // the excerpt never names, assembled into an attribution (made-up stand-in for the PDD poison).
+  const poisonedCheck = mockModel(
+    JSON.stringify({
+      problems: [
+        {
+          claim: 'record quarterly revenue driven by demand for AI chips',
+          sourceSays: 'The source credits the record to the HexaLink interconnect, not chip demand',
+          mismatch: 'credits the record to the wrong driver',
+          kind: 'wrong-actor',
+          isError: true,
+        },
+      ],
+    }),
+  );
+  const writerPrompts: string[] = [];
+  const summary = mockModel(GOOD_SUMMARY);
+  const model = new MockLanguageModelV4({
+    modelId: 'mock-model',
+    doStream: async (options) => {
+      const prompt = JSON.stringify(options.prompt);
+      if (prompt.includes('fact-checker')) return poisonedCheck.doStream(options);
+      writerPrompts.push(prompt);
+      return summary.doStream(options);
+    },
+  });
+  const deps = testDeps({ model });
+  const acts = createActivities(deps);
+  await acts.listSources();
+  const storyId = seedStory(deps);
+  const env = new MockActivityEnvironment();
+  await env.run(acts.summarizeStory, { storyId });
+
+  const verdict = await env.run(acts.checkSummary, { storyId });
+  expect(verdict.ok).toBe(false);
+  expect(verdict.problems.join('\n')).not.toContain('HexaLink');
+  expect(verdict.withheld).toEqual([expect.stringContaining('HexaLink')]);
+
+  // The workflow's rewrite feedback is exactly the problems list.
+  await env.run(acts.summarizeStory, { storyId, feedback: verdict.problems.map((p) => `- ${p}`).join('\n') });
+  expect(writerPrompts).toHaveLength(2);
+  expect(writerPrompts[1]).toContain('record quarterly revenue driven by demand for AI chips');
+  expect(writerPrompts[1]).not.toContain('HexaLink');
 });

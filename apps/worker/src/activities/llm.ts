@@ -2,14 +2,17 @@ import { readFileSync } from 'node:fs';
 import {
   type AiRelevanceVerdict,
   type DroppedVocabulary,
+  effectiveExcerptChars,
   isSameCard,
   MAX_VOCABULARY_CARDS,
+  MIN_EFFECTIVE_EXCERPT_CHARS,
   PROMPT_VERSION,
   parseAiRelevance,
   StorySummary,
   type SummaryCheck,
   SummaryCheckAnswer,
   sourceMaterialProblems,
+  summaryEntityProblems,
   summaryFormatProblems,
   summaryNumberContexts,
   summaryNumberProblems,
@@ -23,7 +26,7 @@ import { schema } from '@newsroom/core/db';
 import { Context } from '@temporalio/activity';
 import { streamText } from 'ai';
 import { and, asc, eq, sql } from 'drizzle-orm';
-import { generateStructured } from '../models.ts';
+import { acquireLocalModel, generateStructured } from '../models.ts';
 import { type ActivityDeps, chainFor } from './deps.ts';
 
 export interface SummarizeResult {
@@ -40,6 +43,13 @@ function formatSources(articles: ArticleExcerpt[]): string {
 }
 
 const isTitleOnly = (articles: ArticleExcerpt[]): boolean => articles.every((a) => a.excerpt.trim() === '');
+/**
+ * Below the reserve pool's minimum body (proposal 2.1) a story is only a last resort for the
+ * edition, and a line of text supports a restatement and nothing more — a qbitai tagline whose
+ * page fetch failed, a one-sentence feed description. Such stories get the title-only treatment.
+ */
+const isThinSource = (articles: ArticleExcerpt[]): boolean =>
+  effectiveExcerptChars(articles.map((a) => a.excerpt).join('\n')) < MIN_EFFECTIVE_EXCERPT_CHARS;
 
 /**
  * A title supports a one-line restatement and nothing else. The prompt says so;
@@ -52,8 +62,22 @@ function limitToTitle(summary: StorySummary): StorySummary {
 
 const AUDIENCE_PATH = new URL('../../../../content/editorial/audience.md', import.meta.url);
 
+export interface PreviousDraftFields {
+  headlineEn: string;
+  summaryEn: string;
+  whyEn: string;
+  headlineZh: string;
+  summaryZh: string;
+  whyZh: string;
+}
+
 /** The summary writer's brief (prompt v4). Exported for the offline evaluation. */
-export function buildPrompt(articles: ArticleExcerpt[], audience: string, feedback?: string): string {
+export function buildPrompt(
+  articles: ArticleExcerpt[],
+  audience: string,
+  feedback?: string,
+  previousDraft?: PreviousDraftFields,
+): string {
   const titleOnly = isTitleOnly(articles);
   const parts = [
     'You are the editor of a short daily AI news digest, published in English and in Simplified Chinese.',
@@ -83,12 +107,33 @@ export function buildPrompt(articles: ArticleExcerpt[], audience: string, feedba
       '',
       'These sources are titles only. Write the summary as one plain sentence stating what the title says, in both languages, adding nothing about who made it, whether it is open source, or what happened beyond the title. Leave both why fields empty, give no vocabulary cards, and set importance to at most 2.',
     );
+  } else if (isThinSource(articles)) {
+    parts.push(
+      '',
+      'These sources give only a title and a line of text. Write the summary as one plain sentence stating what the title and that line say, in both languages, adding nothing about who made it, whether it is open source, or what happened beyond them. Leave both why fields empty, give no vocabulary cards, and set importance to at most 2.',
+    );
   }
   parts.push('', formatSources(articles));
   if (feedback) {
+    if (previousDraft) {
+      parts.push(
+        '',
+        'Previous draft:',
+        `Headline (EN): ${previousDraft.headlineEn}`,
+        `Summary (EN): ${previousDraft.summaryEn}`,
+        `Why (EN): ${previousDraft.whyEn || '(none)'}`,
+        `Headline (ZH): ${previousDraft.headlineZh}`,
+        `Summary (ZH): ${previousDraft.summaryZh}`,
+        `Why (ZH): ${previousDraft.whyZh || '(none)'}`,
+      );
+    }
+    // Deletion-first (proposal 2.4.1): on 2026-12-14 the writer copied a checker's
+    // invented attribution (story-306) and an invented year (story-311) into its
+    // rewrite, and the next check killed the story for them.
     parts.push(
       '',
-      'A fact-check of your previous version found these problems. Write a corrected version that fixes every one, still using only facts stated in the sources (do not add negative claims or speculation from the checker notes):',
+      'A fact-check of your previous version flagged the claims below. Fix each one by editing only the flagged words: delete the claim, or replace it with wording the sources above state. Keep every unflagged sentence and field unchanged.',
+      'The notes after each claim say what may be wrong. They are not a source and may themselves be wrong: never copy a date, number, name, attribution or cause from them unless the sources above state it, and do not add negative claims or speculation from the checker notes. When in doubt, delete the detail.',
       feedback,
     );
   }
@@ -135,7 +180,7 @@ export function buildCheckPrompt(
     '',
     'Answer with a problems list. List only real errors; do not list claims you checked and found supported, and do not think aloud in the list. For each error give:',
     '- claim: the wrong words copied exactly from the summary (a problem that does not quote the summary is ignored);',
-    '- sourceSays: what the sources say instead, or "not stated in the sources";',
+    '- sourceSays: the words of the sources that show the error, copied exactly in their own language (never a paraphrase or a translation), or "not stated in the sources";',
     '- mismatch: in a few words, how the claim differs from what the sources say. If you find no difference, write "none": the claim is supported, so leave it out or mark it false;',
     '- kind: not-stated, contradicts, overstated (more certainty than the source), wrong-actor, or languages-differ;',
     '- isError: true only when mismatch names a real difference.',
@@ -269,7 +314,22 @@ export function llmActivities(deps: ActivityDeps) {
       promptVersion?: string;
       feedback?: string;
     }): Promise<SummarizeResult> {
-      if (feedback) deleteSummary(storyId, promptVersion);
+      let previousDraft: PreviousDraftFields | undefined;
+      if (feedback) {
+        previousDraft = db
+          .select({
+            headlineEn: schema.summaries.headlineEn,
+            summaryEn: schema.summaries.summaryEn,
+            whyEn: schema.summaries.whyEn,
+            headlineZh: schema.summaries.headlineZh,
+            summaryZh: schema.summaries.summaryZh,
+            whyZh: schema.summaries.whyZh,
+          })
+          .from(schema.summaries)
+          .where(and(eq(schema.summaries.storyId, storyId), eq(schema.summaries.promptVersion, promptVersion)))
+          .get();
+        deleteSummary(storyId, promptVersion);
+      }
       const done = db
         .select({ storyId: schema.summaries.storyId })
         .from(schema.summaries)
@@ -279,34 +339,38 @@ export function llmActivities(deps: ActivityDeps) {
 
       const articles = articlesForStory(storyId);
       const audience = readFileSync(AUDIENCE_PATH, 'utf8');
-      const draft = async (notes?: string, purpose = 'summarize') => {
+      const draft = async (notes?: string, purpose = 'summarize', prior?: PreviousDraftFields) => {
         const { object, modelName } = await generateStructured({
           db,
           chain: chainFor(deps, 'writer'),
           schema: StorySummary,
-          prompt: buildPrompt(articles, audience, notes),
+          prompt: buildPrompt(articles, audience, notes, prior),
           purpose,
           storyId,
         });
-        const limited = isTitleOnly(articles) ? limitToTitle(object) : object;
+        const limited = isThinSource(articles) ? limitToTitle(object) : object;
         return {
           summary: withNamesRestored({ ...limited, vocabulary: limited.vocabulary.slice(0, MAX_VOCABULARY_CARDS) }),
           modelName,
         };
       };
-      let { summary, modelName } = await draft(feedback);
-      // Repair deterministic format and number faults inside summarizeStory so
+      let { summary, modelName } = await draft(feedback, 'summarize', previousDraft);
+      // Repair deterministic format, number, and entity faults inside summarizeStory so
       // they do not consume storyWorkflow's single rewrite before the model
       // check runs. Each repair draft is re-checked; at most two attempts, then
       // the draft is stored as-is and checkSummary surfaces whatever remains.
       for (let attempt = 0; attempt < 2; attempt++) {
-        const deterministicProblems = [...summaryFormatProblems(summary), ...summaryNumberProblems(summary, articles)];
+        const deterministicProblems = [
+          ...summaryFormatProblems(summary),
+          ...summaryNumberProblems(summary, articles),
+          ...summaryEntityProblems(summary, articles),
+        ];
         if (deterministicProblems.length === 0) break;
         const repairFeedback = [
           ...deterministicProblems.map((p) => `- ${p}`),
           ...(feedback ? ['', 'Keep these fixes from the earlier check too:', feedback] : []),
         ].join('\n');
-        ({ summary, modelName } = await draft(repairFeedback, 'summarize-repair'));
+        ({ summary, modelName } = await draft(repairFeedback, 'summarize-repair', summary));
       }
       db.insert(schema.summaries)
         .values({ storyId, promptVersion, model: modelName, ...summary })
@@ -335,7 +399,6 @@ export function llmActivities(deps: ActivityDeps) {
       const article = db.select().from(schema.articles).where(eq(schema.articles.id, articleId)).get();
       if (!article) return { articleId, verdict: 'no', isAi: false };
       const ctx = Context.current();
-      const started = Date.now();
       let ok = false;
       let usage: { inputTokens?: number; outputTokens?: number } = {};
       // The local model can take longer than the heartbeat timeout to load, and
@@ -344,6 +407,16 @@ export function llmActivities(deps: ActivityDeps) {
       // 2026-11-29: 29 calls in a row, 17 minutes).
       let partials = 0;
       const beat = setInterval(() => ctx.heartbeat({ partials }), 5_000);
+      // The relevance check always runs on the local model, so it waits its turn
+      // with every other local call (heartbeating meanwhile).
+      let release: () => void;
+      try {
+        release = await acquireLocalModel(ctx.cancellationSignal);
+      } catch (err) {
+        clearInterval(beat);
+        throw err;
+      }
+      const started = Date.now();
       try {
         const result = streamText({
           model: deps.model,
@@ -377,6 +450,7 @@ export function llmActivities(deps: ActivityDeps) {
         return { articleId, verdict, isAi };
       } finally {
         clearInterval(beat);
+        release();
         db.insert(schema.llmCalls)
           .values({
             storyId: null,
@@ -446,12 +520,16 @@ export function llmActivities(deps: ActivityDeps) {
       // workflow rewrite receives every finding at once instead of spending its
       // only retry before the model checker has seen the summary.
       const formatProblems = summaryFormatProblems(summary);
-      const numberProblems = summaryNumberProblems(summary, articles);
+      const deterministicContentProblems = [
+        ...summaryNumberProblems(summary, articles),
+        ...summaryEntityProblems(summary, articles),
+      ];
       const metaProblems = sourceMaterialProblems(summary);
       if (formatProblems.length > 0 || metaProblems.length > 0) {
-        return { ok: false, problems: [...formatProblems, ...metaProblems, ...numberProblems] };
+        return { ok: false, problems: [...formatProblems, ...metaProblems, ...deterministicContentProblems] };
       }
 
+      const allSourceText = articles.flatMap((a) => [a.title, a.excerpt]).join('\n');
       let verdict: ReturnType<typeof verdictFromCheck>;
       try {
         const { object } = await generateStructured({
@@ -463,20 +541,22 @@ export function llmActivities(deps: ActivityDeps) {
           storyId,
           temperature: 0,
         });
-        verdict = verdictFromCheck(object, Object.values(summary).join('\n'));
+        verdict = verdictFromCheck(object, Object.values(summary).join('\n'), allSourceText);
       } catch (error) {
         // A checker outage must not turn a free deterministic fail into
-        // activity retries; with no number faults there is nothing to
+        // activity retries; with no deterministic faults there is nothing to
         // return, so the failure still propagates.
-        if (numberProblems.length === 0) throw error;
-        return { ok: false, problems: numberProblems };
+        if (deterministicContentProblems.length === 0) throw error;
+        return { ok: false, problems: deterministicContentProblems };
       }
-      if (numberProblems.length === 0) return verdict;
-      // Drop model findings that quote a figure a number problem already covers.
-      const quotedFigures = numberProblems.flatMap((p) => [...p.matchAll(/"([^"]+)"/g)].map((m) => m[1] as string));
-      const modelProblems = verdict.problems.filter((p) => !quotedFigures.some((q) => q && p.includes(q)));
-      const problems = [...numberProblems, ...modelProblems];
-      return verdict.ignored ? { ok: false, problems, ignored: verdict.ignored } : { ok: false, problems };
+      if (deterministicContentProblems.length === 0) return verdict;
+      // Drop model findings that quote a figure or token a deterministic problem already covers.
+      const quotedTokens = deterministicContentProblems.flatMap((p) =>
+        [...p.matchAll(/"([^"]+)"/g)].map((m) => m[1] as string),
+      );
+      const modelProblems = verdict.problems.filter((p) => !quotedTokens.some((q) => q && p.includes(q)));
+      const problems = [...deterministicContentProblems, ...modelProblems];
+      return { ...verdict, ok: false, problems };
     },
 
     /**

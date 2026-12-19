@@ -9,7 +9,7 @@
 // without an edition, the schedule) through a `RunLookup` the caller passes
 // in. Read-only: nothing here writes, starts or signals anything.
 import { and, asc, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
-import type { DailyEditionResult, EditionProgress, StoryDropReason } from '../contracts.ts';
+import type { DailyEditionResult, EditionProgress, StoryDropReason, WakeWait } from '../contracts.ts';
 import {
   DAILY_EDITION_SCHEDULE_ID,
   type EditionDate,
@@ -95,7 +95,10 @@ export type EditionOutcome =
   /** Rendered but never published, and no run is going any more. */
   | { kind: 'draft'; clustered: number }
   /** `progress` is absent when no worker answered: the run cannot move until one polls again. */
-  | { kind: 'running'; progress?: { stage: EditionStage; storiesDone: number; storiesTotal: number } }
+  | {
+      kind: 'running';
+      progress?: { stage: EditionStage; storiesDone: number; storiesTotal: number; wakeWait?: WakeWait };
+    }
   /**
    * The run ended without publishing. `status` is Temporal's close status; it
    * is absent when only the schedule remembers the run, its details expired.
@@ -460,7 +463,12 @@ export async function dailyStatus(options: StatusOptions): Promise<StatusReport>
       edition = progress
         ? {
             kind: 'running',
-            progress: { stage: progress.stage, storiesDone: progress.storiesDone, storiesTotal: progress.storiesTotal },
+            progress: {
+              stage: progress.stage,
+              storiesDone: progress.storiesDone,
+              storiesTotal: progress.storiesTotal,
+              ...(progress.wakeWait ? { wakeWait: progress.wakeWait } : {}),
+            },
           }
         : { kind: 'running' };
     } else if (run?.state === 'ended') {

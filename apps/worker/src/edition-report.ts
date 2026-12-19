@@ -66,7 +66,15 @@ try {
       `Edition ${editionDate} (${run.source} run ${run.workflowId})\nStatus: running (no worker answered the progress query)`,
     );
   } else {
-    console.log(formatEditionReport({ editionDate, source: run.source, workflowId: run.workflowId, data }));
+    console.log(
+      formatEditionReport({
+        editionDate,
+        source: run.source,
+        workflowId: run.workflowId,
+        data,
+        timeZone: EDITION_TIME_ZONE,
+      }),
+    );
   }
 } catch (err) {
   console.error(`edition:report: ${errorMessage(err)}`);

@@ -1,7 +1,12 @@
 // One language's podcast episode (design Section 5.1): write the script, check
 // it (one rewrite with the problems as feedback), synthesize it, export it, and
 // re-export the day's page so it gains the player. Workflow code: no I/O.
-import { type PodcastLanguage, SCHEDULED_START_TIME_ATTRIBUTE, SCRIPT_ACTIVITY_TIMEOUT_MS } from '@newsroom/core';
+import {
+  type PodcastLanguage,
+  parseApprovalTimeoutMs,
+  SCHEDULED_START_TIME_ATTRIBUTE,
+  SCRIPT_ACTIVITY_TIMEOUT_MS,
+} from '@newsroom/core';
 import {
   ActivityFailure,
   ApplicationFailure,
@@ -14,6 +19,7 @@ import {
   workflowInfo,
 } from '@temporalio/workflow';
 import type { Activities } from '../activities/index.ts';
+import { waitForSustainableWake } from './wake-gate.ts';
 
 export interface EpisodeWorkflowInput {
   /** The edition's date, or the last day of a weekly episode's week. */
@@ -25,6 +31,8 @@ export interface EpisodeWorkflowInput {
   onDemand?: boolean;
   /** Write a new script even when one is already stored (a manual regeneration). */
   fresh?: boolean;
+  /** Optional wake-check poll interval override while waiting out closed-lid DarkWake (default `5 minutes`). */
+  wakePollInterval?: string;
 }
 
 export interface EpisodeWorkflowResult {
@@ -64,6 +72,12 @@ const publishing = proxyActivities<Pick<Activities, 'exportEpisode' | 'markEpiso
   retry: { initialInterval: '10 seconds', backoffCoefficient: 2, maximumInterval: '5 minutes', maximumAttempts: 6 },
 });
 
+const wake = proxyActivities<Pick<Activities, 'checkSustainableWake'>>({
+  taskQueue: 'newsroom',
+  startToCloseTimeout: '1 minute',
+  retry: { maximumAttempts: 3 },
+});
+
 /** The innermost message of a failure chain, with its type: what the console should show. */
 function failureReason(err: unknown): string {
   let cause: unknown = err;
@@ -83,7 +97,16 @@ export async function episodeWorkflow(input: EpisodeWorkflowInput): Promise<Epis
   };
   let result: Omit<EpisodeWorkflowResult, 'pageUpdated'>;
   let pageDate = editionDate;
+  // Wall-clock bound and failed checks as "still asleep": see wake-gate.ts.
+  const waitUntilSustainableWake = async () => {
+    if (!patched('episode-sustainable-wake-gate')) return;
+    await waitForSustainableWake(() => wake.checkSustainableWake(), {
+      pollMs: parseApprovalTimeoutMs(input.wakePollInterval ?? '5 minutes'),
+      label: `Episode ${editionDate} (${language})`,
+    });
+  };
   try {
+    await waitUntilSustainableWake();
     const { scriptVersion } = await scripts.writeEpisodeScript({
       ...episode,
       ...(input.fresh ? { fresh: true } : {}),
@@ -121,6 +144,7 @@ export async function episodeWorkflow(input: EpisodeWorkflowInput): Promise<Epis
         'ScriptCheckFailed',
       );
     }
+    await waitUntilSustainableWake();
     const rendered = await audio.synthesizeEpisode(script);
     const exported = await publishing.exportEpisode(script);
     pageDate = exported.pageDate ?? editionDate;

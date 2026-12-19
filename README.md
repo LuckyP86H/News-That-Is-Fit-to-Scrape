@@ -136,7 +136,7 @@ Safe to repeat: an episode that is already made is not made again, and a failed 
 
 Model and cost settings, in the secrets file:
 
-- `NEWSROOM_LOCAL_ONLY=1` keeps language-model calls on the Mac. Add `NEWSROOM_HOSTED_PODCAST=1` to let only podcast scripts be written and checked by the hosted models. Speech always goes to its provider.
+- `NEWSROOM_LOCAL_ONLY=1` keeps language-model calls on the Mac. Add `NEWSROOM_HOSTED_PODCAST=1` to let only podcast scripts be written and checked by the hosted models, or set `NEWSROOM_HOSTED_ROLES=all` (or a comma-separated list such as `writer,checker,vocabulary,script,scriptChecker`) to enable the cross-family hosted chains per role. Speech always goes to its provider.
 - `config/podcast.json` holds list prices (Google's, as announced from 2027-01-01, which are higher than today's), so the monthly speech cap (`budget.monthlyCapUsd`, $5) counts them even on a free-tier key, which is not actually charged. Script writing is not capped; `pnpm status` ends with the month's text spend beside speech and the cap.
 
 Schedule the weekly show (Saturday 08:00 America/Toronto, recapping the week's weekday editions — English by default; override with `NEWSROOM_PODCAST_LANGUAGES=en,zh` or `none`):
@@ -177,6 +177,7 @@ pnpm --filter @newsroom/worker start-edition 2026-11-22 # or a specific date
 # The workflow ID is edition-<date>, so a second concurrent run for the same date is refused.
 # The published edition lands in .data/published/<date>.md
 pnpm kill-test                 # the crash-and-resume proof (needs the dev server, no LLM)
+pnpm resilience-test           # lid closed at the slot, then a model outage: wait, roll back, retry (dev server, no LLM)
 ```
 
 Approve an edition from the console (Step 5):
@@ -211,6 +212,22 @@ pnpm schedule:upsert
 #    weekly-episode: Saturday 08:00 America/Toronto, defaulting to English
 #    (override with NEWSROOM_PODCAST_LANGUAGES=en,zh or none). Pausing this
 #    schedule is the podcast off switch.
+#    Re-run it after every pull that changes src/schedule.ts: restarting the
+#    worker never updates a schedule on the server. The worker at startup,
+#    pnpm status and the morning check warn while the live schedules differ
+#    from the code.
+```
+
+**Keep the Mac able to run the 06:30 edition.** With the lid closed on battery nothing can keep a Mac awake: the edition waits at its wake gate (shown as "waiting for the Mac to wake" in `pnpm status`, the console and the morning check) and runs within minutes of the lid opening, or gives up at 18:30. To have it run on time:
+
+```sh
+# Wake (or power on) the Mac just before each run; Saturday covers the weekly show.
+sudo pmset repeat wakeorpoweron MTWRFS 06:28:00
+pmset -g sched                      # check it; undo with: sudo pmset repeat cancel
+# On power with an external display, a closed lid does not sleep the Mac
+# (AppleClamshellCausesSleep = No), which the wake gate accepts.
+pmset -g assertions                 # while a run works, PreventUserIdleSystemSleep is held
+pmset -g log | grep -E 'DarkWake|Wake from'   # what the Mac did overnight
 ```
 
 **Missed a morning?**

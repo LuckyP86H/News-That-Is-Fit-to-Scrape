@@ -169,6 +169,16 @@ export function publishActivities(deps: Pick<ActivityDeps, 'db' | 'exportUploade
           'EditionNotPublished',
         );
       }
+      // Gate (2026-12-15/17/18: three 0-story editions overwrote the live index
+      // with "No stories today"): an edition with nothing for a reader never
+      // reaches the web, whichever path published it. Zero uploads, like the
+      // refusals above.
+      if (readerStories(getEditionStories(db, editionDate)).length === 0) {
+        throw ApplicationFailure.nonRetryable(
+          `Edition ${editionDate} has no stories; refusing to export an empty edition`,
+          'EmptyEdition',
+        );
+      }
 
       const upload = uploader ?? deps.exportUploader ?? defaultUploader();
 

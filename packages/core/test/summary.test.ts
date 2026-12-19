@@ -1,8 +1,11 @@
 import { describe, expect, test } from 'vitest';
 import {
+  type CHECK_PROBLEM_KINDS,
+  quotesSource,
   quotesSummary,
   StorySummary,
   sourceMaterialProblems,
+  summaryEntityProblems,
   summaryFormatProblems,
   verdictFromCheck,
 } from '../src/index.ts';
@@ -204,5 +207,259 @@ describe('summaryFormatProblems (2026-12-04 story-143 "," headline)', () => {
       expect.stringContaining('English "why" (", ") is malformed'),
       expect.stringContaining('Chinese "why" ("...") is malformed'),
     ]);
+  });
+});
+
+describe('anti-poisoning checker grounding & summaryEntityProblems', () => {
+  test('verdictFromCheck ignores a hallucinated checker counter-date when the summary claim is grounded in sourceText', () => {
+    const summaryText = 'Acme plans its largest hardware cycle starting early 2027.';
+    const sourceText = 'Acme will mark its 20-year milestone with new devices coming early in the year in 2027.';
+    const verdict = verdictFromCheck(
+      {
+        problems: [
+          {
+            claim: 'starting early 2027',
+            sourceSays: 'likely 2026 based on the 20-year milestone',
+            mismatch: 'timeline should be 2026 rather than 2027',
+            kind: 'contradicts',
+            isError: true,
+          },
+        ],
+      },
+      summaryText,
+      sourceText,
+    );
+    expect(verdict.ok).toBe(true);
+    expect(verdict.problems).toEqual([]);
+    expect(verdict.ignored).toHaveLength(1);
+  });
+
+  test('verdictFromCheck sanitizes ungrounded sourceSays when the summary claim itself is ungrounded', () => {
+    const summaryText = 'Acme cut latency to 1/20 via the TurboMesh router.';
+    const sourceText = 'Acme cut production latency to 1/20 overall, while TurboMesh reduced cost by 12%.';
+    const verdict = verdictFromCheck(
+      {
+        problems: [
+          {
+            claim: 'cut latency to 1/20 via the TurboMesh router',
+            sourceSays: 'TurboMesh achieved a 75% reduction on Model-X99',
+            mismatch: 'attributes the 1/20 latency cut to TurboMesh alone',
+            kind: 'wrong-actor',
+            isError: true,
+          },
+        ],
+      },
+      summaryText,
+      sourceText,
+    );
+    expect(verdict.ok).toBe(false);
+    expect(verdict.problems[0]).toContain("(sources: the checker's account was not found in the sources");
+    expect(verdict.problems[0]).not.toContain('Model-X99');
+    expect(verdict.withheld).toEqual([expect.stringContaining('Model-X99')]);
+  });
+
+  test('summaryEntityProblems flags invented versioned model IDs and invented names on title-only stories', () => {
+    expect(
+      summaryEntityProblems(
+        {
+          headlineEn: 'NovaModel-V3.5 climbs 12 spots over NovaModel-V3 on coding index',
+          summaryEn: 'Alex Mercer said NovaModel-V3.5 beat NovaModel-V3.',
+          headlineZh: 'NovaModel-V3.5 编码指数上升 12 位',
+          summaryZh: 'NovaModel-V3.5 较 NovaModel-V3 提升 12 位。',
+        },
+        [{ title: 'New NovaModel Flash gains 12 points on coding agent index', excerpt: '' }],
+      ),
+    ).toEqual([
+      expect.stringContaining('"NovaModel-V3.5" is not named in any source'),
+      expect.stringContaining('"NovaModel-V3" is not named in any source'),
+      expect.stringContaining('"Alex Mercer" is not named in the sources'),
+    ]);
+  });
+});
+
+// Proposal 2.4.1: the checker's own account of the sources is evidence only when it can be found in
+// them. Made-up stand-ins for the 2026-12-14 self-poisoning reversals (public repo: no article text).
+describe('verdictFromCheck never feeds checker-invented facts to the writer (2026-12-14 stories 306 and 311)', () => {
+  const zhSource = [
+    '鲸析智算发布新一代推理引擎',
+    '鲸析智算发布新一代推理引擎。通过规模化与效率提升两条路径，大模型推理成本降至原来的1/20。此外，PDD架构单独可带来10%至15%的成本下降。',
+  ].join('\n');
+  const zhSummary = [
+    "Jingxi Compute's new engine cuts inference costs to 1/20",
+    'Jingxi Compute (鲸析智算) says its new engine cuts model inference costs to 1/20 through scale and efficiency gains.',
+    '鲸析智算发布新一代推理引擎',
+    '鲸析智算称，新一代推理引擎通过规模化与效率提升，将推理成本降至原来的1/20。',
+  ].join('\n');
+  const enSource = [
+    'Acme plans its biggest phone lineup for its 20th anniversary',
+    'Acme is preparing its largest number of phones in a single year, starting in early 2027. The first Acme phone shipped in 2007.',
+  ].join('\n');
+  const enSummary = 'Acme plans its largest number of phones in a single year starting early 2027.';
+  type Kind = (typeof CHECK_PROBLEM_KINDS)[number];
+  const finding = (claim: string, sourceSays: string, mismatch: string, kind: Kind = 'contradicts') => ({
+    problems: [{ claim, sourceSays, mismatch, kind, isError: true }],
+  });
+
+  test('story-306: an attribution assembled from two source sentences is withheld, the finding is kept', () => {
+    const verdict = verdictFromCheck(
+      finding(
+        'cuts model inference costs to 1/20 through scale and efficiency gains',
+        'The source attributes the 1/20 cost cut to the PDD architecture, a different technical component',
+        'credits the cut to the wrong component',
+        'wrong-actor',
+      ),
+      zhSummary,
+      zhSource,
+    );
+    expect(verdict.ok).toBe(false);
+    expect(verdict.problems).toHaveLength(1);
+    expect(verdict.problems[0]).toContain('"cuts model inference costs to 1/20 through scale and efficiency gains"');
+    expect(verdict.problems[0]).not.toContain('PDD');
+    expect(verdict.withheld).toEqual([expect.stringContaining('PDD architecture')]);
+  });
+
+  test('story-306: a checker explanation with a figure no source states is replaced by neutral words', () => {
+    const verdict = verdictFromCheck(
+      finding(
+        'cuts model inference costs to 1/20',
+        '推理成本降至原来的1/20',
+        '"to 1/20" really means 1/21 of the cost',
+      ),
+      zhSummary,
+      zhSource,
+    );
+    expect(verdict.problems).toEqual([
+      '"cuts model inference costs to 1/20": this contradicts the sources (sources: 推理成本降至原来的1/20)',
+    ]);
+  });
+
+  test('story-311: an invented year in the explanation sets aside a claim one source sentence states', () => {
+    const verdict = verdictFromCheck(
+      finding(
+        'starting early 2027',
+        'not stated in the sources',
+        'the launch is likely in 2026, twenty years after 2007',
+      ),
+      enSummary,
+      enSource,
+    );
+    expect(verdict).toMatchObject({ ok: true, problems: [] });
+    expect(verdict.ignored).toHaveLength(1);
+  });
+
+  test('story-311: a year the source states elsewhere (a dateline) is still not evidence for the wrong year', () => {
+    const verdict = verdictFromCheck(
+      finding('starting early 2027', 'the launch happens early in 2026, per the 20th anniversary', 'wrong year'),
+      enSummary,
+      `${enSource}\nPosted December 2026.`,
+    );
+    expect(verdict.ok).toBe(false);
+    expect(verdict.problems[0]).not.toContain('2026');
+    expect(verdict.withheld).toHaveLength(1);
+  });
+
+  test('a verbatim quote, in either form, still reaches the writer (2026-12-08 story-222: PUE 1.23 written as 1.22)', () => {
+    const source = '冷却改造后，数据中心 PUE 降至 1.23。\nCooling retrofit lowers data center PUE';
+    const summary = 'The retrofit cut the data center PUE to 1.22.';
+    expect(
+      verdictFromCheck(finding('PUE to 1.22', 'PUE 降至 1.23', 'the figure is 1.23, not 1.22'), summary, source)
+        .problems,
+    ).toEqual(['"PUE to 1.22": the figure is 1.23, not 1.22 (sources: PUE 降至 1.23)']);
+    expect(
+      verdictFromCheck(
+        finding(
+          'PUE to 1.22',
+          'Source 1 says "数据中心 PUE 降至 1.23", a different figure',
+          'the figure is 1.23, not 1.22',
+        ),
+        summary,
+        source,
+      ).problems,
+    ).toEqual(['"PUE to 1.22": the figure is 1.23, not 1.22 (sources: "数据中心 PUE 降至 1.23")']);
+  });
+
+  test("quotesSource: order, one sentence, and the sentence's own figures", () => {
+    expect(quotesSource('推理成本降至原来的1/20', zhSource)).toBe(true);
+    // Every token is in the source, but the figure and the component come from different sentences.
+    expect(quotesSource('PDD架构带来1/20的成本下降', zhSource)).toBe(false);
+    // An English paraphrase of a Chinese source is not a quote of it.
+    expect(quotesSource('costs fell to one twentieth', zhSource)).toBe(false);
+    // Decimals and versions do not split a sentence.
+    expect(
+      quotesSource('NovaModel-V3.5 scored 1.23 points higher', 'Lab says NovaModel-V3.5 scored 1.23 points higher.'),
+    ).toBe(true);
+  });
+});
+
+// Proposal 2.4.2: the deterministic entity guard, on made-up names (public repo rule).
+describe('summaryEntityProblems: invented names and versions, without false alarms (2026-12-16 stories 338/339/341)', () => {
+  const zh = { headlineZh: '新模型发布', summaryZh: '实验室发布了新模型。' };
+  const en = (headlineEn: string, summaryEn: string) => ({ headlineEn, summaryEn, ...zh });
+
+  test('a version written with another dash or a "v" is the same version', () => {
+    // U+2011 non-breaking hyphen, as many publishers write model names.
+    expect(
+      summaryEntityProblems(en('NovaModel-3.5 ships', 'Lab ships NovaModel-3.5.'), [
+        {
+          title: 'Lab ships NovaModel\u20113.5 for coding',
+          excerpt: 'The NovaModel\u20113.5 release targets coding agents.',
+        },
+      ]),
+    ).toEqual([]);
+    expect(
+      summaryEntityProblems(en('NovaModel-3.5 ships', 'Lab ships NovaModel-3.5.'), [
+        { title: 'Lab ships NovaModel v3.5', excerpt: 'NovaModel v3.5 targets coding agents.' },
+      ]),
+    ).toEqual([]);
+    expect(
+      summaryEntityProblems(en('Covid-19 tool for K-12 schools', 'It runs on Wi-Fi 7 routers.'), [
+        { title: 'A school tool', excerpt: 'A tool for schools.' },
+      ]),
+    ).toEqual([]);
+  });
+
+  test('a summary that drops part of a version names another model', () => {
+    expect(
+      summaryEntityProblems(en('NovaModel-V3 tops index', 'NovaModel-V3 tops the coding index.'), [
+        { title: 'NovaModel V3.5 tops the coding index', excerpt: '' },
+      ]),
+    ).toEqual([expect.stringContaining('"NovaModel-V3" is not named in any source')]);
+  });
+
+  test('a name whose words only hide inside other source words is still invented', () => {
+    expect(
+      summaryEntityProblems(en('Analysts announce a chip fleet', 'Ann Lee said analysts announced a fleet of chips.'), [
+        { title: 'Analysts announce a fleet of new inference chips', excerpt: '' },
+      ]),
+    ).toEqual([expect.stringContaining('"Ann Lee" is not named in the sources')]);
+  });
+
+  test('story-339: a stub excerpt (a short teaser) gets the same name check as an empty one', () => {
+    expect(
+      summaryEntityProblems(
+        en('Online grocery tools are glitchy', 'Retail analyst Alex Mercer says online grocery tools are glitchy.'),
+        [
+          {
+            title: 'Online grocery tools are glitchy, says a new review',
+            excerpt:
+              'In 1916 a grocer in a river town let shoppers pick goods from open shelves for the first time […]',
+          },
+        ],
+      ),
+    ).toEqual([expect.stringContaining('"Alex Mercer" is not named in the sources')]);
+  });
+
+  test('a Title Case headline is not a list of names, and Chinese sources are left to the model check', () => {
+    expect(
+      summaryEntityProblems(en('Startup Raises Funds For Robot Hands', 'A startup raised funds for robot hands.'), [
+        { title: 'Startup raised funds for robot hands', excerpt: '' },
+      ]),
+    ).toEqual([]);
+    expect(
+      summaryEntityProblems(
+        en('Lanshan Robotics unveils a robot hand', 'Lanshan Robotics (蓝山机器人) unveiled a robot hand.'),
+        [{ title: '蓝山机器人发布灵巧手', excerpt: '' }],
+      ),
+    ).toEqual([]);
   });
 });

@@ -110,6 +110,10 @@ export function resolveEditionDate(resolution: EditionDateResolution): EditionDa
 /** Stages reported by the edition workflow's progress query (Step 5). */
 export const EDITION_STAGES = [
   'starting',
+  // At the sustainable-wake gate (proposal Track 1): a closed-lid DarkWake
+  // started the run, which waits on durable timers until the Mac is properly
+  // awake (or gives up 12 hours after its scheduled start).
+  'waiting-for-wake',
   'fetching',
   'clustering',
   'summarizing',

@@ -35,7 +35,9 @@ import { TestWorkflowEnvironment } from '@temporalio/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
   DAILY_SCHEDULE_ID,
+  dailyEditionScheduleOptions,
   EDITION_TIME_ZONE,
+  liveScheduleDrift,
   upsertDailyEditionSchedule,
   upsertWeeklyEpisodeSchedule,
   WEEKLY_EPISODE_SCHEDULE_ID,
@@ -112,6 +114,27 @@ describe('upsertWeeklyEpisodeSchedule (plan Next 3)', () => {
         workflowType: 'weeklyEpisodeWorkflow',
         args: [{ languages: ['en', 'zh'] }],
       });
+    } finally {
+      await handle.delete().catch(() => undefined);
+    }
+  });
+});
+
+describe('liveScheduleDrift (recurring: a deploy skipped pnpm schedule:upsert)', () => {
+  test('(PR #67 deploy: a worker restart left the live schedule without its retry policy) drift until the upsert, none after', async () => {
+    const handle = env.client.schedule.getHandle(DAILY_SCHEDULE_ID);
+    try {
+      // No schedule is not drift: pnpm status and the morning check report a missing one.
+      expect(await liveScheduleDrift(env.client.schedule)).toEqual([]);
+      // The schedule as an older deploy left it: no retry policy (paused or not).
+      const options = dailyEditionScheduleOptions();
+      await env.client.schedule.create({ ...options, action: { ...options.action, retry: undefined } });
+      await handle.pause('left paused at a cutover');
+      expect((await liveScheduleDrift(env.client.schedule)).map((d) => d.split(':')[0])).toEqual([
+        `${DAILY_SCHEDULE_ID} retry policy`,
+      ]);
+      await upsertDailyEditionSchedule(env.client.schedule);
+      expect(await liveScheduleDrift(env.client.schedule)).toEqual([]);
     } finally {
       await handle.delete().catch(() => undefined);
     }

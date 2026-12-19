@@ -6,7 +6,14 @@
 import Link from 'next/link';
 import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import { approveAction, getProgressAction, rejectAction, runNowAction } from '@/app/actions';
-import { canRunNow, formatDroppedStories, formatDroppedVocabulary, formatPageExcerpts } from '@/lib/progress';
+import {
+  canRunNow,
+  failedRunText,
+  formatDroppedStories,
+  formatDroppedVocabulary,
+  formatPageExcerpts,
+  formatWakeWait,
+} from '@/lib/progress';
 import type { ActionOutcome, ProgressState } from '@/lib/temporal';
 
 const POLL_MS = 3_000;
@@ -14,6 +21,8 @@ const POLL_MS = 3_000;
 function stageLabel(state: ProgressState): string {
   if (state.kind === 'running') return state.progress.stage;
   if (state.kind === 'finished') return state.result.stage;
+  if (state.kind === 'failed') return 'failed';
+  if (state.kind === 'retrying') return 'retrying';
   if (state.kind === 'not-running') return state.editionStatus ?? 'not started';
   return 'unreachable';
 }
@@ -37,6 +46,8 @@ export default function EditionPanel({ date, initial }: { date: string; initial:
     const timer = setInterval(() => {
       if (
         stateRef.current.kind === 'running' ||
+        stateRef.current.kind === 'retrying' ||
+        stateRef.current.kind === 'failed' ||
         stateRef.current.kind === 'not-running' ||
         stateRef.current.kind === 'unreachable'
       )
@@ -92,6 +103,17 @@ export default function EditionPanel({ date, initial }: { date: string; initial:
           Temporal is unreachable: {state.error}
         </p>
       )}
+      {state.kind === 'failed' && (
+        <p className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">
+          {failedRunText(state)}
+        </p>
+      )}
+      {state.kind === 'retrying' && (
+        <p className="mt-4 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+          The last attempt failed; Temporal retries the run
+          {state.startsAt ? ` at ${state.startsAt.slice(11, 16)} UTC` : ' after its backoff'}.
+        </p>
+      )}
 
       {progress && (
         <div className="mt-5">
@@ -108,6 +130,11 @@ export default function EditionPanel({ date, initial }: { date: string; initial:
               style={{ width: `${isFinished && state.result.stage === 'published' ? 100 : pct}%` }}
             />
           </div>
+          {progress.stage === 'waiting-for-wake' && progress.wakeWait && (
+            <p data-testid="wake-wait" className="mt-3 text-sm text-amber-700 dark:text-amber-400">
+              {formatWakeWait(progress.wakeWait)}
+            </p>
+          )}
           {progress.missingSources.length > 0 && (
             <p className="mt-3 text-sm text-amber-700 dark:text-amber-400">
               Missing sources: {progress.missingSources.join(', ')}

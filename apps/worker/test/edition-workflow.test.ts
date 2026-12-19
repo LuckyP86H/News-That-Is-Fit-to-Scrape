@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SITE_ASSETS, SOURCES, siteStaticFiles } from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
-import { CancelledFailure, WorkflowFailedError } from '@temporalio/client';
+import { Context } from '@temporalio/activity';
+import { ActivityFailure, ApplicationFailure, CancelledFailure, WorkflowFailedError } from '@temporalio/client';
 import { TestWorkflowEnvironment } from '@temporalio/testing';
 import { Worker } from '@temporalio/worker';
 import { MockLanguageModelV4 } from 'ai/test';
@@ -37,6 +38,7 @@ async function withEditionWorkers<T>(
   deps: ActivityDeps,
   body: () => Promise<T>,
   wrap?: (acts: ReturnType<typeof createActivities>) => ReturnType<typeof createActivities>,
+  testEnv: TestWorkflowEnvironment = env,
 ): Promise<T> {
   const acts = wrap ? wrap(createActivities(deps)) : createActivities(deps);
   const {
@@ -48,14 +50,14 @@ async function withEditionWorkers<T>(
     ...newsroomActivities
   } = acts;
   const newsroom = await Worker.create({
-    connection: env.nativeConnection,
+    connection: testEnv.nativeConnection,
     taskQueue: 'newsroom',
     workflowsPath: WORKFLOWS_PATH,
     plugins: [aiSdkTestPlugin()],
-    activities: newsroomActivities,
+    activities: { ...newsroomActivities, discardSummary },
   });
   const llmWorker = await Worker.create({
-    connection: env.nativeConnection,
+    connection: testEnv.nativeConnection,
     taskQueue: 'llm',
     activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, checkVocabulary },
     maxConcurrentActivityTaskExecutions: 1,
@@ -227,17 +229,20 @@ describe('dailyEditionWorkflow', () => {
     expect(result.droppedStories).toEqual([{ storyId: skippedId, reason: 'summary-check-failed' }]);
   });
 
-  test('(e) HN link-only story whose summary describes the missing text: rejected without a model check, dropped; title-only stories still publish', async () => {
+  test('(e) HN link story with one line of text whose summary describes the missing text: rejected without a model check, dropped; a link-only story never reaches the writer (2026-12-16 story-338)', async () => {
     // The 2026-11-27 story-2 case. Only Hacker News succeeds: item 101 (real
-    // text) plus a custom link-only item 104 (a URL, no `text`, so its
-    // article carries excerpt ''). The mock model writes a meta-summary
-    // ("the excerpt contains no text") for item 104 on both attempts and a
-    // normal summary for the rest. The deterministic source-material guard
-    // in checkSummary must reject it twice with no model check call, and
-    // the child must then be dropped as summary-check-failed.
+    // text) plus a custom item 104 (a URL and one line of `text`, so its
+    // article is thin: admitted only as a last resort). The mock model
+    // writes a meta-summary ("the excerpt contains no text") for item 104 on
+    // both attempts and a normal summary for the rest. The deterministic
+    // source-material guard in checkSummary must reject it twice with no
+    // model check call, and the child must then be dropped as
+    // summary-check-failed. Item 105 is link-only (excerpt '') and its page
+    // fetch fails: since the reserve pool it is skipped as 'empty' and stays
+    // unclaimed instead of becoming a title-only story.
     const overrides: Record<string, () => Response> = {};
     for (const s of SOURCES) if (s.kind !== 'hackernews') overrides[s.feedUrl] = notFound;
-    overrides['https://hacker-news.firebaseio.com/v0/topstories.json'] = () => Response.json([101, 104]);
+    overrides['https://hacker-news.firebaseio.com/v0/topstories.json'] = () => Response.json([101, 104, 105]);
     overrides['https://hacker-news.firebaseio.com/v0/item/104.json'] = () =>
       Response.json({
         id: 104,
@@ -246,6 +251,16 @@ describe('dailyEditionWorkflow', () => {
         time: 1795341600,
         title: 'An AI announcement shared as a social media link',
         url: 'https://example.com/social-media-link',
+        text: 'Shared from a social feed.',
+      });
+    overrides['https://hacker-news.firebaseio.com/v0/item/105.json'] = () =>
+      Response.json({
+        id: 105,
+        type: 'story',
+        by: 'fixture',
+        time: 1795341600,
+        title: 'Orbitline posts its robotics roadmap as a bare link',
+        url: 'https://example.com/orbitline-roadmap',
       });
     const good = mockModel(GOOD_SUMMARY);
     const checkOk = mockModel(CHECK_OK);
@@ -282,6 +297,9 @@ describe('dailyEditionWorkflow', () => {
     const metaStory = stories.find((s) => !summaries.some((sum) => sum.storyId === s.id));
     expect(metaStory).toBeDefined();
     expect(result.droppedStories).toEqual([{ storyId: metaStory?.id, reason: 'summary-check-failed' }]);
+    expect(result.skippedCandidates).toEqual([
+      { headline: 'Orbitline posts its robotics roadmap as a bare link', sourceId: 'hackernews', reason: 'empty' },
+    ]);
 
     // Its trail: two summarize calls, and no model check call (the guard
     // rejected both summaries before the model was asked).
@@ -458,5 +476,388 @@ describe('dailyEditionWorkflow', () => {
     expect(flakyAttempts).toBe(2); // the activity's two attempts
     expect(result.pageExcerpts).toEqual({ enriched: 1, 'http-error': 1, failed: 1 });
     expect(result.storyCount).toBeGreaterThan(0);
+  });
+
+  test('(j) circuit breaker & rollback: when all stories fail, rolls back story_articles without publishing empty so retry recovers', async () => {
+    const overrides: Record<string, () => Response> = {};
+    for (const s of SOURCES) if (s.id !== 'verge-ai') overrides[s.feedUrl] = notFound;
+    let shouldFailAll = true;
+    const good = mockModel(GOOD_SUMMARY);
+    const checkOk = mockModel(CHECK_OK);
+    const checkFail = mockModel(CHECK_FAIL);
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) => {
+        const prompt = JSON.stringify(options.prompt);
+        if (prompt.includes('fact-checker')) {
+          return shouldFailAll ? checkFail.doStream(options) : checkOk.doStream(options);
+        }
+        return good.doStream(options);
+      },
+    });
+    const recorder = recordingExportUploader();
+    const deps = testDeps({ fetch: fixtureFetch(overrides), model, exportUploader: recorder });
+
+    await expect(runEdition(deps, 'edition-workflow-test-j-1')).rejects.toMatchObject({
+      cause: expect.objectContaining({ type: 'InsufficientStories' }),
+    });
+
+    // Nothing published or exported, and all story_articles locks were freed while spend history survived.
+    expect(deps.db.select().from(schema.editions).all()).toEqual([]);
+    expect(deps.db.select().from(schema.stories).all()).toEqual([]);
+    expect(deps.db.select().from(schema.storyArticles).all()).toEqual([]);
+    expect(recorder.puts).toEqual([]);
+    const preservedCalls = deps.db.select().from(schema.llmCalls).all();
+    expect(preservedCalls.length).toBeGreaterThan(0);
+    expect(preservedCalls.every((c) => c.storyId === null && c.workflowId?.startsWith('edition-2026-11-22-'))).toBe(
+      true,
+    );
+
+    // Retry on the same date now re-clusters the freed articles and publishes cleanly.
+    shouldFailAll = false;
+    const recovered = await runEdition(deps, 'edition-workflow-test-j-2');
+    expect(recovered.stage).toBe('published');
+    expect(recovered.storyCount).toBe(3);
+  });
+
+  test('(l) circuit breaker: nothing clustered while every feed answers 304 fails visibly and never publishes or exports (2026-12-15/17/18: "_No stories today_" on the live index)', async () => {
+    // A quiet window: every source is reachable (no missing source) but has
+    // nothing new, and nothing unused is left to cluster. The breaker's old
+    // minimum was 0 here, so the run rendered, published and exported an
+    // empty edition.
+    const overrides: Record<string, () => Response> = {};
+    for (const s of SOURCES) {
+      if (s.kind !== 'hackernews') overrides[s.feedUrl] = () => new Response(null, { status: 304 });
+    }
+    overrides['https://hacker-news.firebaseio.com/v0/topstories.json'] = () => Response.json([]);
+    const recorder = recordingExportUploader();
+    const deps = testDeps({ fetch: fixtureFetch(overrides), exportUploader: recorder });
+
+    const failure = await runEdition(deps, 'edition-workflow-test-l').catch((err: unknown) => err);
+
+    expect(failure).toBeInstanceOf(WorkflowFailedError);
+    const cause = (failure as WorkflowFailedError).cause;
+    expect(cause).toBeInstanceOf(ApplicationFailure);
+    expect(cause).toMatchObject({ type: 'InsufficientStories', nonRetryable: false });
+    expect(cause?.message).toMatch(/no stories were clustered/);
+    expect(deps.db.select().from(schema.editions).all()).toEqual([]);
+    expect(recorder.puts).toEqual([]);
+    expect(existsSync(join(deps.dataDir, 'editions', '2026-11-22.md'))).toBe(false);
+    expect(existsSync(join(deps.dataDir, 'published', '2026-11-22.md'))).toBe(false);
+  });
+
+  test('(m) circuit breaker: the workflow retry recovers a rolled-back day on the same workflow ID with fresh story IDs', async () => {
+    // The schedule's action retries a failed run (2 minutes, 2 attempts). The
+    // first attempt fails every check and rolls back; the second must find the
+    // freed articles, cluster them into new stories (new `story-<id>` child
+    // IDs) and publish. The backoff here is 1 second: after the earlier tests
+    // in this file the time-skipping server did not skip a 2-minute backoff
+    // within the test timeout, and the interval is not what this gates.
+    const overrides: Record<string, () => Response> = {};
+    for (const s of SOURCES) if (s.id !== 'verge-ai') overrides[s.feedUrl] = notFound;
+    let failChecks = true;
+    const good = mockModel(GOOD_SUMMARY);
+    const checkOk = mockModel(CHECK_OK);
+    const checkFail = mockModel(CHECK_FAIL);
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) => {
+        const prompt = JSON.stringify(options.prompt);
+        if (prompt.includes('fact-checker')) return (failChecks ? checkFail : checkOk).doStream(options);
+        return good.doStream(options);
+      },
+    });
+    const deps = testDeps({ fetch: fixtureFetch(overrides), model });
+    const rolledBack: number[][] = [];
+
+    const result = await withEditionWorkers(
+      deps,
+      () =>
+        env.client.workflow.execute(dailyEditionWorkflow, {
+          taskQueue: 'newsroom',
+          workflowId: 'edition-workflow-test-m',
+          args: [{ editionDate: '2026-11-22' }],
+          retry: { initialInterval: '1 second', backoffCoefficient: 2, maximumAttempts: 2 },
+        }),
+      (acts) => ({
+        ...acts,
+        rollbackEdition: async (input: { editionDate: string }) => {
+          rolledBack.push(
+            deps.db
+              .select()
+              .from(schema.stories)
+              .all()
+              .map((s) => s.id),
+          );
+          const outcome = await acts.rollbackEdition(input);
+          failChecks = false;
+          return outcome;
+        },
+      }),
+    );
+
+    expect(rolledBack).toHaveLength(1);
+    expect(result.stage).toBe('published');
+    expect(result.storyCount).toBe(3);
+    const firstIds = rolledBack[0] ?? [];
+    const stories = deps.db.select().from(schema.stories).all();
+    expect(stories).toHaveLength(3);
+    expect(stories.every((s) => s.id > Math.max(...firstIds))).toBe(true);
+  });
+
+  test('(n) circuit breaker: a refused rollback (the date was already rejected) says so and is not retried', async () => {
+    // A human rejected this date earlier; a later run for it trips the
+    // breaker. rollbackEdition keeps a rejected (or published) edition as it
+    // is, so the run must not claim it rolled back, and retrying cannot help.
+    const overrides: Record<string, () => Response> = {};
+    for (const s of SOURCES) if (s.id !== 'verge-ai') overrides[s.feedUrl] = notFound;
+    const good = mockModel(GOOD_SUMMARY);
+    const checkFail = mockModel(CHECK_FAIL);
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) =>
+        JSON.stringify(options.prompt).includes('fact-checker') ? checkFail.doStream(options) : good.doStream(options),
+    });
+    const deps = testDeps({ fetch: fixtureFetch(overrides), model });
+    deps.db
+      .insert(schema.editions)
+      .values({ date: '2026-11-22', status: 'rejected', missingSources: [], rejectionReason: 'off-topic lineup' })
+      .run();
+
+    const failure = await runEdition(deps, 'edition-workflow-test-n').catch((err: unknown) => err);
+
+    expect(failure).toBeInstanceOf(WorkflowFailedError);
+    const cause = (failure as WorkflowFailedError).cause;
+    expect(cause).toMatchObject({ type: 'InsufficientStories', nonRetryable: true });
+    expect(cause?.message).toMatch(/not rolled back/);
+    const [edition] = deps.db.select().from(schema.editions).all();
+    expect(edition).toMatchObject({ status: 'rejected', rejectionReason: 'off-topic lineup' });
+  });
+
+  test('(o) cancellation during summarizing: a rollback that keeps failing still ends the run Cancelled, not Failed (which the schedule would retry)', async () => {
+    let summarizeStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      summarizeStarted = resolve;
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let rollbackAttempts = 0;
+    const deps = testDeps();
+
+    const outcome = await withEditionWorkers(
+      deps,
+      async () => {
+        const handle = await env.client.workflow.start(dailyEditionWorkflow, {
+          taskQueue: 'newsroom',
+          workflowId: 'edition-workflow-test-o',
+          args: [{ editionDate: '2026-11-22' }],
+        });
+        await started;
+        await handle.cancel();
+        try {
+          return await handle.result().catch((err: unknown) => err);
+        } finally {
+          release();
+        }
+      },
+      (acts) => ({
+        ...acts,
+        summarizeStory: async (input: Parameters<typeof acts.summarizeStory>[0]) => {
+          summarizeStarted();
+          await released;
+          return acts.summarizeStory(input);
+        },
+        rollbackEdition: async () => {
+          rollbackAttempts++;
+          throw new Error('database is locked');
+        },
+      }),
+    );
+
+    expect(rollbackAttempts).toBe(3);
+    expect(outcome).toBeInstanceOf(WorkflowFailedError);
+    expect((outcome as WorkflowFailedError).cause).toBeInstanceOf(CancelledFailure);
+    expect((outcome as WorkflowFailedError).cause).not.toBeInstanceOf(ActivityFailure);
+  });
+
+  test('(p) cancellation during summarizing rolls the date back, and a summarize that finishes afterwards leaves no orphan rows but keeps its spend', async () => {
+    // A frozen model call (the Mac slept mid-summarize) resumes after the
+    // cancel has already rolled the date back: its story row is gone. The
+    // foreign keys must keep it from writing a summary for a deleted story,
+    // and its llm_calls row (real hosted spend) must not be lost.
+    let summarizeStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      summarizeStarted = resolve;
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let zombieDone!: () => void;
+    const zombieFinished = new Promise<void>((resolve) => {
+      zombieDone = resolve;
+    });
+    let blocked = false;
+    const deps = testDeps();
+
+    const outcome = await withEditionWorkers(
+      deps,
+      async () => {
+        const handle = await env.client.workflow.start(dailyEditionWorkflow, {
+          taskQueue: 'newsroom',
+          workflowId: 'edition-workflow-test-p',
+          args: [{ editionDate: '2026-11-22' }],
+        });
+        await started;
+        await handle.cancel();
+        const result = await handle.result().catch((err: unknown) => err);
+        // The rollback has committed; now the frozen call wakes up and finishes.
+        expect(deps.db.select().from(schema.stories).all()).toEqual([]);
+        expect(deps.db.select().from(schema.storyArticles).all()).toEqual([]);
+        release();
+        await zombieFinished;
+        return result;
+      },
+      (acts) => ({
+        ...acts,
+        summarizeStory: async (input: Parameters<typeof acts.summarizeStory>[0]) => {
+          if (blocked) return acts.summarizeStory(input);
+          blocked = true;
+          summarizeStarted();
+          await released;
+          try {
+            return await acts.summarizeStory(input);
+          } finally {
+            zombieDone();
+          }
+        },
+      }),
+    );
+
+    expect((outcome as WorkflowFailedError).cause).toBeInstanceOf(CancelledFailure);
+    expect(deps.db.select().from(schema.editions).all()).toEqual([]);
+    expect(deps.db.select().from(schema.summaries).all()).toEqual([]);
+    const calls = deps.db.select().from(schema.llmCalls).all();
+    const summarizeCalls = calls.filter((c) => c.purpose === 'summarize');
+    expect(summarizeCalls).toHaveLength(1);
+    expect(summarizeCalls[0]?.storyId).toBeNull();
+  });
+
+  test('(k) sustainable wake gate & reserve-pool sufficiency: waits out clamshell DarkWake and skips 0-body twitter links', async () => {
+    let wakeChecks = 0;
+    const overrides: Record<string, () => Response> = {};
+    for (const s of SOURCES) if (s.kind !== 'hackernews') overrides[s.feedUrl] = notFound;
+    overrides['https://hacker-news.firebaseio.com/v0/topstories.json'] = () => Response.json([101, 106]);
+    overrides['https://hacker-news.firebaseio.com/v0/item/106.json'] = () =>
+      Response.json({
+        id: 106,
+        type: 'story',
+        by: 'fixture',
+        time: 1795341600,
+        title: 'New Flash model gains 12 points on benchmark',
+        url: 'https://twitter.com/example/status/123456',
+      });
+    const deps = testDeps({
+      fetch: fixtureFetch(overrides),
+      checkWake: async () => {
+        wakeChecks++;
+        return wakeChecks < 3
+          ? { sustainable: false, reason: 'clamshell-sleep' }
+          : { sustainable: true, reason: 'awake' };
+      },
+    });
+
+    const result = await withEditionWorkers(deps, () =>
+      env.client.workflow.execute(dailyEditionWorkflow, {
+        taskQueue: 'newsroom',
+        workflowId: 'edition-workflow-test-k',
+        args: [{ editionDate: '2026-11-22', wakePollInterval: '1 second' }],
+      }),
+    );
+    expect(wakeChecks).toBe(3);
+    expect(result.stage).toBe('published');
+    // The wait is kept in the result (and was the progress query's stage while it lasted).
+    expect(result.wakeWait).toMatchObject({ checks: 2, last: 'clamshell-sleep' });
+    // Only item 101 was clustered; the 0-body twitter.com link (106) was filtered out,
+    // and the morning report can say why (2026-12-16 story-341).
+    expect(result.storiesTotal).toBe(1);
+    expect(result.storyCount).toBe(1);
+    expect(result.skippedCandidates).toEqual([
+      { headline: 'New Flash model gains 12 points on benchmark', sourceId: 'hackernews', reason: 'unreadable-host' },
+    ]);
+  });
+
+  test('(l) wake gate (2026-12-11 shape: a DarkWake ends mid-check): a check that fails every attempt keeps the run waiting', async () => {
+    // The check activity is scheduled at the end of a short DarkWake; the Mac
+    // sleeps with it started and its start-to-close expires on the next wake,
+    // attempt after attempt. That is the host sleeping, not a reason to fail
+    // the run (before the fix the ActivityFailure escaped and failed it).
+    let wakeChecks = 0;
+    const deps = testDeps({
+      checkWake: async () => {
+        wakeChecks++;
+        if (wakeChecks <= 3) throw new Error('synthetic: the host slept before the check reported back');
+        return { sustainable: true, reason: 'awake' };
+      },
+    });
+    const result = await withEditionWorkers(deps, () =>
+      env.client.workflow.execute(dailyEditionWorkflow, {
+        taskQueue: 'newsroom',
+        workflowId: 'edition-workflow-test-l',
+        args: [{ editionDate: '2026-11-22', wakePollInterval: '1 second' }],
+      }),
+    );
+    // Three failed attempts (one activity), then the next poll's check passes.
+    expect(wakeChecks).toBe(4);
+    expect(result.stage).toBe('published');
+    expect(result.storyCount).toBeGreaterThan(0);
+  });
+
+  test('(m) wake gate (2026-12-15 shape: lid closed all day): gives up at the wall-clock deadline, not after a poll count', async () => {
+    // While the lid is closed a timer only fires at the next DarkWake (~15
+    // minutes apart), so the time a poll takes is not its interval: 144 polls
+    // of "5 minutes" stretched to ~36 h, past the next weekday's 06:30 slot
+    // (which overlap SKIP then skips while this run waits). The bound must be
+    // wall-clock. Shown here with a 1-hour poll: a poll count waits 144 h; the
+    // deadline is 12 h after the run's start (this test server sets no
+    // scheduled start time), the schedules' catch-up window.
+    // Server-clock time of each check (the activity's scheduled time).
+    const checkedAt: number[] = [];
+    const deps = testDeps({
+      checkWake: async () => {
+        checkedAt.push(Context.current().info.currentAttemptScheduledTimestampMs);
+        return { sustainable: false, reason: 'clamshell-sleep' };
+      },
+    });
+    // A fresh server: a run an earlier test left behind can hold this file's
+    // server's time skipping, and this test needs 12 hours skipped.
+    const isolated = await TestWorkflowEnvironment.createTimeSkipping();
+    const failure = await withEditionWorkers(
+      deps,
+      () =>
+        isolated.client.workflow.execute(dailyEditionWorkflow, {
+          taskQueue: 'newsroom',
+          workflowId: 'edition-workflow-test-m',
+          args: [{ editionDate: '2026-11-22', wakePollInterval: '1 hour' }],
+        }),
+      undefined,
+      isolated,
+    )
+      .then(
+        () => undefined,
+        (err: unknown) => err,
+      )
+      .finally(() => isolated.teardown());
+    expect(failure).toMatchObject({ cause: expect.objectContaining({ type: 'HostAsleep' }) });
+    const waitedHours = ((checkedAt.at(-1) ?? 0) - (checkedAt[0] ?? 0)) / 3_600_000;
+    expect(waitedHours).toBeGreaterThanOrEqual(11.9);
+    expect(waitedHours).toBeLessThanOrEqual(12.1);
+    expect(checkedAt).toHaveLength(13); // at 0 h, 1 h, ... 12 h
+    expect((failure as WorkflowFailedError).cause?.message).toContain('13 checks, last: clamshell-sleep');
+    // Waited without touching the database: nothing clustered, nothing published.
+    expect(deps.db.select().from(schema.stories).all()).toEqual([]);
+    expect(deps.db.select().from(schema.editions).all()).toEqual([]);
   });
 });

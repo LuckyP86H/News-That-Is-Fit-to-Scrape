@@ -7,7 +7,7 @@ import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import type { EpisodeMeta } from '../episode.ts';
 import type { RenderedStory } from '../render.ts';
-import { PROMPT_VERSION } from '../summary.ts';
+import { PROMPT_VERSION, saysNothing } from '../summary.ts';
 import { isSameCard } from '../vocabulary.ts';
 import * as schema from './schema.ts';
 
@@ -191,20 +191,37 @@ export function getReadyEpisodes(db: Db, editionDate: string): Partial<Record<'e
     if (result[row.language] || !row.meta?.fromDate) continue;
     const { fromDate, date: toDate } = row.meta;
     if (fromDate > editionDate || editionDate > toDate) continue;
-    const latestInWeek = db
-      .select({ date: schema.editions.date })
-      .from(schema.editions)
-      .where(
-        and(
-          eq(schema.editions.status, 'published'),
-          gte(schema.editions.date, fromDate),
-          lte(schema.editions.date, toDate),
-        ),
-      )
-      .orderBy(desc(schema.editions.date))
-      .limit(1)
-      .get();
-    if (latestInWeek?.date === editionDate) result[row.language] = row.meta;
+    if (weeklyEpisodePage(db, fromDate, toDate) === editionDate) result[row.language] = row.meta;
   }
   return result;
+}
+
+/**
+ * Whether a reader sees any story in this edition. exportEdition refuses an
+ * edition without one (2026-12-15/17/18 went live saying "No stories today").
+ */
+export function hasReaderStory(db: Db, editionDate: string): boolean {
+  return getEditionStories(db, editionDate).some((s) => !saysNothing(s));
+}
+
+/**
+ * The page a weekly episode's Listen card goes on: the latest published edition
+ * of its week that a reader sees a story in. An empty edition (2026-12-18, a
+ * Friday) is skipped, since exportEdition would refuse to re-export it.
+ */
+export function weeklyEpisodePage(db: Db, fromDate: string, toDate: string): string | undefined {
+  return db
+    .select({ date: schema.editions.date })
+    .from(schema.editions)
+    .where(
+      and(
+        eq(schema.editions.status, 'published'),
+        gte(schema.editions.date, fromDate),
+        lte(schema.editions.date, toDate),
+      ),
+    )
+    .orderBy(desc(schema.editions.date))
+    .all()
+    .map((e) => e.date)
+    .find((date) => hasReaderStory(db, date));
 }

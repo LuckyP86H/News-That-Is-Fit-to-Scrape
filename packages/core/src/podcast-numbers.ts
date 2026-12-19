@@ -394,6 +394,11 @@ export function numberMentions(text: string): NumberMention[] {
     mentions.push({ value, text: whole, claim: true });
     return ' '.repeat(whole.length);
   });
+  // A Chinese compound figure is one number: 1亿4577万 is 145,770,000, not 1亿 and 4577万.
+  rest = rest.replace(/(\d+)\s*亿\s*(?:零\s*)?(\d{1,4})\s*万/g, (whole: string, yi: string, wan: string) => {
+    mentions.push({ value: Number(yi) * 1e8 + Number(wan) * 1e4, text: whole.trim(), claim: true });
+    return ' '.repeat(whole.length);
+  });
   rest = rest.replace(DIGITS, (whole: string, digits: string, word?: string, letter?: string, zh?: string) => {
     const scale = DIGIT_SCALE[word ?? letter ?? zh ?? ''] ?? 1;
     const value = Number(digits.replaceAll(',', '')) * scale;
@@ -534,7 +539,7 @@ function isCalendarDatePart(text: string, at: number, mention: string, value: nu
  * `October 2026`, `2026年`, `2026 Forum`) rather than a count (`2000 cars`,
  * `1900 employees`).
  */
-function isStandaloneYear(text: string, at: number, mention: string, value: number): boolean {
+export function isStandaloneYear(text: string, at: number, mention: string, value: number): boolean {
   if (!Number.isInteger(value) || value < 1900 || value > 2100 || !/^\d{4}$/.test(mention)) return false;
   const before = text.slice(Math.max(0, at - 36), at);
   const after = text.slice(at + mention.length, at + mention.length + 32);
@@ -588,7 +593,7 @@ const PURE_NUMERIC_SEGMENT = /^\d+(?:\.\d+)?(?:[kKmMbBtT%]|bn)?$/;
  * hyphenated quantity (`30B`, `sub-1T`, `less-than-30`, `up-to-30`, `250-ton`,
  * `20-30%`).
  */
-function isModelIdToken(text: string, at: number, mention: string): boolean {
+export function isModelIdToken(text: string, at: number, mention: string): boolean {
   // Dimension/generation labels (`2D`, `3D`, `4D`, `5G`, `6G`) are not quantities.
   if (/^\d$/.test(mention) && /^[DG](?![A-Za-z0-9])/.test(text.slice(at + mention.length))) return true;
   // Directly attached to a preceding letter (`GB200`, `V4.1`, `A2.5B`, `Qwen4`),
@@ -657,8 +662,10 @@ function isModelIdToken(text: string, at: number, mention: string): boolean {
 export function numberContextLines(
   claims: readonly { label: string; text: string }[],
   sources: readonly string[],
+  matchValue: (claim: { value: number; text: string }, source: { value: number; text: string }) => boolean = (a, b) =>
+    sameNumber(a.value, b.value),
 ): string[] {
-  const sourceSnippets: { value: number; snippet: string }[] = [];
+  const sourceSnippets: { value: number; text: string; snippet: string }[] = [];
   for (const raw of sources) {
     if (!raw) continue;
     const text = normalizeNumberText(raw).replace(/\s+/g, ' ');
@@ -675,7 +682,7 @@ export function numberContextLines(
       }
       const snippet = localSnippet(text, at, m.text.length);
       if (!sourceSnippets.some((s) => sameNumber(s.value, m.value) && s.snippet === snippet)) {
-        sourceSnippets.push({ value: m.value, snippet });
+        sourceSnippets.push({ value: m.value, text: m.text, snippet });
       }
     }
   }
@@ -713,7 +720,7 @@ export function numberContextLines(
   const lines: string[] = [];
   for (const group of groups) {
     const matchedSources = sourceSnippets
-      .filter((s) => sameNumber(s.value, group.value))
+      .filter((s) => matchValue({ value: group.value, text: group.display }, { value: s.value, text: s.text }))
       .map((s) => s.snippet)
       .slice(0, 3);
     // Only surface paired numbers that exist in sources; invented figures (>10)

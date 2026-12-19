@@ -4,7 +4,7 @@
 // into worker internals. This module must stay free of Node APIs and I/O: workflow
 // code imports it too, inside Temporal's deterministic sandbox.
 import { defineQuery, defineSignal, defineUpdate } from '@temporalio/workflow';
-import type { EditionStage } from './edition.ts';
+import { type EditionStage, parseEditionDate } from './edition.ts';
 import { type EpisodeOutcome, PODCAST_LANGUAGES, type PodcastLanguage } from './episode.ts';
 import type { DroppedVocabulary } from './vocabulary.ts';
 
@@ -15,9 +15,12 @@ export const LOCAL_MODEL_BUDGET_MS = 5 * 60_000;
 /**
  * Start-to-close timeout of the model activities. It has to cover the worst
  * case of one attempt: every hosted model of a chain timing out, then the local
- * model. Room for two hosted models; a test holds config/newsroom.json to it.
+ * model. Room for three hosted models (the Tier 1 checker of proposal 2.3:
+ * gemini-3.8-flash, gemini-3.5-flash-lite, deepseek-flash); a test holds
+ * config/newsroom.json to it. Activity timeouts are not part of a workflow's
+ * replayed commands, so changing this is replay-safe (test/replay.test.ts).
  */
-export const LLM_ACTIVITY_TIMEOUT_MS = 2 * HOSTED_MODEL_TIMEOUT_MS + LOCAL_MODEL_BUDGET_MS;
+export const LLM_ACTIVITY_TIMEOUT_MS = 3 * HOSTED_MODEL_TIMEOUT_MS + LOCAL_MODEL_BUDGET_MS;
 
 /** How long one hosted model attempt at a whole podcast script, plan or check may take. */
 export const SCRIPT_MODEL_TIMEOUT_MS = 4 * 60_000;
@@ -58,6 +61,14 @@ export interface DailyEditionInput {
    * owner has passed it at the listening audition.
    */
   podcastLanguages?: PodcastLanguage[];
+  /**
+   * Minimum stories that must survive summarization/fact-checking before the
+   * edition may publish; below this threshold the circuit breaker rolls back
+   * clustered rows so a retry can recover the day instead of publishing empty.
+   */
+  minStories?: number;
+  /** How long to sleep between sustainable-wake checks during clamshell DarkWake. Default '5 minutes'. */
+  wakePollInterval?: string;
 }
 
 /**
@@ -155,6 +166,57 @@ export function formatDroppedVocabulary(dropped: readonly DroppedVocabulary[]): 
     .join('; ');
 }
 
+/**
+ * Why the reserve pool's input-sufficiency gate kept a candidate out of the edition
+ * (proposal 2.1): 'unreadable-host' — a 0-body link to a host no page fetch can read
+ * (twitter.com / x.com); 'empty' — still no text after its page fetch failed or was refused
+ * (2026-12-16 story-338); 'off-topic-teaser' — a short "[…]" hook that does not share the
+ * headline's subject (story-339); 'thin' — on topic but under the minimum body, and not needed
+ * because grounded stories filled the edition.
+ */
+export type CandidateSkipReason = 'unreadable-host' | 'empty' | 'off-topic-teaser' | 'thin';
+
+/** One candidate story the gate kept out, by headline and (first) source. Operator visibility only. */
+export interface SkippedCandidate {
+  headline: string;
+  sourceId: string;
+  reason: CandidateSkipReason;
+}
+
+/** One line for the skipped candidates, shared wording for `edition:report` and the console. */
+export function formatSkippedCandidates(skipped: readonly SkippedCandidate[]): string {
+  return [...skipped]
+    .sort((a, b) => a.reason.localeCompare(b.reason) || a.headline.localeCompare(b.headline))
+    .map((s) => `"${s.headline}" (${s.sourceId}, ${s.reason})`)
+    .join('; ');
+}
+
+/** A run waiting at the sustainable-wake gate (proposal Track 1, Option 1A). */
+export interface WakeWait {
+  /** When the gate first found the host not sustainably awake (ISO). */
+  since: string;
+  /** Wake checks made so far. */
+  checks: number;
+  /** The last check's reason: 'clamshell-sleep', or 'check-failed' when the check itself did not complete. */
+  last: string;
+  /** When the gate gives up with HostAsleep (ISO): the scheduled start plus the 12-hour catch-up window. */
+  deadline: string;
+}
+
+/**
+ * Plain wording for a run at the wake gate, shared by `pnpm status`,
+ * `edition:report` and the console: "waiting for the Mac to wake since 06:30
+ * (lid closed; 12 checks; gives up at 18:30)". Pure (Intl only).
+ */
+export function wakeWaitText(wait: WakeWait, timeZone: string): string {
+  const at = (iso: string) =>
+    new Intl.DateTimeFormat('en-CA', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(
+      new Date(iso),
+    );
+  const why = wait.last === 'check-failed' ? 'the wake check did not complete' : 'lid closed';
+  return `waiting for the Mac to wake since ${at(wait.since)} (${why}; ${wait.checks} ${wait.checks === 1 ? 'check' : 'checks'}; gives up at ${at(wait.deadline)})`;
+}
+
 /** Live state of one edition run, returned by `progressQuery` and at completion. */
 export interface EditionProgress {
   editionDate: string;
@@ -178,11 +240,22 @@ export interface EditionProgress {
    */
   pageExcerpts?: Record<string, number>;
   /**
+   * Candidates the reserve pool's sufficiency gate kept out of the edition, with reasons.
+   * Absent for runs before the 'reserve-pool-selection' patch, and until the commit step.
+   */
+  skippedCandidates?: SkippedCandidate[];
+  /**
    * One entry per requested podcast language, once the episode children have
    * been started. 'started' says nothing about how the episode ends: that is in
    * the child workflow and the `episodes` row. Absent when none were requested.
    */
   episodes?: EpisodeOutcome[];
+  /**
+   * Set while the run waits at the sustainable-wake gate (stage
+   * 'waiting-for-wake') and kept afterwards as the record of that wait.
+   * Absent when the host was awake at the first check.
+   */
+  wakeWait?: WakeWait;
   /** Set once an approve/reject update lands (or the timeout decides). */
   decision?: ApprovalDecision;
   /** The reason passed with a reject update, when one was given. */
@@ -269,6 +342,14 @@ export const APPROVAL_MODES: readonly ApprovalMode[] = ['required', 'auto'];
  * unaffected.
  */
 export function validateDailyEditionInput(input: DailyEditionInput): void {
+  // The date names files the edition writes and the circuit breaker's rollback
+  // deletes (.data/editions/<date>.md|json|xml): only a real YYYY-MM-DD passes.
+  if (input.editionDate !== undefined) {
+    if (typeof input.editionDate !== 'string') {
+      throw new Error(`Invalid edition date "${String(input.editionDate)}", expected YYYY-MM-DD`);
+    }
+    parseEditionDate(input.editionDate);
+  }
   if (input.approval !== undefined && !APPROVAL_MODES.includes(input.approval)) {
     throw new Error(`Invalid approval mode "${input.approval}" (expected 'required' or 'auto')`);
   }
@@ -291,6 +372,19 @@ export function validateDailyEditionInput(input: DailyEditionInput): void {
         `Invalid podcast languages ${JSON.stringify(languages)} (expected a list of ${PODCAST_LANGUAGES.join(', ')} without repeats)`,
       );
     }
+  }
+  if (input.minStories !== undefined) {
+    if (typeof input.minStories !== 'number' || !Number.isInteger(input.minStories) || input.minStories < 1) {
+      throw new Error(`Invalid minStories "${String(input.minStories)}" (expected a whole number >= 1)`);
+    }
+  }
+  if (input.wakePollInterval !== undefined) {
+    if (typeof input.wakePollInterval !== 'string') {
+      throw new Error(
+        `Invalid wakePollInterval "${String(input.wakePollInterval)}" (examples: '5 minutes', '1 second')`,
+      );
+    }
+    parseApprovalTimeoutMs(input.wakePollInterval);
   }
 }
 

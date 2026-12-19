@@ -14,7 +14,9 @@ import { Client, Connection } from '@temporalio/client';
 import { loadClientConnectConfig } from '@temporalio/envconfig';
 import {
   DAILY_SCHEDULE_ID,
+  liveScheduleDrift,
   podcastLanguagesFromEnv,
+  scheduleDriftWarning,
   upsertDailyEditionSchedule,
   upsertWeeklyEpisodeSchedule,
   WEEKLY_EPISODE_SCHEDULE_ID,
@@ -27,6 +29,8 @@ const nextRuns = async (client: Client, id: string) =>
   (await client.schedule.getHandle(id).describe()).info.nextActionTimes.map((d) => d.toISOString()).join(', ');
 try {
   const client = new Client({ connection, namespace: config.namespace ?? 'default' });
+  const before = await liveScheduleDrift(client.schedule);
+  if (before.length > 0) console.log(`Applying the code's schedules over: ${before.join('; ')}`);
   const daily = await upsertDailyEditionSchedule(client.schedule);
   console.log(
     `Schedule ${DAILY_SCHEDULE_ID} ${daily}: Mon-Fri 06:30 America/Toronto, news only, overlap SKIP, catch-up 12 hours. Next runs: ${await nextRuns(client, DAILY_SCHEDULE_ID)}`,
@@ -41,6 +45,14 @@ try {
     console.log(
       `Schedule ${WEEKLY_EPISODE_SCHEDULE_ID} ${weekly}: Saturday 08:00 America/Toronto, ${podcastLanguages.join(', ')}${paused ? ', PAUSED (podcasts are off; unpause to resume)' : ''}. Next runs: ${await nextRuns(client, WEEKLY_EPISODE_SCHEDULE_ID)}`,
     );
+  }
+  // What the worker, pnpm status and the morning check compare: it must agree now.
+  const left = await liveScheduleDrift(client.schedule);
+  if (left.length > 0) {
+    console.error(scheduleDriftWarning(left));
+    if (left.some((line) => line.startsWith(DAILY_SCHEDULE_ID))) process.exitCode = 1;
+  } else {
+    console.log('The live schedules match the code.');
   }
 } finally {
   await connection.close();
