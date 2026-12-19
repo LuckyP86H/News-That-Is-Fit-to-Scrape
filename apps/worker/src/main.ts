@@ -6,6 +6,7 @@ import { ollama } from 'ollama-ai-provider-v2';
 import { createActivities, defaultDeps, describeModelChains } from './activities/index.ts';
 import { createSleepLockManager } from './power.ts';
 import { AUDIO_TASK_QUEUE, LLM_TASK_QUEUE, TASK_QUEUE } from './queues.ts';
+import { activitiesByQueue } from './worker-queues.ts';
 
 export { AUDIO_TASK_QUEUE, LLM_TASK_QUEUE, TASK_QUEUE } from './queues.ts';
 
@@ -16,15 +17,7 @@ const sleepLocks = createSleepLockManager();
 try {
   const deps = defaultDeps();
   console.log(`Model chains: ${describeModelChains(deps)}`);
-  const {
-    summarizeStory,
-    checkSummary,
-    discardSummary,
-    checkHackerNewsArticle,
-    checkVocabulary,
-    synthesizeEpisode,
-    ...newsroomActivities
-  } = createActivities(deps);
+  const byQueue = activitiesByQueue(createActivities(deps));
   // Step 10: the deep-dive agent's model calls become activities through
   // this plugin; its model provider is the same local Ollama as the rest
   // of the newsroom. The provider's type predates the plugin's ProviderV4
@@ -41,7 +34,7 @@ try {
     namespace: config.namespace ?? 'default',
     taskQueue: TASK_QUEUE,
     workflowsPath: fileURLToPath(new URL('./workflows/index.ts', import.meta.url)),
-    activities: sleepLocks.wrapActivities({ ...newsroomActivities, discardSummary }),
+    activities: sleepLocks.wrapActivities(byQueue[TASK_QUEUE]),
     plugins: [aiSdkPlugin],
   });
   // LLM worker: serialized (1) when local Ollama leads the writer chain so M3 memory is never contended;
@@ -59,13 +52,7 @@ try {
     connection,
     namespace: config.namespace ?? 'default',
     taskQueue: LLM_TASK_QUEUE,
-    activities: sleepLocks.wrapActivities({
-      summarizeStory,
-      checkSummary,
-      discardSummary,
-      checkHackerNewsArticle,
-      checkVocabulary,
-    }),
+    activities: sleepLocks.wrapActivities(byQueue[LLM_TASK_QUEUE]),
     plugins: [aiSdkPlugin],
     maxConcurrentActivityTaskExecutions: llmConcurrency,
   });
@@ -74,7 +61,7 @@ try {
     connection,
     namespace: config.namespace ?? 'default',
     taskQueue: AUDIO_TASK_QUEUE,
-    activities: sleepLocks.wrapActivities({ synthesizeEpisode }),
+    activities: sleepLocks.wrapActivities(byQueue[AUDIO_TASK_QUEUE]),
     maxConcurrentActivityTaskExecutions: 1,
   });
   await Promise.all([newsroom.run(), llmWorker.run(), audioWorker.run()]);

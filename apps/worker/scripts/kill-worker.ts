@@ -10,8 +10,9 @@ import { DefaultLogger, NativeConnection, Runtime, Worker } from '@temporalio/wo
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { ollama } from 'ollama-ai-provider-v2';
-import { type ActivityDeps, createActivities } from '../src/activities/index.ts';
+import { type ActivityDeps, type Activities, createActivities } from '../src/activities/index.ts';
 import { LLM_TASK_QUEUE, TASK_QUEUE } from '../src/queues.ts';
+import { activitiesByQueue } from '../src/worker-queues.ts';
 import { CHECK_OK, fixtureFetch, GOOD_SUMMARY, NOW } from '../test/helpers.ts';
 
 // Keep the test output to the script's own lines: the SDK's INFO logs (webpack bundle
@@ -85,22 +86,22 @@ for (const [name, fn] of Object.entries(acts)) {
     return (fn as (...a: never[]) => Promise<unknown>)(...args);
   };
 }
-const { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, checkVocabulary, ...newsroomActivities } =
-  logged;
+// The production split (worker-queues.ts), so the kill test cannot drift from main.ts.
+const byQueue = activitiesByQueue(logged as unknown as Activities);
 
 const connection = await NativeConnection.connect({ address: process.env.TEMPORAL_ADDRESS ?? 'localhost:7233' });
 const newsroom = await Worker.create({
   connection,
   taskQueue: TASK_QUEUE,
   workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)),
-  activities: newsroomActivities,
+  activities: byQueue[TASK_QUEUE],
   // Step 10: the workflows bundle needs the AI SDK plugin's bundler polyfills to load.
   plugins: [new AiSdkPlugin({ modelProvider: ollama as never })],
 });
 const llmWorker = await Worker.create({
   connection,
   taskQueue: LLM_TASK_QUEUE,
-  activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle, checkVocabulary },
+  activities: byQueue[LLM_TASK_QUEUE],
   maxConcurrentActivityTaskExecutions: 1,
 });
 appendFileSync(logFile, `${new Date().toISOString()} WORKER_READY\n`);

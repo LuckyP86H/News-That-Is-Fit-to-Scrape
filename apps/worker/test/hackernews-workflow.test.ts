@@ -179,7 +179,7 @@ describe('dailyEditionWorkflow Hacker News filter (Step 10)', () => {
     const llmWorker = await Worker.create({
       connection: env.nativeConnection,
       taskQueue: 'llm',
-      activities: { summarizeStory, checkSummary, discardSummary, checkHackerNewsArticle: flakyCheck },
+      activities: { summarizeStory, checkSummary, discardSummary, checkVocabulary, checkHackerNewsArticle: flakyCheck },
       maxConcurrentActivityTaskExecutions: 1,
     });
     const runs = Promise.all([newsroom.run(), llmWorker.run()]);
@@ -227,7 +227,7 @@ describe('dailyEditionWorkflow Hacker News filter (Step 10)', () => {
     // behaviour (edition FAILED when a post-check discard failed).
     const deps: ActivityDeps = testDeps({ fetch: hnFetch() });
     const acts = createActivities(deps);
-    const { summarizeStory, checkSummary, discardSummary, ...newsroomActivities } = acts;
+    const { summarizeStory, checkSummary, discardSummary, checkVocabulary, ...newsroomActivities } = acts;
     const newsroom = await Worker.create({
       connection: env.nativeConnection,
       taskQueue: 'newsroom',
@@ -242,6 +242,7 @@ describe('dailyEditionWorkflow Hacker News filter (Step 10)', () => {
         summarizeStory,
         checkSummary,
         discardSummary,
+        checkVocabulary,
         checkHackerNewsArticle: async () => {
           throw new Error('model unavailable');
         },
