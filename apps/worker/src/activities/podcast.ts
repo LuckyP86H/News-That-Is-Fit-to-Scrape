@@ -27,7 +27,7 @@ import { getEditionStories, schema } from '@newsroom/core/db';
 import { ApplicationFailure, Context } from '@temporalio/activity';
 import { and, eq } from 'drizzle-orm';
 import { decodeToPcm, joinSegments, renderMp3, trimSilence } from '../podcast/audio.ts';
-import { assertWithinBudget, costUsd, MAX_AUDIO_LENGTH_RATIO, TtsBudgetError } from '../podcast/budget.ts';
+import { assertWithinBudget, audioOutOfBounds, costUsd, TtsBudgetError } from '../podcast/budget.ts';
 import { audioCacheDir, pruneCache, readCachedSegment, segmentKey, writeCachedSegment } from '../podcast/cache.ts';
 import {
   applyLexicon,
@@ -121,9 +121,11 @@ const DAY_MS = 24 * 60 * 60_000;
 /** Rate limits shorter than this are waited out inside the attempt. */
 const INLINE_WAIT_MAX_MS = 90_000;
 const INLINE_WAITS_PER_SEGMENT = 3;
-/** Audio outside this share of the expected length is truncated or looping. */
-const LENGTH_BOUNDS = { min: 0.45, max: MAX_AUDIO_LENGTH_RATIO };
-/** Times one request may come back unusable, each one billed, before giving up for good. */
+/**
+ * Times one request may come back unusable, each one billed, before giving up for good. For a voice that
+ * works line by line each line is its own request: one bad line is bought again alone, and two different
+ * lines that each fail once do not end the episode.
+ */
 const MAX_UNUSABLE_PER_REQUEST = 2;
 const CHUNK_GAP_MS = 300;
 
@@ -465,7 +467,8 @@ export function podcastActivities(deps: ActivityDeps) {
         const callVoice = async (req: DialogueRequest): Promise<DialogueAudio> => {
           const estimate = voice.estimateUsage(req);
           let waits = 0;
-          let unusable = 0;
+          /** Unusable answers so far: per line for a line-by-line voice, else for the whole request. */
+          const unusable = new Map<string, number>();
           for (;;) {
             signal.throwIfAborted();
             assertWithinBudget(db, settings, voice.model, estimate, deps.now());
@@ -479,7 +482,6 @@ export function podcastActivities(deps: ActivityDeps) {
               const audio = await voice.synthesize({
                 ...req,
                 cacheDir,
-                ignoreTurnCache: unusable > 0,
                 onTurnProgress: ({ turnDone, turnTotal }) => {
                   progress.currentTurn = { done: turnDone, total: turnTotal };
                   ctx.heartbeat(progress);
@@ -501,12 +503,17 @@ export function podcastActivities(deps: ActivityDeps) {
                 },
               });
               billed = audio.usage;
-              const expected = req.turns.reduce((sum, t) => sum + estimatedSeconds(t.text, language), 0);
-              const actual = pcmSeconds(audio);
-              if (actual < expected * LENGTH_BOUNDS.min || actual > expected * LENGTH_BOUNDS.max + 5) {
-                throw new TtsUnusableAudioError(
-                  `Unusable audio: ${actual.toFixed(1)} s for a segment expected to take about ${expected.toFixed(1)} s`,
-                );
+              // A voice that works line by line has held every line to these bounds already. Checking
+              // the stitched whole again could only fail on what it never synthesized (the other host's
+              // |backchannels|, the gaps) and would buy every cached line once more to learn nothing.
+              if (!handledPerTurn) {
+                const expected = req.turns.reduce((sum, t) => sum + estimatedSeconds(t.text, language), 0);
+                const actual = pcmSeconds(audio);
+                if (audioOutOfBounds(actual, expected)) {
+                  throw new TtsUnusableAudioError(
+                    `Unusable audio: ${actual.toFixed(1)} s for a segment expected to take about ${expected.toFixed(1)} s`,
+                  );
+                }
               }
               ok = true;
               delete progress.currentTurn;
@@ -515,9 +522,13 @@ export function podcastActivities(deps: ActivityDeps) {
               if (err instanceof TtsUnusableAudioError) {
                 billed ??= err.usage;
                 // Retried here and counted: left to the activity's retries it
-                // would be bought again on every one of them.
-                if (++unusable < MAX_UNUSABLE_PER_REQUEST) continue;
-                throw nonRetryable('TtsUnusableAudio', `${err.message} (${unusable} times)`);
+                // would be bought again on every one of them. A bad line was
+                // never cached, so trying again buys that line alone.
+                const scope = err.line ?? 'request';
+                const times = (unusable.get(scope) ?? 0) + 1;
+                unusable.set(scope, times);
+                if (times < MAX_UNUSABLE_PER_REQUEST) continue;
+                throw nonRetryable('TtsUnusableAudio', `${err.message} (${times} times)`);
               }
               if (
                 err instanceof TtsQuotaError &&

@@ -26,6 +26,15 @@ export function minimaxStatus(code: number): number {
   return 500;
 }
 
+/**
+ * What MiniMax bills for a text, for estimates made before the call: each Chinese character counts as 2,
+ * every other character (letters, digits, punctuation, spaces) as 1 (its pricing guide). A line counted
+ * as `text.length` alone would reserve and record half of what a Mandarin episode costs.
+ */
+export function minimaxBilledCharacters(text: string): number {
+  return text.length + (text.match(/\p{Script=Han}/gu)?.length ?? 0);
+}
+
 interface MinimaxResponse {
   data?: { audio?: string; status?: number } | null;
   extra_info?: { usage_characters?: number; audio_length?: number } | null;
@@ -87,11 +96,16 @@ export function minimaxSpeechModel(options: {
       if (code !== 0) fail(minimaxStatus(code), `${code} ${parsed.base_resp?.status_msg ?? ''}`.trim());
       const hex = parsed.data?.audio;
       if (!hex || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) return fail(502, 'no audio in the response');
+      const billed = parsed.extra_info?.usage_characters;
       return {
         audio: Uint8Array.from(Buffer.from(hex, 'hex')),
         // No warning for the ignored `instructions`: it would repeat on every line.
         warnings: [],
-        usage: { characters: parsed.extra_info?.usage_characters ?? call.text.length },
+        usage: { characters: billed ?? minimaxBilledCharacters(call.text) },
+        // The AI SDK's generateSpeech drops `usage`; provider metadata reaches the caller.
+        ...(typeof billed === 'number' && Number.isFinite(billed) && billed >= 0
+          ? { providerMetadata: { minimax: { usageCharacters: billed } } }
+          : {}),
         response: { timestamp: new Date(), modelId, headers },
       };
     },

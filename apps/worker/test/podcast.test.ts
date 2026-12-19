@@ -29,6 +29,7 @@ import { REPAIR_MARKER, repairPrompt, WRITER_MARKER } from '../src/podcast/promp
 import { reviseScript, scriptVersionFor, showContext } from '../src/podcast/script.ts';
 import { fakeVoice } from '../src/voice/fake.ts';
 import { lineByLineVoice } from '../src/voice/line-by-line.ts';
+import { minimaxBilledCharacters, minimaxSpeechModel } from '../src/voice/minimax.ts';
 import type { DialogueVoice } from '../src/voice/port.ts';
 import { dailyEditionWorkflow, episodeWorkflow } from '../src/workflows/index.ts';
 import { aiSdkTestPlugin, mockModel, NOW, recordingExportUploader, testDeps } from './helpers.ts';
@@ -342,6 +343,129 @@ describe.skipIf(!hasFfmpeg)('synthesis and export (fake voice)', () => {
       new MockActivityEnvironment().run(acts.synthesizeEpisode, { editionDate: DATE, language: 'en', scriptVersion }),
     ).rejects.toMatchObject({ type: 'TtsBudgetExceeded' });
     expect(counting.requests()).toBe(0);
+  });
+});
+
+/**
+ * Eighteen made-up lines for one segment: the shape of the 2026-12-13 weekly's seg2 (18 turns, about
+ * 1,800 characters), which never finished because every attempt restarted it from its first turn.
+ */
+const SEG2_LINES = Array.from(
+  { length: 18 },
+  (_, i) => `Line ${i + 1}: the Northwind team moved its query cache onto the machines that answer requests.`,
+);
+
+/** A published edition with a passed script of one segment holding `lines`, the hosts taking turns. */
+function seedSegment(deps: ReturnType<typeof testDeps>, lines: string[]): { scriptVersion: string } {
+  deps.db.insert(schema.editions).values({ date: DATE, status: 'published', storyCount: 0 }).run();
+  const script: EpisodeScript = {
+    language: 'en',
+    date: DATE,
+    title: 'A cache moves closer',
+    description: 'Two hosts on one synthetic story.',
+    segments: [
+      {
+        kind: 'story',
+        title: 'Northwind',
+        turns: lines.map((text, i) => ({ speaker: i % 2 === 0 ? 'Mia' : 'Leo', kind: 'observe' as const, text })),
+      },
+    ],
+  };
+  const scriptVersion = 'v-seg2';
+  deps.db
+    .insert(schema.episodeScripts)
+    .values({ date: DATE, language: 'en', scriptVersion, script, verdict: 'passed', model: 'mock' })
+    .run();
+  return { scriptVersion };
+}
+
+/**
+ * The MiniMax voice as the registry builds it, over a fake MiniMax whose audio for a line lasts
+ * `seconds(text, call)` (call counts from 1). No network, no key, no cost; `texts` is every line asked for.
+ */
+function fakeMinimaxVoice(seconds: (text: string, call: number) => number) {
+  const texts: string[] = [];
+  const fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const { text } = JSON.parse(String(init?.body)) as { text: string };
+    texts.push(text);
+    return new Response(
+      JSON.stringify({
+        // The fake's "file" is its own length in seconds, which `decode` below turns into that much audio.
+        data: { audio: Buffer.from(String(seconds(text, texts.length))).toString('hex'), status: 2 },
+        extra_info: { usage_characters: minimaxBilledCharacters(text) },
+        base_resp: { status_code: 0, status_msg: 'success' },
+      }),
+    );
+  }) as typeof globalThis.fetch;
+  const voice = lineByLineVoice({
+    provider: 'minimax',
+    model: minimaxSpeechModel({ apiKey: 'test-key', modelId: 'speech-2.8-turbo', fetch }),
+    modelId: 'speech-2.8-turbo',
+    decode: async (file, sampleRate) => ({
+      pcm: new Uint8Array(Math.round(Number(Buffer.from(file).toString()) * sampleRate) * 2),
+      sampleRate,
+    }),
+    billedCharacters: minimaxBilledCharacters,
+  });
+  return { voice, texts };
+}
+
+describe.skipIf(!hasFfmpeg)('line-by-line synthesis and its ledger (fake MiniMax)', () => {
+  const synthesize = async (voice: DialogueVoice, lines = SEG2_LINES) => {
+    const deps = testDeps({ voiceFor: () => voice });
+    const { scriptVersion } = seedSegment(deps, lines);
+    const run = new MockActivityEnvironment().run(createActivities(deps).synthesizeEpisode, {
+      editionDate: DATE,
+      language: 'en',
+      scriptVersion,
+    });
+    return { run, calls: () => deps.db.select().from(schema.ttsCalls).all() };
+  };
+  const full = (text: string) => estimatedSeconds(text, 'en');
+
+  test('(2026-12-13 seg2) one unusable line is bought again alone; the turns before it come from the cache', async () => {
+    // The 10th line comes back at a tenth of its length; every other line as long as its text needs.
+    const minimax = fakeMinimaxVoice((text, call) => full(text) * (call === 10 ? 0.1 : 1));
+    const { run, calls } = await synthesize(minimax.voice);
+
+    await expect(run).resolves.toMatchObject({ synthesized: 1, reused: 0 });
+    // Ten lines, the 10th again, then the eight after it: 19 requests, not 10 + 18.
+    expect(minimax.texts).toHaveLength(19);
+    expect(minimax.texts[10]).toBe(SEG2_LINES[9]);
+    expect(new Set(minimax.texts).size).toBe(18);
+    // One row per request, the unusable one billed too.
+    expect(calls()).toHaveLength(19);
+    expect(calls().filter((c) => !c.ok)).toHaveLength(1);
+    expect(calls().every((c) => c.costUsd > 0)).toBe(true);
+  });
+
+  test('two different lines that each come back unusable once do not end the episode', async () => {
+    const minimax = fakeMinimaxVoice((text, call) => full(text) * (call === 4 || call === 13 ? 0.1 : 1));
+    const { run } = await synthesize(minimax.voice);
+
+    await expect(run).resolves.toMatchObject({ synthesized: 1 });
+    expect(minimax.texts).toHaveLength(20);
+  });
+
+  test('the same line unusable twice ends the episode, and no other line was bought twice', async () => {
+    const minimax = fakeMinimaxVoice((text) => full(text) * (text === SEG2_LINES[9] ? 0.1 : 1));
+    const { run, calls } = await synthesize(minimax.voice);
+
+    await expect(run).rejects.toMatchObject({ type: 'TtsUnusableAudio', nonRetryable: true });
+    expect(minimax.texts).toHaveLength(11);
+    expect(calls().map((c) => c.ok)).toEqual([...Array(9).fill(true), false, false]);
+    expect(calls().every((c) => c.costUsd > 0)).toBe(true);
+  });
+
+  test('lines that each pass are not re-checked as a stitched whole and bought again', async () => {
+    // Brisk lines, each within bounds, with the other host's |backchannel| in every turn: the line-by-line
+    // voice never speaks those words, so a whole-segment estimate that counts them is longer than the audio.
+    const lines = SEG2_LINES.map((l) => `${l} |right, yes, exactly, that is the part that surprised me|`);
+    const minimax = fakeMinimaxVoice((text) => full(text) * 0.6);
+    const { run } = await synthesize(minimax.voice, lines);
+
+    await expect(run).resolves.toMatchObject({ synthesized: 1 });
+    expect(minimax.texts).toHaveLength(18);
   });
 });
 
