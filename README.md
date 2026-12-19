@@ -177,6 +177,7 @@ pnpm --filter @newsroom/worker start-edition 2026-11-22 # or a specific date
 # The workflow ID is edition-<date>, so a second concurrent run for the same date is refused.
 # The published edition lands in .data/published/<date>.md
 pnpm kill-test                 # the crash-and-resume proof (needs the dev server, no LLM)
+pnpm resilience-test           # lid closed at the slot, then a model outage: wait, roll back, retry (dev server, no LLM)
 ```
 
 Approve an edition from the console (Step 5):
