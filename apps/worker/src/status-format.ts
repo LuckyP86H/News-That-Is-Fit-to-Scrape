@@ -52,6 +52,8 @@ export function noRunText(why: NoRunReason): string {
       return 'no run: before the daily schedule existed';
     case 'no-schedule':
       return 'no run: there is no daily schedule (pnpm schedule:upsert creates it)';
+    case 'overdue':
+      return 'no run yet: the slot has passed and the schedule still owes its catch-up run (the Mac was asleep)';
     case 'not-started':
       return 'no run: the schedule never started it (the Mac off or asleep past the catch-up window, or the schedule paused then)';
     case 'temporal-unavailable':
@@ -73,6 +75,8 @@ function noEditionProblem(why: NoRunReason): string {
       return 'No edition today.';
     case 'before-schedule':
       return 'No edition today: the daily schedule did not exist yet.';
+    case 'overdue':
+      return 'No edition today: the schedule still has not started the catch-up run for the slot the Mac slept through.';
     case 'not-started':
       return 'No edition today: the schedule did not start a run.';
     case 'temporal-unavailable':
@@ -97,7 +101,9 @@ function editionText(day: DayStatus): string {
   switch (e.kind) {
     case 'published': {
       const of = e.clustered >= e.stories && e.clustered > 0 ? ` of ${e.clustered}` : '';
-      return `published ${e.stories}${of} ${e.stories === 1 && !of ? 'story' : 'stories'}${e.exportStatus === 'failed' ? ' · web export FAILED' : ''}`;
+      const exported =
+        e.exportStatus === 'failed' ? ' · web export FAILED' : e.exportPending ? ' · web export pending' : '';
+      return `published ${e.stories}${of} ${e.stories === 1 && !of ? 'story' : 'stories'}${exported}`;
     }
     case 'rejected':
       return `rejected${e.reason ? `: ${clip(e.reason, 80)}` : ''}`;
@@ -274,6 +280,7 @@ export function morningProblems(
         );
       }
       if (e.exportStatus === 'failed') problems.push('The web export failed, so readers cannot see the edition.');
+      if (e.exportPending) problems.push('The web export has not finished, so readers may not see the edition yet.');
       break;
     }
     case 'rejected':

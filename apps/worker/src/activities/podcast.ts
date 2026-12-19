@@ -27,7 +27,7 @@ import { getEditionStories, schema } from '@newsroom/core/db';
 import { ApplicationFailure, Context } from '@temporalio/activity';
 import { and, eq } from 'drizzle-orm';
 import { decodeToPcm, joinSegments, renderMp3, trimSilence } from '../podcast/audio.ts';
-import { assertWithinBudget, costUsd, MAX_AUDIO_LENGTH_RATIO, TtsBudgetError } from '../podcast/budget.ts';
+import { assertWithinBudget, audioOutOfBounds, costUsd, TtsBudgetError } from '../podcast/budget.ts';
 import { audioCacheDir, pruneCache, readCachedSegment, segmentKey, writeCachedSegment } from '../podcast/cache.ts';
 import {
   applyLexicon,
@@ -105,10 +105,11 @@ export interface SynthesisResult {
   reused: number;
 }
 
-/** Progress carried in heartbeats: the cache keys of the finished segments. */
+/** Progress carried in heartbeats: the cache keys of the finished segments (plus in-segment turn progress). */
 export interface SynthesisProgress {
   done: string[];
   total: number;
+  currentTurn?: { done: number; total: number };
 }
 
 const HEARTBEAT_EVERY_MS = 10_000;
@@ -120,9 +121,11 @@ const DAY_MS = 24 * 60 * 60_000;
 /** Rate limits shorter than this are waited out inside the attempt. */
 const INLINE_WAIT_MAX_MS = 90_000;
 const INLINE_WAITS_PER_SEGMENT = 3;
-/** Audio outside this share of the expected length is truncated or looping. */
-const LENGTH_BOUNDS = { min: 0.45, max: MAX_AUDIO_LENGTH_RATIO };
-/** Times one request may come back unusable, each one billed, before giving up for good. */
+/**
+ * Times one request may come back unusable, each one billed, before giving up for good. For a voice that
+ * works line by line each line is its own request: one bad line is bought again alone, and two different
+ * lines that each fail once do not end the episode.
+ */
 const MAX_UNUSABLE_PER_REQUEST = 2;
 const CHUNK_GAP_MS = 300;
 
@@ -443,38 +446,89 @@ export function podcastActivities(deps: ActivityDeps) {
         let reused = 0;
         let lastCallAt = 0;
 
+        const recordTtsCall = (billed: Usage | undefined, fallbackUnit: Usage['unit'], ms: number, ok: boolean) => {
+          const usage = billed ?? { unit: fallbackUnit, amount: 0 };
+          db.insert(schema.ttsCalls)
+            .values({
+              date: editionDate,
+              language,
+              provider: voice.provider,
+              model: voice.model,
+              unit: usage.unit,
+              amount: usage.amount,
+              costUsd: billed ? costUsd(settings, voice.model, usage) : 0,
+              ms,
+              ok,
+              createdAt: deps.now().toISOString(),
+            })
+            .run();
+        };
+
         const callVoice = async (req: DialogueRequest): Promise<DialogueAudio> => {
           const estimate = voice.estimateUsage(req);
           let waits = 0;
-          let unusable = 0;
+          /** Unusable answers so far: per line for a line-by-line voice, else for the whole request. */
+          const unusable = new Map<string, number>();
           for (;;) {
             signal.throwIfAborted();
             assertWithinBudget(db, settings, voice.model, estimate, deps.now());
             const pause = lastCallAt + settings.synthesis.minSecondsBetweenRequests * 1000 - Date.now();
             if (pause > 0) await sleep(pause, undefined, { signal });
             const started = Date.now();
-            lastCallAt = started;
             let billed: Usage | undefined;
             let ok = false;
+            let handledPerTurn = false;
             try {
-              const audio = await voice.synthesize(req);
+              const audio = await voice.synthesize({
+                ...req,
+                cacheDir,
+                onTurnProgress: ({ turnDone, turnTotal }) => {
+                  progress.currentTurn = { done: turnDone, total: turnTotal };
+                  ctx.heartbeat(progress);
+                },
+                beforeProviderCall: async (turnEstimate) => {
+                  signal.throwIfAborted();
+                  assertWithinBudget(db, settings, voice.model, turnEstimate, deps.now());
+                  const turnPause = lastCallAt + settings.synthesis.minSecondsBetweenRequests * 1000 - Date.now();
+                  if (turnPause > 0) await sleep(turnPause, undefined, { signal });
+                  lastCallAt = Date.now();
+                  ctx.heartbeat(progress);
+                },
+                onPerTurnLedger: () => {
+                  handledPerTurn = true;
+                },
+                recordProviderCall: (call) => {
+                  handledPerTurn = true;
+                  recordTtsCall(call.billed, call.estimated.unit, call.ms, call.ok);
+                },
+              });
               billed = audio.usage;
-              const expected = req.turns.reduce((sum, t) => sum + estimatedSeconds(t.text, language), 0);
-              const actual = pcmSeconds(audio);
-              if (actual < expected * LENGTH_BOUNDS.min || actual > expected * LENGTH_BOUNDS.max + 5) {
-                throw new TtsUnusableAudioError(
-                  `Unusable audio: ${actual.toFixed(1)} s for a segment expected to take about ${expected.toFixed(1)} s`,
-                );
+              // A voice that works line by line has held every line to these bounds already. Checking
+              // the stitched whole again could only fail on what it never synthesized (the other host's
+              // |backchannels|, the gaps) and would buy every cached line once more to learn nothing.
+              if (!handledPerTurn) {
+                const expected = req.turns.reduce((sum, t) => sum + estimatedSeconds(t.text, language), 0);
+                const actual = pcmSeconds(audio);
+                if (audioOutOfBounds(actual, expected)) {
+                  throw new TtsUnusableAudioError(
+                    `Unusable audio: ${actual.toFixed(1)} s for a segment expected to take about ${expected.toFixed(1)} s`,
+                  );
+                }
               }
               ok = true;
+              delete progress.currentTurn;
               return audio;
             } catch (err) {
               if (err instanceof TtsUnusableAudioError) {
                 billed ??= err.usage;
                 // Retried here and counted: left to the activity's retries it
-                // would be bought again on every one of them.
-                if (++unusable < MAX_UNUSABLE_PER_REQUEST) continue;
-                throw nonRetryable('TtsUnusableAudio', `${err.message} (${unusable} times)`);
+                // would be bought again on every one of them. A bad line was
+                // never cached, so trying again buys that line alone.
+                const scope = err.line ?? 'request';
+                const times = (unusable.get(scope) ?? 0) + 1;
+                unusable.set(scope, times);
+                if (times < MAX_UNUSABLE_PER_REQUEST) continue;
+                throw nonRetryable('TtsUnusableAudio', `${err.message} (${times} times)`);
               }
               if (
                 err instanceof TtsQuotaError &&
@@ -489,23 +543,12 @@ export function podcastActivities(deps: ActivityDeps) {
               }
               throw err;
             } finally {
-              // One row per request that reached the provider. A refused request
-              // bills nothing; audio that arrived is billed even if unusable.
-              const usage = billed ?? { unit: estimate.unit, amount: 0 };
-              db.insert(schema.ttsCalls)
-                .values({
-                  date: editionDate,
-                  language,
-                  provider: voice.provider,
-                  model: voice.model,
-                  unit: usage.unit,
-                  amount: usage.amount,
-                  costUsd: billed ? costUsd(settings, voice.model, usage) : 0,
-                  ms: Date.now() - started,
-                  ok,
-                  createdAt: deps.now().toISOString(),
-                })
-                .run();
+              // Single-request voices (e.g. geminiDialogueVoice, test fakes) record one row here;
+              // line-by-line adapters already recorded each provider HTTP call via recordProviderCall.
+              if (!handledPerTurn) {
+                lastCallAt = started;
+                recordTtsCall(billed, estimate.unit, Date.now() - started, ok);
+              }
             }
           }
         };

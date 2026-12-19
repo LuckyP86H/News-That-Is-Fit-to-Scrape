@@ -29,6 +29,7 @@ import {
   normalizeEditionProgress,
   type ProgressState,
 } from './progress';
+import { scheduledRunFromSchedule } from './scheduled-run';
 
 let clientPromise: Promise<Client> | undefined;
 
@@ -94,7 +95,9 @@ function scheduledStartOf(searchAttributes: Record<string, unknown>): Date | und
  * is this date's run — the same slot rule the workflow itself dates by, so
  * catch-up and backfill runs resolve to their slot's date, not the day
  * they happened to execute. A running scheduled run beats a finished one;
- * among finished ones the latest start wins. Returns undefined when no run
+ * among finished ones the latest start wins. When the search finds none, the
+ * schedule's own latest firing for the date is described by ID (Visibility
+ * lags a run the schedule has just started). Returns undefined when no run
  * of either origin exists for the date.
  */
 async function findEditionRun(client: Client, editionDate: EditionDate): Promise<EditionRun | undefined> {
@@ -125,8 +128,10 @@ async function findEditionRun(client: Client, editionDate: EditionDate): Promise
       best = candidate;
     }
   }
-  if (!best) return undefined;
-  return { handle: client.workflow.getHandle(best.workflowId), source: 'scheduled', workflowId: best.workflowId };
+  // Visibility may not have indexed a run the schedule has just started (a catch-up right after wake).
+  const workflowId = best?.workflowId ?? (await scheduledRunFromSchedule(client, editionDate, EDITION_TIME_ZONE));
+  if (!workflowId) return undefined;
+  return { handle: client.workflow.getHandle(workflowId), source: 'scheduled', workflowId };
 }
 
 /**

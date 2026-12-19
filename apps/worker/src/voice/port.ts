@@ -23,6 +23,24 @@ export interface DialogueTurn {
   kind?: TurnKind;
 }
 
+export interface TurnSynthesisProgress {
+  turnDone: number;
+  turnTotal: number;
+  cached: boolean;
+}
+
+export interface ProviderCallRecord {
+  /**
+   * What the provider billed, or may have billed: its own count when it reports one, else the estimate when
+   * audio arrived (even unusable audio) or when no answer came back (a timeout or cancellation the provider
+   * may still have finished). Absent only when the provider answered with a refusal, which bills nothing.
+   */
+  billed?: Usage;
+  estimated: Usage;
+  ms: number;
+  ok: boolean;
+}
+
 export interface DialogueRequest {
   language: Language;
   /** Speaker name → voice. */
@@ -30,6 +48,20 @@ export interface DialogueRequest {
   /** One segment (a story block), not a whole episode. */
   turns: DialogueTurn[];
   abortSignal?: AbortSignal;
+  /** Optional directory for atomic per-turn WAV caching (`lineByLineVoice`). */
+  cacheDir?: string;
+  /** Per-turn progress, carried in the activity's heartbeat details. */
+  onTurnProgress?: (progress: TurnSynthesisProgress) => void;
+  /** Pre-request hook for per-turn budget checks, cancellation, and rate-limit spacing. */
+  beforeProviderCall?: (estimated: Usage) => Promise<void>;
+  /**
+   * Called by an adapter that makes a request line by line: it reports every provider HTTP call through
+   * `recordProviderCall` and holds every line to the length bounds itself, so the caller neither records
+   * the request again nor re-checks (and re-buys) the stitched whole.
+   */
+  onPerTurnLedger?: () => void;
+  /** Immediate per-request ledger hook so partial-segment failures still record real provider spend. */
+  recordProviderCall?: (call: ProviderCallRecord) => void;
 }
 
 export interface Usage {
@@ -93,9 +125,15 @@ export class TtsUnusableAudioError extends Error {
   override readonly name = 'TtsUnusableAudio';
   /** What the provider billed, when the audio never reached the caller. */
   readonly usage: Usage | undefined;
-  constructor(message: string, usage?: Usage) {
+  /**
+   * The cache key of the one line that came back unusable, from an adapter that makes a request line by
+   * line. The lines before it are cached, so trying again buys this line alone.
+   */
+  readonly line: string | undefined;
+  constructor(message: string, usage?: Usage, line?: string) {
     super(message);
     this.usage = usage;
+    this.line = line;
   }
 }
 

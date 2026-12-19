@@ -50,8 +50,15 @@ export interface MorningOutcome {
 /** Whether the check should look again before judging. */
 function stillWaiting(look: MorningLook, waitedMs: number, options: MorningOptions): boolean {
   const { edition } = look.day;
-  if (edition.kind === 'running') return waitedMs < options.waitMinutes * 60_000;
-  // No run yet, but the slot has passed: a catch-up may be about to start it.
+  // A run still going, a published edition whose export has not finished, and a slot the
+  // schedule still owes (the Mac slept through it, and the catch-up can start minutes or a
+  // DarkWake later: 33 minutes on 2026-12-14) can all still change the verdict.
+  const unsettled =
+    edition.kind === 'running' ||
+    (edition.kind === 'published' && edition.exportPending === true) ||
+    (edition.kind === 'no-run' && edition.why === 'overdue');
+  if (unsettled) return waitedMs < options.waitMinutes * 60_000;
+  // No run and no owed slot: a catch-up that already fired may still be on its way into Temporal.
   const mayStart =
     edition.kind === 'no-run' && (edition.why === 'not-started' || edition.why === 'temporal-unavailable');
   return mayStart && waitedMs < options.graceMinutes * 60_000;

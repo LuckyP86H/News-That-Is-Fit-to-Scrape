@@ -13,7 +13,7 @@ import { loadEpisodeMaterial, WEEKLY_CANDIDATES } from '../src/podcast/material.
 import { producerPrompt, storyBlock } from '../src/podcast/prompts.ts';
 import { scriptVersionFor, showContext } from '../src/podcast/script.ts';
 import { addDays, localDate, weeklyEpisodeId } from '../src/workflows/episode.ts';
-import { weeklyEpisodeWorkflow } from '../src/workflows/index.ts';
+import { episodeWorkflow, weeklyEpisodeWorkflow } from '../src/workflows/index.ts';
 import { aiSdkTestPlugin, testDeps } from './helpers.ts';
 
 const WORKFLOWS_PATH = fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url));
@@ -192,6 +192,153 @@ describe('the weekly workflow', () => {
       for (const w of workers) w.shutdown();
       await running;
     }
+  }, 120_000);
+
+  test('fails visibly with WeeklyEpisodeFailed when every requested language fails', async () => {
+    const activities = {
+      // Registered so the episode's wake check (once the edition-resilience change lands) passes and
+      // writeEpisodeScript is what fails; otherwise the test would pass for the wrong reason.
+      async checkSustainableWake() {
+        return { sustainable: true, reason: 'awake' as const };
+      },
+      async writeEpisodeScript() {
+        throw new Error('speech provider timed out');
+      },
+      async checkEpisodeScript() {
+        return { ok: true, problems: [] };
+      },
+      async synthesizeEpisode() {
+        return { durationSeconds: 540, bytes: 1, synthesized: 1, reused: 0 };
+      },
+      async exportEpisode() {
+        return { audioKey: 'audio/week-en.mp3', keys: [] };
+      },
+      async markEpisodeFailed() {},
+      async exportEdition() {
+        return {};
+      },
+    };
+    const workers = await Promise.all(
+      ['newsroom', 'llm', 'audio'].map((taskQueue) =>
+        Worker.create({
+          connection: env.nativeConnection,
+          taskQueue,
+          activities,
+          ...(taskQueue === 'newsroom' ? { workflowsPath: WORKFLOWS_PATH, plugins: [aiSdkTestPlugin()] } : {}),
+        }),
+      ),
+    );
+    const running = Promise.all(workers.map((w) => w.run()));
+    try {
+      await expect(
+        env.client.workflow.execute(weeklyEpisodeWorkflow, {
+          taskQueue: 'newsroom',
+          workflowId: 'weekly-all-failed-test',
+          args: [{ languages: ['en'], toDate: '2026-12-05' }],
+        }),
+      ).rejects.toMatchObject({
+        cause: expect.objectContaining({
+          type: 'WeeklyEpisodeFailed',
+          message: expect.stringMatching(/Weekly episode .* failed for all languages/),
+        }),
+      });
+    } finally {
+      for (const w of workers) w.shutdown();
+      await running;
+    }
+  }, 120_000);
+
+  /** Stand-in episode activities: `zh` fails at its script; every script written is counted. */
+  function standIns() {
+    const written: string[] = [];
+    const activities = {
+      async checkSustainableWake() {
+        return { sustainable: true, reason: 'awake' as const };
+      },
+      async writeEpisodeScript(ref: { language: string }) {
+        written.push(ref.language);
+        if (ref.language === 'zh') throw new Error('no zh today');
+        return { scriptVersion: 'v-test', reused: false };
+      },
+      async checkEpisodeScript() {
+        return { ok: true, problems: [] };
+      },
+      async synthesizeEpisode() {
+        return { durationSeconds: 540, bytes: 1, synthesized: 1, reused: 0 };
+      },
+      async exportEpisode({ language }: { language: string }) {
+        return { audioKey: `audio/week-${language}.mp3`, keys: [], pageDate: '2026-11-27' };
+      },
+      async markEpisodeFailed() {},
+      async exportEdition() {
+        return {};
+      },
+    };
+    return { written, activities };
+  }
+
+  async function withWorkers(activities: object, run: () => Promise<void>) {
+    const workers = await Promise.all(
+      ['newsroom', 'llm', 'audio'].map((taskQueue) =>
+        Worker.create({
+          connection: env.nativeConnection,
+          taskQueue,
+          activities,
+          ...(taskQueue === 'newsroom' ? { workflowsPath: WORKFLOWS_PATH, plugins: [aiSdkTestPlugin()] } : {}),
+        }),
+      ),
+    );
+    const running = Promise.all(workers.map((w) => w.run()));
+    try {
+      await run();
+    } finally {
+      for (const w of workers) w.shutdown();
+      await running;
+    }
+  }
+
+  test('a week already made by hand is neither made again nor reported failed (podcast:make --week, then the schedule)', async () => {
+    const week = '2026-12-12';
+    const { written, activities } = standIns();
+    await withWorkers(activities, async () => {
+      // `pnpm podcast:make 2026-12-12 en --week` starts the one-episode workflow under the week's ID.
+      await env.client.workflow.execute(episodeWorkflow, {
+        taskQueue: 'newsroom',
+        workflowId: weeklyEpisodeId(week, 'en'),
+        args: [{ editionDate: week, fromDate: addDays(week, -6), language: 'en', onDemand: true }],
+      });
+      const result = await env.client.workflow.execute(weeklyEpisodeWorkflow, {
+        taskQueue: 'newsroom',
+        workflowId: 'weekly-made-by-hand',
+        args: [{ languages: ['en'], toDate: week }],
+      });
+      expect(result).toMatchObject({ made: [], failed: [], madeElsewhere: ['en'] });
+    });
+    expect(written).toEqual(['en']);
+  }, 120_000);
+
+  test('a re-run after en was made and zh failed retries zh only, and is not WeeklyEpisodeFailed when zh fails again', async () => {
+    const week = '2026-12-19';
+    const { written, activities } = standIns();
+    let triedBefore = 0;
+    await withWorkers(activities, async () => {
+      const first = await env.client.workflow.execute(weeklyEpisodeWorkflow, {
+        taskQueue: 'newsroom',
+        workflowId: 'weekly-partial-1',
+        args: [{ languages: ['en', 'zh'], toDate: week }],
+      });
+      expect(first).toMatchObject({ made: ['en'], failed: [{ language: 'zh' }] });
+      triedBefore = written.filter((l) => l === 'zh').length;
+      const again = await env.client.workflow.execute(weeklyEpisodeWorkflow, {
+        taskQueue: 'newsroom',
+        workflowId: 'weekly-partial-2',
+        args: [{ languages: ['en', 'zh'], toDate: week }],
+      });
+      expect(again).toMatchObject({ made: [], madeElsewhere: ['en'], failed: [{ language: 'zh' }] });
+    });
+    // en's script was written once; zh, which failed, was tried again.
+    expect(written.filter((l) => l === 'en')).toHaveLength(1);
+    expect(written.filter((l) => l === 'zh').length).toBeGreaterThan(triedBefore);
   }, 120_000);
 });
 
