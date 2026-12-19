@@ -128,6 +128,43 @@ describe('the morning check', () => {
     expect(caughtUp.notifications).toEqual([]);
   });
 
+  test('a slot the schedule still owes is waited for as long as a running edition, not just the grace (2026-12-14)', async () => {
+    const owed = day({ kind: 'no-run', why: 'overdue' });
+    // The catch-up started 33 minutes after the first look on 2026-12-14: far past the 10-minute grace.
+    const caughtUp = await run([
+      ...Array.from({ length: 33 }, () => ({ day: owed })),
+      { day: running },
+      { day: day({ kind: 'published', stories: 3, clustered: 20 }) },
+    ]);
+    expect(caughtUp.looks).toBe(35);
+    expect(caughtUp.notifications.map((n) => n.message)).toEqual(['Only 3 stories published, fewer than 10.']);
+
+    const neverStarted = await run([{ day: owed }], { ...OPTIONS, waitMinutes: 5 });
+    expect(neverStarted.looks).toBe(6);
+    expect(neverStarted.notifications.map((n) => n.message)).toEqual([
+      'No edition today: the schedule still has not started the catch-up run for the slot the Mac slept through.',
+    ]);
+  });
+
+  test('a published edition is not judged while its export is pending', async () => {
+    const exporting = day({ kind: 'published', stories: 20, clustered: 20, exportPending: true });
+    const failed = await run([
+      { day: exporting },
+      { day: exporting },
+      { day: day({ kind: 'published', stories: 20, clustered: 20, exportStatus: 'failed' }) },
+    ]);
+    expect(failed.looks).toBe(3);
+    expect(failed.notifications.map((n) => n.message)).toEqual([
+      'The web export failed, so readers cannot see the edition.',
+    ]);
+
+    const stuck = await run([{ day: exporting }], { ...OPTIONS, waitMinutes: 2 });
+    expect(stuck.looks).toBe(3);
+    expect(stuck.notifications.map((n) => n.message)).toEqual([
+      'The web export has not finished, so readers may not see the edition yet.',
+    ]);
+  });
+
   test('a check before the slot or on an unscheduled weekend judges nothing without waiting', async () => {
     for (const why of ['not-due', 'not-scheduled'] as const) {
       const { notifications, looks } = await run([{ day: day({ kind: 'no-run', why }) }]);

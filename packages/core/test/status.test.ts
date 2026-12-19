@@ -366,7 +366,7 @@ describe('dailyStatus with Temporal', () => {
     ]);
   });
 
-  test('an overdue slot still sitting in nextActionTimes right after wake reports not-started, not not-due', async () => {
+  test('an overdue slot still sitting in nextActionTimes right after wake reports overdue, not not-due (2026-12-15)', async () => {
     const db = openDb(':memory:');
     const seenFallbacks: (string | undefined)[] = [];
     const base = lookup({
@@ -401,7 +401,7 @@ describe('dailyStatus with Temporal', () => {
         now: new Date('2026-11-26T13:01:16Z'),
       })
     ).days;
-    expect(overdue?.edition).toEqual({ kind: 'no-run', why: 'not-started' });
+    expect(overdue?.edition).toEqual({ kind: 'no-run', why: 'overdue' });
 
     // For a date whose recentAction exists, dailyStatus forwards its workflowId to bypass visibility lag.
     await dailyStatus({
@@ -414,6 +414,201 @@ describe('dailyStatus with Temporal', () => {
       now: new Date('2026-11-26T13:01:16Z'),
     });
     expect(seenFallbacks).toEqual([undefined, 'daily-edition-workflow-2026-11-25T11:30:00Z']);
+  });
+
+  test('a slot the scheduler has processed without starting a run is not-started, not overdue', async () => {
+    const db = openDb(':memory:');
+    // The Mac slept past the 12-hour catch-up window: the slot left nextActionTimes, no firing was recorded.
+    const runs = lookup({
+      schedule: schedule({
+        recentActions: [
+          {
+            scheduledAt: new Date('2026-11-25T11:30:00Z'),
+            takenAt: new Date('2026-11-25T11:30:01Z'),
+            workflowId: 'daily-edition-workflow-2026-11-25T11:30:00Z',
+          },
+        ],
+        nextActionTimes: [new Date('2026-11-27T11:30:00Z')],
+        missedCatchupWindow: 1,
+      }),
+    });
+    const [day] = (
+      await dailyStatus({
+        db,
+        from: d('2026-11-26'),
+        to: d('2026-11-26'),
+        timeZone: TZ,
+        prices: {},
+        runs,
+        now: new Date('2026-11-27T00:30:00Z'),
+      })
+    ).days;
+    expect(day?.edition).toEqual({ kind: 'no-run', why: 'not-started' });
+  });
+
+  test('noRunReason changes only for an overdue slot: every other case keeps the reason it had before PR #66', async () => {
+    // The pre-PR #66 rules, verbatim, as the oracle.
+    const before = (date: string, s: ScheduleFacts): string => {
+      const dateOf = (t: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(t);
+      if (s.nextActionTimes.some((t) => dateOf(t) === date)) return 'not-due';
+      if (date <= dateOf(s.createdAt)) return 'before-schedule';
+      const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
+      if (weekday === 0 || weekday === 6) return 'not-scheduled';
+      if (s.paused) return 'paused';
+      const oldest = s.recentActions[0];
+      if (oldest && dateOf(oldest.scheduledAt) < date) return 'not-started';
+      if (s.recentActions.length === 0) return 'not-started';
+      return 'unknown';
+    };
+    const db = openDb(':memory:');
+    const firing = (date: string) => ({
+      scheduledAt: new Date(`${date}T11:30:00Z`),
+      takenAt: new Date(`${date}T11:30:01Z`),
+      workflowId: `daily-edition-workflow-${date}T11:30:00Z`,
+    });
+    let compared = 0;
+    for (const date of ['2026-12-15', '2026-12-19']) {
+      for (const paused of [false, true]) {
+        for (const createdAt of [
+          '2026-12-01T05:00:00Z',
+          `${date}T10:00:00Z`, // that morning, before the 06:30 slot
+          `${date}T13:00:00Z`, // that morning, after the slot
+          '2026-12-20T15:00:00Z',
+        ]) {
+          for (const listed of ['none', 'future', 'overdue'] as const) {
+            for (const recent of [[], [firing('2026-12-10')], [firing('2026-12-21')]]) {
+              const s = schedule({
+                paused,
+                createdAt: new Date(createdAt),
+                recentActions: recent,
+                nextActionTimes:
+                  listed === 'none' ? [new Date('2026-12-22T11:30:00Z')] : [new Date(`${date}T11:30:00Z`)],
+              });
+              const now = new Date(listed === 'future' ? `${date}T10:00:00Z` : `${date}T13:01:16Z`);
+              const [day] = (
+                await dailyStatus({
+                  db,
+                  from: d(date),
+                  to: d(date),
+                  timeZone: TZ,
+                  prices: {},
+                  runs: lookup({ schedule: s }),
+                  now,
+                })
+              ).days;
+              const old = before(date, s);
+              const expected =
+                listed !== 'overdue'
+                  ? old
+                  : paused
+                    ? before(date, { ...s, nextActionTimes: [] }) // paused wins over a slot it will skip
+                    : 'overdue';
+              expect({ date, paused, createdAt, listed, recent: recent.length, why: day?.edition }).toEqual({
+                date,
+                paused,
+                createdAt,
+                listed,
+                recent: recent.length,
+                why: { kind: 'no-run', why: expected },
+              });
+              compared++;
+            }
+          }
+        }
+      }
+    }
+    expect(compared).toBe(144);
+  });
+
+  test('a published edition whose run is still going has its export pending; once completed the export status shows', async () => {
+    const db = openDb(':memory:');
+    edition(db, '2026-12-16', 'published', 20);
+    const base = { workflowId: 'daily-edition-workflow-2026-12-16T11:30:00Z', source: 'scheduled' as const };
+    const status = async (run: EditionRunFacts) =>
+      (
+        await dailyStatus({
+          db,
+          from: d('2026-12-16'),
+          to: d('2026-12-16'),
+          timeZone: TZ,
+          prices: {},
+          runs: lookup({ schedule: schedule(), editions: { '2026-12-16': run } }),
+        })
+      ).days[0]?.edition;
+    expect(
+      await status({
+        ...base,
+        state: 'running',
+        progress: {
+          editionDate: '2026-12-16',
+          stage: 'published',
+          missingSources: [],
+          storiesDone: 20,
+          storiesTotal: 20,
+          droppedStories: [],
+        },
+      }),
+    ).toEqual({ kind: 'published', stories: 20, clustered: 0, exportPending: true });
+    expect(
+      await status({
+        ...base,
+        state: 'completed',
+        result: {
+          editionDate: '2026-12-16',
+          stage: 'published',
+          missingSources: [],
+          storiesDone: 20,
+          storiesTotal: 20,
+          storyCount: 20,
+          droppedStories: [],
+          exportStatus: 'failed',
+        },
+      }),
+    ).toEqual({ kind: 'published', stories: 20, clustered: 0, exportStatus: 'failed' });
+  });
+
+  test('a second firing the same day (a manual schedule trigger) owns the date: its ID is the fallback and its start the late start', async () => {
+    const db = openDb(':memory:');
+    const seen: (string | undefined)[] = [];
+    const runs = lookup({
+      schedule: schedule({
+        recentActions: [
+          {
+            scheduledAt: new Date('2026-12-15T11:30:00Z'),
+            takenAt: new Date('2026-12-15T11:30:01Z'),
+            workflowId: 'daily-edition-workflow-2026-12-15T11:30:00Z',
+          },
+          {
+            scheduledAt: new Date('2026-12-15T15:00:00Z'),
+            takenAt: new Date('2026-12-15T15:20:00Z'),
+            workflowId: 'daily-edition-workflow-2026-12-15T15:00:00Z',
+          },
+        ],
+        nextActionTimes: [new Date('2026-12-16T11:30:00Z')],
+      }),
+    });
+    const [day] = (
+      await dailyStatus({
+        db,
+        from: d('2026-12-15'),
+        to: d('2026-12-15'),
+        timeZone: TZ,
+        prices: {},
+        runs: {
+          ...runs,
+          editionRun: async (date, fallbackId) => {
+            seen.push(fallbackId);
+            return runs.editionRun(date, fallbackId);
+          },
+        },
+      })
+    ).days;
+    expect(seen).toEqual(['daily-edition-workflow-2026-12-15T15:00:00Z']);
+    expect(day?.run).toEqual({ source: 'scheduled', workflowId: 'daily-edition-workflow-2026-12-15T15:00:00Z' });
+    expect(day?.lateStart).toEqual({
+      scheduledAt: new Date('2026-12-15T15:00:00Z'),
+      takenAt: new Date('2026-12-15T15:20:00Z'),
+    });
   });
 });
 

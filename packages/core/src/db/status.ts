@@ -85,6 +85,11 @@ export type NoRunReason =
   | 'before-schedule'
   /** There is no daily schedule. */
   | 'no-schedule'
+  /**
+   * The slot has passed but the schedule has not acted on it yet (it is still among the next action
+   * times): the Mac slept through the slot, and the schedule still owes a catch-up run.
+   */
+  | 'overdue'
   /** The schedule's recent firings cover the date and it never fired: the Mac was off or asleep past the catch-up window. */
   | 'not-started'
   /** Temporal was not asked or could not be reached. */
@@ -93,7 +98,17 @@ export type NoRunReason =
   | 'unknown';
 
 export type EditionOutcome =
-  | { kind: 'published'; stories: number; clustered: number; exportStatus?: 'exported' | 'failed' }
+  /**
+   * `exportPending` is set while the run that published it is still going: whether the web
+   * export worked is not known until it ends (publishEdition runs before exportEdition).
+   */
+  | {
+      kind: 'published';
+      stories: number;
+      clustered: number;
+      exportStatus?: 'exported' | 'failed';
+      exportPending?: true;
+    }
   | { kind: 'rejected'; reason: string | null; clustered: number }
   /** Rendered but never published, and no run is going any more. */
   | { kind: 'draft'; clustered: number }
@@ -163,7 +178,7 @@ export interface StatusOptions {
   prices: TextPrices;
   /** Omit to report from the database alone. */
   runs?: RunLookup;
-  /** Current instant for distinguishing upcoming (`not-due`) from overdue (`not-started`) slots; defaults to `new Date()`. */
+  /** Current instant for distinguishing upcoming (`not-due`) from overdue (`overdue`) slots; defaults to `new Date()`. */
   now?: Date;
 }
 
@@ -373,9 +388,13 @@ export function monthSpend(db: Db, now: Date, prices: TextPrices): MonthSpend {
   return result;
 }
 
-/** The recent firing of the schedule whose slot falls on a date, if it kept one. */
+/**
+ * The latest recent firing of the schedule whose slot falls on a date, if it kept one. A manual
+ * trigger (`temporal schedule trigger`) after a failed morning adds a second firing that day; the
+ * later one owns the date, so it is the one a Visibility-lag fallback must describe.
+ */
 function actionFor(schedule: ScheduleFacts | undefined, date: EditionDate, timeZone: string) {
-  return schedule?.recentActions.find((a) => editionDateForInstant(a.scheduledAt, timeZone) === date);
+  return schedule?.recentActions.findLast((a) => editionDateForInstant(a.scheduledAt, timeZone) === date);
 }
 
 /** Why a date has no edition and Temporal holds no run for it. */
@@ -398,13 +417,14 @@ function noRunReason(
     if (isWeekendDate(date)) return 'not-scheduled';
     return 'paused';
   }
-  // Right after wake, an overdue catch-up slot can still sit in nextActionTimes for a moment
-  // before Temporal's scheduler processes it: treat it as not-started (not not-due) so
-  // morning-check enters its grace wait instead of exiting early with "a good morning".
+  // Right after wake, an overdue slot still sits in nextActionTimes until Temporal's scheduler
+  // processes it — 161 ms on 2026-12-15, 33 minutes of DarkWakes on 2026-12-14. The schedule
+  // still owes its catch-up run, so this is neither not-due (the morning check exited with "a
+  // good morning") nor not-started (a short grace, then a false "did not start a run").
   if (
     schedule.nextActionTimes.some((t) => t.getTime() <= now.getTime() && editionDateForInstant(t, timeZone) === date)
   ) {
-    return 'not-started';
+    return 'overdue';
   }
   if (date <= editionDateForInstant(schedule.createdAt, timeZone)) return 'before-schedule';
   if (isWeekendDate(date)) return 'not-scheduled';
@@ -474,6 +494,7 @@ export async function dailyStatus(options: StatusOptions): Promise<StatusReport>
         stories: row.storyCount,
         clustered: n,
         ...(run?.state === 'completed' && run.result.exportStatus ? { exportStatus: run.result.exportStatus } : {}),
+        ...(run?.state === 'running' ? { exportPending: true as const } : {}),
       };
     } else if (row?.status === 'rejected') {
       edition = { kind: 'rejected', reason: row.rejectionReason, clustered: n };
