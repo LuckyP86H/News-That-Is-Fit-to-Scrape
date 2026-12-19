@@ -13,7 +13,7 @@ import { publishActivities } from './publish.ts';
 import { researchActivities } from './research.ts';
 import { storyActivities } from './stories.ts';
 
-export { type ActivityDeps, describeModelChains } from './deps.ts';
+export { type ActivityDeps, describeModelChains, modelChainWarnings } from './deps.ts';
 
 /** All newsroom activities, bound to their dependencies. */
 export function createActivities(deps: ActivityDeps) {
@@ -37,7 +37,8 @@ export type Activities = ReturnType<typeof createActivities>;
 export function defaultDeps(overrides: Partial<ActivityDeps> = {}): ActivityDeps {
   const modelName = process.env.NEWSROOM_MODEL ?? 'newsroom-qwen';
   loadSecrets();
-  const specs = roleSpecs(loadNewsroomConfig().models, process.env);
+  const config = loadNewsroomConfig();
+  const specs = roleSpecs(config.models, process.env);
   return {
     // Only open the real database when the caller didn't supply one (tests always do).
     db: overrides.db ?? openDb(),
@@ -54,6 +55,7 @@ export function defaultDeps(overrides: Partial<ActivityDeps> = {}): ActivityDeps
     maxItemsPerFeed: 30,
     pageFetch: pinnedPageFetch(),
     checkWake: () => checkMacWakeSustainable(),
+    ...(config.budget ? { textBudget: { monthlyCapUsd: config.budget.monthlyTextCapUsd, prices: config.prices } } : {}),
     ...overrides,
   };
 }

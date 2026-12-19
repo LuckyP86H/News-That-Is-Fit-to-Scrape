@@ -76,6 +76,12 @@ export const SummaryCheck = z
       .describe('Each unsupported or invented claim, quoted or paraphrased; empty when ok is true'),
     /** Problems the checker listed that `verdictFromCheck` set aside, kept for reports. */
     ignored: z.array(z.string()).optional(),
+    /**
+     * Checker notes as written, for the problems whose account of the sources or
+     * explanation could not be verified and so reached `problems` rewritten
+     * (proposal 2.4.1). Kept for reports; never fed to the writer.
+     */
+    withheld: z.array(z.string()).optional(),
   })
   // A verdict must agree with itself: ok=true with problems listed would
   // publish a summary the checker flagged, and ok=false with no problems
@@ -103,7 +109,9 @@ export const SummaryCheckAnswer = z.object({
     .array(
       z.object({
         claim: z.string().describe('The wrong words, copied exactly from the summary'),
-        sourceSays: z.string().describe('What the sources say instead, or "not stated in the sources"'),
+        sourceSays: z
+          .string()
+          .describe('The words of the sources that show the error, copied exactly, or "not stated in the sources"'),
         mismatch: z
           .string()
           .describe('In a few words, how the claim differs from what the sources say; "none" if they agree'),
@@ -231,10 +239,23 @@ function extractVersionedIds(text: string): string[] {
 }
 
 function compactAlnum(text: string): string {
-  return text
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[\s\-_]+/g, '');
+  return (
+    text
+      .normalize('NFKC')
+      .toLowerCase()
+      // "NovaModel v3.5" and "NovaModel-3.5" name the same version.
+      .replace(/(?<![a-z0-9])v(?=\d)/g, '')
+      // Every dash, not only "-": publishers write "NovaModel‑3.5" with U+2011 or an en dash.
+      .replace(/[\s\p{Pd}_]+/gu, '')
+  );
+}
+
+/** True when the compacted `key` occurs in `compactText` as a whole version, never as the start of a longer one (V3 in V3.5). */
+function containsId(compactText: string, key: string): boolean {
+  for (let at = compactText.indexOf(key); at >= 0; at = compactText.indexOf(key, at + 1)) {
+    if (!/^(?:\d|\.\d)/.test(compactText.slice(at + key.length, at + key.length + 2))) return true;
+  }
+  return false;
 }
 
 /**
@@ -261,10 +282,101 @@ export function isSourceCitationGrounded(sourceSays: string, sourceText: string)
 
   const compactSource = compactAlnum(sourceText);
   for (const id of extractVersionedIds(trimmed)) {
-    if (!compactSource.includes(compactAlnum(id))) return false;
+    if (!containsId(compactSource, compactAlnum(id))) return false;
   }
   return true;
 }
+
+/**
+ * Sentences of the source text (titles and excerpts, one per line): split at
+ * sentence ends, never inside a decimal or a version ("1.23", "V3.5").
+ */
+function sourceSentences(sourceText: string): string[] {
+  return sourceText
+    .split(/[。！？!?；;\n]+|\.(?=\s|$)/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** Share of `needle`'s tokens found in `hay` in the same order (longest common subsequence). */
+function orderedCoverage(needle: readonly string[], hay: readonly string[]): number {
+  if (needle.length === 0) return 0;
+  const row = new Array<number>(hay.length + 1).fill(0);
+  for (const token of needle) {
+    let diagonal = 0;
+    for (let j = 1; j <= hay.length; j++) {
+      const above = row[j] as number;
+      row[j] = token === hay[j - 1] ? diagonal + 1 : Math.max(above, row[j - 1] as number);
+      diagonal = above;
+    }
+  }
+  return (row[hay.length] as number) / needle.length;
+}
+
+/** The figures (above 10) a piece of text states, comparable with `matchesSummaryNumber`. */
+function statedFigures(text: string): { value: number; text: string }[] {
+  return [
+    ...numberMentions(normalizeNumberText(text)).map((m) => ({ value: m.value, text: m.text })),
+    ...bareMagnitudes(text).map((v) => ({ value: v, text: String(v) })),
+  ];
+}
+
+/**
+ * True when `text` reads as a quote from ONE sentence of `sourceText`: at least
+ * QUOTE_COVERAGE of its words in the same order, and every figure above 10 stated
+ * by that same sentence. The source-side twin of `quotesSummary`, for the checker's
+ * own `sourceSays` (proposal 2.4.1): a paraphrase, a translation or an attribution
+ * the checker assembled from two sentences (2026-12-14 story-306: "the source
+ * attributes the 1/20 to the PDD architecture") is not a quote.
+ */
+export function quotesSource(text: string, sourceText: string): boolean {
+  const tokens = claimTokens(text);
+  if (tokens.length === 0) return false;
+  const figures = numberMentions(normalizeNumberText(text)).filter((m) => m.value > 10);
+  return sourceSentences(sourceText).some((sentence) => {
+    if (orderedCoverage(tokens, claimTokens(sentence)) < QUOTE_COVERAGE) return false;
+    const allowed = statedFigures(sentence);
+    return figures.every((m) => allowed.some((src) => matchesSummaryNumber({ value: m.value, text: m.text }, src)));
+  });
+}
+
+/** Leading framing around the checker's account of the sources ("The source says", "Source 2 title:", "原文称"). */
+const SOURCE_FRAMING =
+  /^(?:according to (?:the )?(?:sources?|article|excerpt|title)\s*\d*\s*[:,]?\s*|(?:the )?(?:sources?|article|excerpt|title|headline)\s*\d*(?:\s+(?:title|excerpt))?\s*(?:(?:states?|says?|reads?|reports?|writes?|mentions?|notes?|gives?)(?:\s+that)?)?\s*[:,-]?\s*|(?:来源|原文|标题|消息)\s*\d*\s*(?:称|说|写道|指出|提到|表示)?\s*[:：，,]?\s*)/i;
+
+/** Quoted fragments inside the checker's account: "…", “…”, 「…」, 『…』 or '…'. */
+const QUOTED_FRAGMENT = /["“「『]([^"”」』]{2,})["”」』]|(?<![A-Za-z])['‘]([^'’]{3,})['’](?![A-Za-z])/g;
+
+/**
+ * The part of the checker's `sourceSays` that may reach the writer: a "not
+ * stated" marker as written, the quoted fragments that `quotesSource` finds in
+ * one source sentence, or the whole account when it is itself such a quote.
+ * Anything else (paraphrase, translation, or an invented reading) is
+ * undefined: the finding still goes to the writer, its evidence does not.
+ */
+function verifiedSourceSays(sourceSays: string, sourceText: string): string | undefined {
+  const trimmed = sourceSays.trim();
+  if (!trimmed || NOT_STATED_SOURCE.test(trimmed)) return trimmed || undefined;
+  const fragments = [...trimmed.matchAll(QUOTED_FRAGMENT)].map((m) => (m[1] ?? m[2] ?? '').trim()).filter(Boolean);
+  if (fragments.length > 0) {
+    const quoted = fragments.filter((f) => quotesSource(f, sourceText));
+    return quoted.length > 0 ? quoted.map((f) => `"${f}"`).join('; ') : undefined;
+  }
+  const unframed = trimmed.replace(SOURCE_FRAMING, '').trim();
+  return quotesSource(unframed, sourceText) ? unframed : undefined;
+}
+
+/** What a rewritten problem says in place of a checker explanation that brings in an unsourced figure or ID. */
+const KIND_NOTES: Record<(typeof CHECK_PROBLEM_KINDS)[number], string> = {
+  'not-stated': 'the sources do not state this',
+  contradicts: 'this contradicts the sources',
+  overstated: 'this is stated with more certainty than the sources give it',
+  'wrong-actor': 'this changes who did what',
+  'languages-differ': 'the English and Chinese versions say different things',
+};
+
+/** In place of a `sourceSays` that could not be found in the sources. */
+const UNVERIFIED_SOURCE = "the checker's account was not found in the sources; check this claim against them";
 
 const CLAIM_STOPWORDS = new Set([
   'a',
@@ -292,14 +404,9 @@ function isClaimSupportedBySourceSentence(claim: string, sourceText: string): bo
   const contentToks = claimTokens(claim).filter((t) => !CLAIM_STOPWORDS.has(t));
   if (contentToks.length === 0) return false;
 
-  for (const sentence of sourceText.split(/[.!?。！？;\n]+/)) {
-    if (!sentence.trim()) continue;
+  for (const sentence of sourceSentences(sourceText)) {
     if (quotesSummary(claim, sentence)) return true;
-    const normSentence = normalizeNumberText(sentence);
-    const allowedNums = [
-      ...numberMentions(normSentence).map((m) => ({ value: m.value, text: m.text })),
-      ...bareMagnitudes(sentence).map((v) => ({ value: v, text: String(v) })),
-    ];
+    const allowedNums = statedFigures(sentence);
     if (
       claimNums.length > 0 &&
       !claimNums.every((m) => allowedNums.some((src) => matchesSummaryNumber({ value: m.value, text: m.text }, src)))
@@ -316,22 +423,32 @@ function isClaimSupportedBySourceSentence(claim: string, sourceText: string): bo
 /**
  * The verdict from a check answer. Keeps `problems` entries that mark an error,
  * name a difference, and quote the summary (deduplicating repeated entries).
- * When `sourceText` is provided, also guards against checker self-poisoning:
- * if `sourceSays` cites numbers or versioned IDs absent from `sourceText`, the
- * entry is ignored when `claim` itself is grounded in `sourceText`, or its
- * `sourceSays` is sanitized so the hallucination is never fed into rewrites.
+ * When `sourceText` is provided, also guards against checker self-poisoning
+ * (2026-12-14 stories 306 and 311, proposal 2.4.1), because `problems` is the
+ * writer's rewrite feedback:
+ * - an entry whose `sourceSays` or `mismatch` brings in a figure or versioned ID
+ *   the sources (or, for `mismatch`, the claim) never state is ignored when the
+ *   claim itself is supported by one source sentence;
+ * - otherwise only checker text that can be verified reaches the writer:
+ *   `sourceSays` only as a quote of the sources (`quotesSource`), `mismatch` only
+ *   when it brings in no unsourced figure or ID. The rest is replaced by neutral
+ *   words and kept, as written, in `withheld`.
  */
 export function verdictFromCheck(answer: SummaryCheckAnswer, summaryText: string, sourceText?: string): SummaryCheck {
   const problems: string[] = [];
   const ignored: string[] = [];
+  const withheld: string[] = [];
   for (const p of answer.problems) {
     const rawLine = `"${p.claim}": ${p.mismatch} (sources: ${p.sourceSays})`;
     if (!p.isError || namesNoMismatch(p.mismatch) || !quotesSummary(p.claim, summaryText)) {
       ignored.push(rawLine);
       continue;
     }
-    if (sourceText !== undefined && !isSourceCitationGrounded(p.sourceSays, sourceText)) {
+    let line = rawLine;
+    if (sourceText !== undefined) {
+      const groundedNote = isSourceCitationGrounded(p.mismatch, `${sourceText}\n${p.claim}`);
       if (
+        (!groundedNote || !isSourceCitationGrounded(p.sourceSays, sourceText)) &&
         p.kind !== 'wrong-actor' &&
         p.kind !== 'languages-differ' &&
         isClaimSupportedBySourceSentence(p.claim, sourceText)
@@ -339,15 +456,18 @@ export function verdictFromCheck(answer: SummaryCheckAnswer, summaryText: string
         ignored.push(rawLine);
         continue;
       }
-      const sanitized = `"${p.claim}": ${p.mismatch} (sources: not stated in the sources)`;
-      if (!problems.includes(sanitized)) problems.push(sanitized);
-      continue;
+      const evidence = verifiedSourceSays(p.sourceSays, sourceText);
+      line = `"${p.claim}": ${groundedNote ? p.mismatch : KIND_NOTES[p.kind]} (sources: ${evidence ?? UNVERIFIED_SOURCE})`;
+      if ((evidence === undefined || !groundedNote) && !withheld.includes(rawLine)) withheld.push(rawLine);
     }
-    if (!problems.includes(rawLine)) problems.push(rawLine);
+    if (!problems.includes(line)) problems.push(line);
   }
-  return ignored.length > 0
-    ? { ok: problems.length === 0, problems, ignored }
-    : { ok: problems.length === 0, problems };
+  return {
+    ok: problems.length === 0,
+    problems,
+    ...(ignored.length > 0 ? { ignored } : {}),
+    ...(withheld.length > 0 ? { withheld } : {}),
+  };
 }
 
 /**
@@ -522,11 +642,27 @@ const ALLOWED_TITLE_EXPANSIONS = new Set([
 ]);
 
 /**
+ * An English source thinner than this (a 0-char HN link, a 337-char RSS teaser
+ * ending in "[…]", 2026-12-16 stories 338/339/341) gives the writer nothing to
+ * draw a name from, so every name it writes must be in the source. The same
+ * 500 characters as the stub gate (`assessGroupSufficiency`'s `thinChars`).
+ */
+const THIN_EXCERPT_CHARS = 500;
+
+/** A Title Case headline ("Startup Raises Funds For Robot Hands") capitalizes ordinary words, so its pairs are not names. */
+function isTitleCase(text: string): boolean {
+  const words = text.match(/[A-Za-z][A-Za-z'’-]{3,}/g) ?? [];
+  return words.length >= 3 && words.filter((w) => /^[A-Z]/.test(w)).length / words.length >= 0.8;
+}
+
+/**
  * Deterministic entity & versioned-model-ID grounding check:
- * - Rejects hyphenated versioned model/product IDs (`DeepSeek-V3.5`, `DeepSeek-V3`, `GPT-5.2`)
- *   that appear nowhere in the sources (preventing model-version hallucinations like story-341).
- * - On title-only English stories (empty excerpts), rejects multi-word capitalized proper names
- *   (`Dario Amodei` in story-338) absent from the source title and outlet names.
+ * - Rejects hyphenated versioned model/product IDs (`NovaModel-V3.5`, `NovaModel-V3`)
+ *   that appear nowhere in the sources (preventing model-version hallucinations like story-341),
+ *   whatever dash or `v` the source writes the version with.
+ * - On thin English stories (no excerpt, or a stub under THIN_EXCERPT_CHARS), rejects
+ *   multi-word capitalized proper names (an invented person, as in story-338) whose words are
+ *   not all words of the sources' titles, excerpts and outlet names.
  */
 export function summaryEntityProblems(
   summary: {
@@ -559,7 +695,7 @@ export function summaryEntityProblems(
       const key = compactAlnum(id);
       if (seenIds.has(key)) continue;
       seenIds.add(key);
-      if (!compactSource.includes(key)) {
+      if (!containsId(compactSource, key)) {
         problems.push(
           `"${id}" is not named in any source. Use the sources' exact model or product name, without inventing a version number.`,
         );
@@ -567,18 +703,23 @@ export function summaryEntityProblems(
     }
   }
 
-  const titleOnlyEnglish = sources.every((s) => s.excerpt.trim() === '' && hanCount(s.title) === 0);
-  if (titleOnlyEnglish) {
+  const thinEnglish = sources.every(
+    (s) => s.excerpt.trim().length < THIN_EXCERPT_CHARS && hanCount(s.title) === 0 && hanCount(s.excerpt) === 0,
+  );
+  if (thinEnglish) {
     const lowerSource = allSourceText.toLowerCase();
+    // Whole words, not substrings: "ann" hides in "announce" and "lee" in "fleet".
+    const sourceWords = new Set(lowerSource.match(/[a-z]+/g) ?? []);
     const seenNames = new Set<string>();
-    for (const field of [summary.headlineEn, summary.summaryEn]) {
+    const fields = isTitleCase(summary.headlineEn) ? [summary.summaryEn] : [summary.headlineEn, summary.summaryEn];
+    for (const field of fields) {
       for (const match of field.matchAll(/\b([A-Z][a-z]{2,}\s+[A-Z][a-z]{2,})\b/g)) {
         const phrase = match[1] ?? '';
         const lower = phrase.toLowerCase();
         if (seenNames.has(lower) || ALLOWED_TITLE_EXPANSIONS.has(lower)) continue;
         seenNames.add(lower);
         const words = lower.split(/\s+/);
-        if (!lowerSource.includes(lower) && !words.every((w) => lowerSource.includes(w))) {
+        if (!lowerSource.includes(lower) && !words.every((w) => sourceWords.has(w))) {
           problems.push(
             `"${phrase}" is not named in the sources. State only what the title says, without adding names.`,
           );

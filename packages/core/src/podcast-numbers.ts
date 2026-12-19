@@ -394,6 +394,11 @@ export function numberMentions(text: string): NumberMention[] {
     mentions.push({ value, text: whole, claim: true });
     return ' '.repeat(whole.length);
   });
+  // A Chinese compound figure is one number: 1亿4577万 is 145,770,000, not 1亿 and 4577万.
+  rest = rest.replace(/(\d+)\s*亿\s*(?:零\s*)?(\d{1,4})\s*万/g, (whole: string, yi: string, wan: string) => {
+    mentions.push({ value: Number(yi) * 1e8 + Number(wan) * 1e4, text: whole.trim(), claim: true });
+    return ' '.repeat(whole.length);
+  });
   rest = rest.replace(DIGITS, (whole: string, digits: string, word?: string, letter?: string, zh?: string) => {
     const scale = DIGIT_SCALE[word ?? letter ?? zh ?? ''] ?? 1;
     const value = Number(digits.replaceAll(',', '')) * scale;

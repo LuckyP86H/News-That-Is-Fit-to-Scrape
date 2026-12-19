@@ -1,7 +1,12 @@
 {
   "models": {
     "writer": ["deepseek:deepseek-flash", "google:gemini-3.5-flash-lite", "ollama:newsroom-qwen"],
-    "checker": ["google:gemini-3.8-flash", "deepseek:deepseek-flash", "ollama:newsroom-qwen"],
+    "checker": [
+      "google:gemini-3.8-flash",
+      "google:gemini-3.5-flash-lite",
+      "deepseek:deepseek-flash",
+      "ollama:newsroom-qwen"
+    ],
     "vocabulary": ["google:gemini-3.5-flash-lite", "ollama:newsroom-qwen"],
     "script": ["deepseek:deepseek-flash", "google:gemini-3.8-flash"],
     "scriptChecker": ["deepseek:deepseek-flash", "google:gemini-3.8-flash"]

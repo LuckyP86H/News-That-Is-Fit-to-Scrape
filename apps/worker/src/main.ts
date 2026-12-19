@@ -3,7 +3,7 @@ import { loadClientConnectConfig } from '@temporalio/envconfig';
 import { AiSdkPlugin } from '@temporalio/vercel-ai-sdk';
 import { NativeConnection, Worker } from '@temporalio/worker';
 import { ollama } from 'ollama-ai-provider-v2';
-import { createActivities, defaultDeps, describeModelChains } from './activities/index.ts';
+import { createActivities, defaultDeps, describeModelChains, modelChainWarnings } from './activities/index.ts';
 import { createSleepLockManager } from './power.ts';
 import { AUDIO_TASK_QUEUE, LLM_TASK_QUEUE, TASK_QUEUE } from './queues.ts';
 import { activitiesByQueue } from './worker-queues.ts';
@@ -17,6 +17,7 @@ const sleepLocks = createSleepLockManager();
 try {
   const deps = defaultDeps();
   console.log(`Model chains: ${describeModelChains(deps)}`);
+  for (const warning of modelChainWarnings(deps)) console.warn(`Warning: ${warning}`);
   const byQueue = activitiesByQueue(createActivities(deps));
   // Step 10: the deep-dive agent's model calls become activities through
   // this plugin; its model provider is the same local Ollama as the rest
@@ -39,6 +40,8 @@ try {
   });
   // LLM worker: serialized (1) when local Ollama leads the writer chain so M3 memory is never contended;
   // up to 3 concurrent calls when a hosted API leads the chain (overridable via NEWSROOM_LLM_CONCURRENCY).
+  // Local model calls still take turns inside the process (`acquireLocalModel`), so a hosted outage
+  // that sends all three to Ollama, or the always-local Hacker News check, never runs them at once.
   const hostedWriterLead =
     deps.models?.writer?.[0]?.provider !== undefined && deps.models.writer[0].provider !== 'ollama';
   const configuredLlmConcurrency = Number(process.env.NEWSROOM_LLM_CONCURRENCY);

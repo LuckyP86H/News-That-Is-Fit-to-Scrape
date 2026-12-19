@@ -10,7 +10,8 @@ import { MockActivityEnvironment } from '@temporalio/testing';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, test } from 'vitest';
 import { z } from 'zod';
-import { chainFor, describeModelChains, roleSpecs } from '../src/activities/deps.ts';
+import { chainFor, describeModelChains, modelChainWarnings, roleSpecs } from '../src/activities/deps.ts';
+import { createActivities } from '../src/activities/index.ts';
 import { loadNewsroomConfig } from '../src/config.ts';
 import { generateStructured, type ModelChoice, modelChain, thinkingOptions } from '../src/models.ts';
 import { mockModel, testDeps } from './helpers.ts';
@@ -186,5 +187,209 @@ describe('the model chain', () => {
     const deps = testDeps();
     expect(chainFor(deps, 'writer')[0]?.providerOptions).toEqual({ ollama: { think: false } });
     expect(chainFor(deps, 'checker')[0]?.providerOptions).toEqual({ ollama: { think: false } });
+  });
+});
+
+// Reviewer F: Tier 1 runs the llm worker three activities wide; local model calls must still take turns.
+describe('one local model call at a time (plan Section 4.4) under Tier 1 llm concurrency 3', () => {
+  /** A model that counts how many of its calls are in flight at once. */
+  function counting(answer: string) {
+    const state = { inFlight: 0, peak: 0 };
+    const model = new MockLanguageModelV4({
+      doStream: async (options) => {
+        state.inFlight++;
+        state.peak = Math.max(state.peak, state.inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        state.inFlight--;
+        return mockModel(answer).doStream(options);
+      },
+    });
+    return { state, model };
+  }
+  const three = async (choice: ModelChoice) => {
+    const deps = testDeps();
+    await Promise.all(
+      [1, 2, 3].map(() =>
+        new MockActivityEnvironment().run(() =>
+          generateStructured({ db: deps.db, chain: [choice], schema: Answer, prompt: 'q', purpose: 'test' }),
+        ),
+      ),
+    );
+    return deps;
+  };
+
+  test('a hosted outage that sends three activities to the local model runs them one after another', async () => {
+    const local = counting(JSON.stringify({ answer: 'yes' }));
+    await three({ name: 'newsroom-qwen', provider: 'ollama', model: local.model });
+    expect(local.state.peak).toBe(1);
+    // chainFor's fallback (no provider) is the local model too.
+    const fallback = counting(JSON.stringify({ answer: 'yes' }));
+    await three({ name: 'mock-model', model: fallback.model });
+    expect(fallback.state.peak).toBe(1);
+    // Hosted calls keep the worker's concurrency.
+    const hosted = counting(JSON.stringify({ answer: 'yes' }));
+    await three({ name: 'deepseek-flash', provider: 'deepseek', model: hosted.model });
+    expect(hosted.state.peak).toBe(3);
+  });
+
+  test('the always-local Hacker News check takes its turn with the other local calls', async () => {
+    const local = counting('yes');
+    const deps = testDeps({ model: local.model });
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const ids = [1, 2, 3].map(
+      (n) =>
+        deps.db
+          .insert(schema.articles)
+          .values({
+            sourceId: 'hackernews',
+            canonicalUrl: `https://a.test/hn-${n}`,
+            title: `Story ${n} about language models`,
+            excerpt: '',
+            firstSeenAt: '2026-11-22T12:00:00.000Z',
+          })
+          .returning({ id: schema.articles.id })
+          .get().id,
+    );
+    await Promise.all(
+      ids.map((articleId) => new MockActivityEnvironment().run(acts.checkHackerNewsArticle, { articleId })),
+    );
+    expect(local.state.peak).toBe(1);
+  });
+
+  test('a call cancelled while it waits records nothing and does not hold up the next one', async () => {
+    const deps = testDeps();
+    const holder = new MockActivityEnvironment();
+    const busy = holder.run(() =>
+      generateStructured({
+        db: deps.db,
+        chain: [{ name: 'local', provider: 'ollama', model: hanging() }],
+        schema: Answer,
+        prompt: 'q',
+        purpose: 'test',
+      }),
+    );
+    const waiter = new MockActivityEnvironment();
+    const waiting = waiter.run(() =>
+      generateStructured({
+        db: deps.db,
+        chain: [{ name: 'waiting', provider: 'ollama', model: GOOD }],
+        schema: Answer,
+        prompt: 'q',
+        purpose: 'test',
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    waiter.cancel();
+    await expect(waiting).rejects.toThrow();
+    holder.cancel();
+    await expect(busy).rejects.toThrow();
+    const after = new MockActivityEnvironment().run(() =>
+      generateStructured({
+        db: deps.db,
+        chain: [{ name: 'after', provider: 'ollama', model: GOOD }],
+        schema: Answer,
+        prompt: 'q',
+        purpose: 'test',
+      }),
+    );
+    await expect(after).resolves.toMatchObject({ modelName: 'after' });
+    expect(
+      deps.db
+        .select()
+        .from(schema.llmCalls)
+        .all()
+        .map((c) => [c.model, c.ok]),
+    ).toEqual([
+      ['local', false],
+      ['after', true],
+    ]);
+  });
+});
+
+describe('tier selection (proposal 2.3)', () => {
+  const { models } = loadNewsroomConfig();
+
+  test('the Tier 1 checker stays cross-family for as long as possible', () => {
+    expect(models.writer).toEqual(['deepseek:deepseek-flash', 'google:gemini-3.5-flash-lite', 'ollama:newsroom-qwen']);
+    expect(models.checker).toEqual([
+      'google:gemini-3.8-flash',
+      'google:gemini-3.5-flash-lite',
+      'deepseek:deepseek-flash',
+      'ollama:newsroom-qwen',
+    ]);
+  });
+
+  test('NEWSROOM_HOSTED_ROLES: any case and spacing, "none", and a typo is reported, never silently local', () => {
+    const warnings: string[] = [];
+    const warn = (m: string) => warnings.push(m);
+    expect(roleSpecs(models, { NEWSROOM_HOSTED_ROLES: ' Writer , CHECKER ' }, warn)).toEqual({
+      writer: models.writer,
+      checker: models.checker,
+    });
+    expect(roleSpecs(models, { NEWSROOM_HOSTED_ROLES: 'ALL', NEWSROOM_LOCAL_ONLY: '1' }, warn)).toEqual(models);
+    expect(roleSpecs(models, { NEWSROOM_HOSTED_ROLES: 'none' }, warn)).toBeUndefined();
+    // Tier 2: local writer, hosted judge.
+    expect(roleSpecs(models, { NEWSROOM_HOSTED_ROLES: 'checker', NEWSROOM_LOCAL_ONLY: '1' }, warn)).toEqual({
+      checker: models.checker,
+    });
+    expect(warnings).toEqual([]);
+    // A typo keeps the known roles and says what it ignored.
+    expect(roleSpecs(models, { NEWSROOM_HOSTED_ROLES: 'writer,chekcer' }, warn)).toEqual({ writer: models.writer });
+    expect(warnings).toEqual([expect.stringContaining('ignoring unknown role chekcer')]);
+    // A value with no known role falls back to NEWSROOM_LOCAL_ONLY instead of moving every role local.
+    expect(roleSpecs(models, { NEWSROOM_HOSTED_ROLES: 'writers' }, warn)).toEqual(models);
+    expect(roleSpecs(models, { NEWSROOM_HOSTED_ROLES: 'writers', NEWSROOM_LOCAL_ONLY: '1' }, warn)).toBeUndefined();
+    expect(warnings).toHaveLength(3);
+  });
+
+  test('a missing key that leaves the checker on the writer\u2019s own model is reported at startup', () => {
+    const tier1 = (env: NodeJS.ProcessEnv) =>
+      testDeps({ models: { writer: modelChain(models.writer, env), checker: modelChain(models.checker, env) } });
+    expect(modelChainWarnings(tier1({ DEEPSEEK_API_KEY: 'd', GOOGLE_GENERATIVE_AI_API_KEY: 'g' }))).toEqual([]);
+    expect(modelChainWarnings(tier1({ DEEPSEEK_API_KEY: 'd' }))).toEqual([
+      expect.stringContaining("writer's own model (deepseek-flash)"),
+    ]);
+    // Tier 3 checks with the local model on purpose: nothing to report.
+    expect(modelChainWarnings(tier1({}))).toEqual([]);
+  });
+});
+
+describe('the hosted text budget', () => {
+  test('once the month reaches the cap every role runs on its local models, until the month ends', () => {
+    const env = { DEEPSEEK_API_KEY: 'd', GOOGLE_GENERATIVE_AI_API_KEY: 'g' };
+    const { models, prices } = loadNewsroomConfig();
+    const deps = testDeps({
+      models: { writer: modelChain(models.writer, env), script: modelChain(models.script, env) },
+      textBudget: { monthlyCapUsd: 1, prices },
+    });
+    expect(chainFor(deps, 'writer').map((c) => c.name)).toEqual([
+      'deepseek-flash',
+      'gemini-3.5-flash-lite',
+      'newsroom-qwen',
+    ]);
+    // 1M output tokens of deepseek-flash at 1.2 USD per million passes the 1 USD cap (NOW is 2026-11-22).
+    deps.db
+      .insert(schema.llmCalls)
+      .values({
+        purpose: 'summarize',
+        model: 'deepseek-flash',
+        inputTokens: 0,
+        outputTokens: 1_000_000,
+        ms: 1,
+        ok: true,
+        createdAt: '2026-11-22T11:00:00.000Z',
+      })
+      .run();
+    expect(chainFor(deps, 'writer').map((c) => c.name)).toEqual(['newsroom-qwen']);
+    // A hosted-only chain falls back to the local model.
+    expect(chainFor(deps, 'script').map((c) => c.name)).toEqual([deps.modelName]);
+    // A new month starts uncapped.
+    const nextMonth = { ...deps, now: () => new Date('2026-12-01T12:00:00Z') };
+    expect(chainFor(nextMonth, 'writer').map((c) => c.name)).toEqual([
+      'deepseek-flash',
+      'gemini-3.5-flash-lite',
+      'newsroom-qwen',
+    ]);
   });
 });

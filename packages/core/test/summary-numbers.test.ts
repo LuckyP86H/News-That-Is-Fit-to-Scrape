@@ -2,7 +2,7 @@
 // and side-by-side number-context extraction (for semantic qualifier checking
 // by the model fact-checker).
 import { describe, expect, test } from 'vitest';
-import { summaryNumberContexts, summaryNumberProblems } from '../src/summary-numbers.ts';
+import { matchesSummaryNumber, summaryNumberContexts, summaryNumberProblems } from '../src/summary-numbers.ts';
 
 const summary = (summaryEn: string, summaryZh = '') => ({
   headlineEn: 'A robot contest ends',
@@ -285,5 +285,39 @@ describe('summaryNumberContexts (deterministic side-by-side grounding for the ch
     // Coarser-to-finer fabrications ($400M -> $410M) and year shifts (2027 -> 2020) still fail.
     expect(summaryNumberProblems(summary('Startup raised $410M.'), source('Startup raised $400M.'))).not.toEqual([]);
     expect(summaryNumberProblems(summary('Launch set for 2020.'), source('Launch set for 2027.'))).not.toEqual([]);
+  });
+});
+
+describe('matchesSummaryNumber: the audit rounding table (proposal 2.4.4, 2026-12-15 story-327 and follow-ups)', () => {
+  // [summary EN, summary ZH, source excerpt, passes?] — synthetic wording, the audit's own figures.
+  const table: [string, string, string, boolean][] = [
+    ['The suite checked 14.6 million lines.', '', 'The suite checked 14,577,554 lines of proof.', true],
+    ['The suite checked 14 million lines.', '', 'The suite checked 14,577,554 lines of proof.', true],
+    ['The suite checked over 14 million lines.', '', 'The suite checked 14,577,554 lines of proof.', true],
+    ['', '验证套件检查了超过 1450 万行证明。', 'The suite checked 14,577,554 lines of proof.', true],
+    ['The suite covers 100 thousand modules.', '套件覆盖约 10 万个模块。', 'It covers 100,327 modules.', true],
+    ['The app reached 1 million users.', '', '该应用用户达 133万。', false],
+    ['Launch is set for 2020.', '', 'Launch is set for 2027.', false],
+    ['Load reached 51.5%.', '', 'Load reached 51.48%.', true],
+    ['The round raised $1.2 billion.', '', 'The round raised $1.23B.', true],
+    // From 1,000 the proposal allows a two-figure rounding; small counts, years and one-figure roundings stay exact.
+    ['The cluster manages about 2,700 GPUs.', '', '涵盖 876 个机柜、2736 张 GPU 卡。', true],
+    ['The cluster manages about 3,000 GPUs.', '', '涵盖 876 个机柜、2736 张 GPU 卡。', false],
+    ['The cluster spans about 880 cabinets.', '', '涵盖 876 个机柜、2736 张 GPU 卡。', false],
+    // Attached "bn" is a billion, like "B" and "billion".
+    ['The round raised $1.2bn.', '', 'The company raised $1.23 billion.', true],
+    // A Chinese compound figure is one number (1亿4577万 = 145,770,000).
+    ['Funding reached 145.8 million yuan.', '融资达 1.46亿元。', '公司完成 1亿4577万元融资。', true],
+    ['Funding reached 100 million yuan.', '', '公司完成 1亿4577万元融资。', false],
+  ];
+  test.each(table)('%s %s <- %s: passes=%s', (en, zh, excerpt, passes) => {
+    const found = summaryNumberProblems(summary(en || 'A contest ends.', zh), source(excerpt));
+    expect(found.length === 0, found.join('\n')).toBe(passes);
+  });
+
+  test('a same-precision decimal is never a rounding (2026-12-08 story-222: PUE 1.23 written as 1.22)', () => {
+    // Figures up to 10 are left to the model check, but the matcher itself must never call them equal.
+    expect(matchesSummaryNumber({ value: 1.22, text: '1.22' }, { value: 1.23, text: '1.23' })).toBe(false);
+    expect(matchesSummaryNumber({ value: 1.2, text: '1.2' }, { value: 1.23, text: '1.23' })).toBe(true);
   });
 });

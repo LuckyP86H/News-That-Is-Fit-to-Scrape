@@ -26,7 +26,7 @@ import { schema } from '@newsroom/core/db';
 import { Context } from '@temporalio/activity';
 import { streamText } from 'ai';
 import { and, asc, eq, sql } from 'drizzle-orm';
-import { generateStructured } from '../models.ts';
+import { acquireLocalModel, generateStructured } from '../models.ts';
 import { type ActivityDeps, chainFor } from './deps.ts';
 
 export interface SummarizeResult {
@@ -127,9 +127,13 @@ export function buildPrompt(
         `Why (ZH): ${previousDraft.whyZh || '(none)'}`,
       );
     }
+    // Deletion-first (proposal 2.4.1): on 2026-12-14 the writer copied a checker's
+    // invented attribution (story-306) and an invented year (story-311) into its
+    // rewrite, and the next check killed the story for them.
     parts.push(
       '',
-      'A fact-check of your previous version found these problems. Revise ONLY the flagged claims and keep every unflagged sentence and field unchanged, still using only facts explicitly stated in the sources above (do not add negative claims or speculation from the checker notes, and never insert a new date, number, or name from the checker notes unless it appears in the sources — when in doubt, delete the unsupported detail):',
+      'A fact-check of your previous version flagged the claims below. Fix each one by editing only the flagged words: delete the claim, or replace it with wording the sources above state. Keep every unflagged sentence and field unchanged.',
+      'The notes after each claim say what may be wrong. They are not a source and may themselves be wrong: never copy a date, number, name, attribution or cause from them unless the sources above state it, and do not add negative claims or speculation from the checker notes. When in doubt, delete the detail.',
       feedback,
     );
   }
@@ -176,7 +180,7 @@ export function buildCheckPrompt(
     '',
     'Answer with a problems list. List only real errors; do not list claims you checked and found supported, and do not think aloud in the list. For each error give:',
     '- claim: the wrong words copied exactly from the summary (a problem that does not quote the summary is ignored);',
-    '- sourceSays: what the sources say instead, or "not stated in the sources";',
+    '- sourceSays: the words of the sources that show the error, copied exactly in their own language (never a paraphrase or a translation), or "not stated in the sources";',
     '- mismatch: in a few words, how the claim differs from what the sources say. If you find no difference, write "none": the claim is supported, so leave it out or mark it false;',
     '- kind: not-stated, contradicts, overstated (more certainty than the source), wrong-actor, or languages-differ;',
     '- isError: true only when mismatch names a real difference.',
@@ -395,7 +399,6 @@ export function llmActivities(deps: ActivityDeps) {
       const article = db.select().from(schema.articles).where(eq(schema.articles.id, articleId)).get();
       if (!article) return { articleId, verdict: 'no', isAi: false };
       const ctx = Context.current();
-      const started = Date.now();
       let ok = false;
       let usage: { inputTokens?: number; outputTokens?: number } = {};
       // The local model can take longer than the heartbeat timeout to load, and
@@ -404,6 +407,16 @@ export function llmActivities(deps: ActivityDeps) {
       // 2026-11-29: 29 calls in a row, 17 minutes).
       let partials = 0;
       const beat = setInterval(() => ctx.heartbeat({ partials }), 5_000);
+      // The relevance check always runs on the local model, so it waits its turn
+      // with every other local call (heartbeating meanwhile).
+      let release: () => void;
+      try {
+        release = await acquireLocalModel(ctx.cancellationSignal);
+      } catch (err) {
+        clearInterval(beat);
+        throw err;
+      }
+      const started = Date.now();
       try {
         const result = streamText({
           model: deps.model,
@@ -437,6 +450,7 @@ export function llmActivities(deps: ActivityDeps) {
         return { articleId, verdict, isAi };
       } finally {
         clearInterval(beat);
+        release();
         db.insert(schema.llmCalls)
           .values({
             storyId: null,
@@ -542,7 +556,7 @@ export function llmActivities(deps: ActivityDeps) {
       );
       const modelProblems = verdict.problems.filter((p) => !quotedTokens.some((q) => q && p.includes(q)));
       const problems = [...deterministicContentProblems, ...modelProblems];
-      return verdict.ignored ? { ok: false, problems, ignored: verdict.ignored } : { ok: false, problems };
+      return { ...verdict, ok: false, problems };
     },
 
     /**

@@ -40,6 +40,46 @@ export interface ModelChoice {
 
 const HEARTBEAT_EVERY_MS = 5_000;
 
+/** A choice that runs on this machine: Ollama, or a test model with no provider (`chainFor`'s fallback). */
+export function isLocalChoice(choice: { provider?: string }): boolean {
+  return choice.provider === undefined || choice.provider === 'ollama';
+}
+
+let localModelQueue: Promise<void> = Promise.resolve();
+
+/**
+ * One local model call at a time in this worker process (plan Section 4.4),
+ * whatever the llm worker's concurrency. With a hosted writer the llm worker runs
+ * three activities at once, and every one of them reaches the local model when
+ * the hosted APIs fail, as does every Hacker News check: unguarded, that is three
+ * concurrent requests on a 16 GB Mac. Resolves to the release function once the
+ * caller's turn comes; rejects if `signal` aborts first (activity cancellation),
+ * leaving the queue intact. Callers keep heartbeating while they wait.
+ */
+export async function acquireLocalModel(signal?: AbortSignal): Promise<() => void> {
+  const previous = localModelQueue;
+  let release = () => {};
+  const mine = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  localModelQueue = previous.then(() => mine);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      if (signal?.aborted) return reject(signal.reason);
+      const onAbort = () => reject(signal?.reason);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      void previous.then(() => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      });
+    });
+  } catch (err) {
+    release();
+    throw err;
+  }
+  return release;
+}
+
 /**
  * Turns `provider:model` specs into model choices. A hosted spec whose key
  * (GOOGLE_GENERATIVE_AI_API_KEY or DEEPSEEK_API_KEY) is missing is left out, so a machine without the key runs on the local model.
@@ -102,11 +142,19 @@ export async function generateStructured<S extends z.ZodType>(options: {
   const ctx = Context.current();
   let lastError: unknown = new Error(`No model is configured for "${purpose}"`);
   for (const choice of chain) {
-    const started = Date.now();
     let ok = false;
     let usage: { inputTokens?: number; outputTokens?: number } = {};
     let partials = 0;
     const beat = setInterval(() => ctx.heartbeat({ partials }), HEARTBEAT_EVERY_MS);
+    let release: (() => void) | undefined;
+    try {
+      if (isLocalChoice(choice)) release = await acquireLocalModel(ctx.cancellationSignal);
+    } catch (err) {
+      // Cancelled while waiting for the local model: nothing was called, so nothing is recorded.
+      clearInterval(beat);
+      throw err;
+    }
+    const started = Date.now();
     try {
       const signals = [ctx.cancellationSignal];
       if (choice.timeoutMs) signals.push(AbortSignal.timeout(choice.timeoutMs));
@@ -140,6 +188,7 @@ export async function generateStructured<S extends z.ZodType>(options: {
       lastError = err;
     } finally {
       clearInterval(beat);
+      release?.();
       db.insert(schema.llmCalls)
         .values({
           storyId,

@@ -18,9 +18,15 @@ export const NewsroomConfig = z.object({
     scriptChecker: ModelSpecs.optional(),
   }),
   /**
+   * Hosted text spend cap, in USD per calendar month (UTC), counted from
+   * `llm_calls` at `prices`. Once reached, every role runs on its local models
+   * until the month ends (`chainFor`). Absent: text is not capped.
+   */
+  budget: z.object({ monthlyTextCapUsd: z.number().min(0) }).optional(),
+  /**
    * List prices in USD per million tokens, keyed by model name as `llm_calls`
    * records it (the spec without its provider), for the text spend in
-   * `pnpm status`. Local models cost 0. Reporting only: nothing caps text.
+   * `pnpm status` and the text cap above. Local models cost 0.
    */
   prices: z
     .record(z.string(), z.object({ usdPerMillionInput: z.number().min(0), usdPerMillionOutput: z.number().min(0) }))

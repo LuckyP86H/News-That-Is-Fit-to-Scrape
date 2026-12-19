@@ -71,7 +71,8 @@ const SCALE_PATTERNS: readonly (readonly [RegExp, number])[] = [
   [/(?:\btrillions?\b|万亿)/i, 1e12],
   [/千亿/, 1e11],
   [/百亿/, 1e10],
-  [/(?:\bbillions?\b|\bbn\b|十亿)/i, 1e9],
+  // `(?<![A-Za-z])bn`, not `\bbn`: the attached "$1.2bn" has no word boundary before "bn".
+  [/(?:\bbillions?\b|(?<![A-Za-z])bn\b|十亿)/i, 1e9],
   [/亿/, 1e8],
   [/千万/, 1e7],
   [/(?:\bmillions?\b|百万)/i, 1e6],
@@ -85,7 +86,15 @@ const SCALE_PATTERNS: readonly (readonly [RegExp, number])[] = [
   [/(?<=\d)\s*[kK]\b/, 1e3],
 ];
 
+/** A Chinese compound figure (`1亿4577万`): its last written unit is 万, whatever its leading 亿. */
+const ZH_COMPOUND = /\d+\s*亿\s*(?:零\s*)?(\d{1,4})\s*万/;
+
 function writtenQuanta(text: string): { unitUlp: number; coarsestUlp: number } {
+  const compound = ZH_COMPOUND.exec(text);
+  if (compound) {
+    const trailingZeros = compound[1]?.match(/0+$/)?.[0].length ?? 0;
+    return { unitUlp: 1e4, coarsestUlp: 1e4 * 10 ** trailingZeros };
+  }
   let scale = 1;
   for (const [re, mult] of SCALE_PATTERNS) {
     if (re.test(text)) {
@@ -105,13 +114,27 @@ function writtenQuanta(text: string): { unitUlp: number; coarsestUlp: number } {
   return { unitUlp: scale, coarsestUlp: scale * 10 ** trailingZeros };
 }
 
+/** A four-digit calendar year as written (`2027`, never `2,027`): a different year is never a rounding. */
+const isYearShaped = (n: { value: number; text: string }): boolean =>
+  /^\d{4}$/.test(n.text.trim()) && n.value >= 1900 && n.value <= 2100;
+
+/** Significant digits as written: `2,700` → 2, `3,000` → 1, `14.6 million` → 3, `1450 万` → 3. */
+function writtenSignificantDigits(text: string): number {
+  const written = /\d[\d,]*(?:\.\d+)?/.exec(text)?.[0].replaceAll(',', '') ?? '';
+  const [whole = '', fraction = ''] = written.split('.');
+  if (fraction) return `${whole}${fraction}`.replace(/^0+/, '').length;
+  return whole.replace(/^0+/, '').replace(/0+$/, '').length;
+}
+
 /**
  * Exact numeric equality OR scale-aware journalistic rounding from a higher-precision
  * source figure to a coarser summary figure within 5% relative error (e.g.
  * `14,577,554` -> `"1450 万"` / `"14.6 million"` / `"14 million"`, `100,327` -> `"10 万"` /
- * `"100 thousand"`, `51.48%` -> `"51.5%"`). Rejects 1-4 digit integer shifts (years like
- * `2027` -> `2020`, small counts like `31` -> `30`), coarser-to-finer fabrications
- * (`$400M` -> `$410M`), and >5% distortions (`133万` -> `"1 million"`).
+ * `"100 thousand"`, `51.48%` -> `"51.5%"`, `2,736` -> `"2,700"`). Proposal 2.4.4: integer
+ * quantities from 1,000 may be rounded when the summary keeps at least two significant
+ * figures. Rejects calendar years (`2027` -> `2020`), small counts (`31` -> `30`,
+ * `876` -> `880`), one-figure roundings below 10,000 (`2,736` -> `3,000`), coarser-to-finer
+ * fabrications (`$400M` -> `$410M`), and >5% distortions (`133万` -> `"1 million"`).
  */
 export function matchesSummaryNumber(
   claim: { value: number; text: string },
@@ -122,8 +145,14 @@ export function matchesSummaryNumber(
   if (Math.abs(claim.value - source.value) / source.value > 0.05) return false;
 
   const srcQ = writtenQuanta(source.text);
-  // Integer quantities below 10,000 (including 4-digit calendar years and small counts) must match exactly.
-  if (srcQ.coarsestUlp >= 1 && source.value < 10_000) return false;
+  // Integer quantities below 10,000 round only from 1,000, never as a year, and only to two or more significant figures.
+  if (
+    srcQ.coarsestUlp >= 1 &&
+    source.value < 10_000 &&
+    (source.value < 1_000 || isYearShaped(source) || isYearShaped(claim) || writtenSignificantDigits(claim.text) < 2)
+  ) {
+    return false;
+  }
 
   const claimQ = writtenQuanta(claim.text);
   for (const q of new Set([claimQ.unitUlp, claimQ.coarsestUlp])) {
