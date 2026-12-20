@@ -8,8 +8,10 @@ import {
   type DailyEditionResult,
   type EditionDate,
   type EditionProgress,
+  type EditionRetry,
   editionDateForInstant,
   editionWorkflowId,
+  isAttemptPending,
   type PodcastLanguage,
   progressQuery,
   SCHEDULED_BY_ID_ATTRIBUTE,
@@ -119,29 +121,60 @@ async function endedMessage(handle: WorkflowHandle): Promise<string | undefined>
 }
 
 /**
+ * What a run waiting out a workflow retry's backoff can say about itself: the
+ * attempt number and the last attempt's failure, from its start event (the
+ * history of an attempt that has not started is that one event). Best effort:
+ * a history Temporal will not serve leaves only `at`.
+ */
+async function retryFacts(handle: WorkflowHandle, at: Date | undefined): Promise<EditionRetry> {
+  const retry: EditionRetry = at ? { at: at.toISOString() } : {};
+  try {
+    const history = await handle.fetchHistory();
+    const started = history.events?.[0]?.workflowExecutionStartedEventAttributes;
+    if (started?.attempt) retry.attempt = started.attempt;
+    let failure = started?.continuedFailure;
+    let message: string | undefined;
+    for (let depth = 0; failure && depth < 10; depth++, failure = failure.cause) {
+      if (failure.message) message = failure.message;
+    }
+    if (message) retry.message = message;
+  } catch {
+    // The time alone still says the run is not stuck.
+  }
+  return retry;
+}
+
+/**
  * One date's edition run as Temporal knows it now: live progress while it runs
- * (absent when no worker answers within ten seconds), its result once
- * completed, or its close status and failure message otherwise. Undefined
- * when Temporal holds no run for the date.
+ * (absent when no worker answers within ten seconds), the next attempt's time
+ * while a workflow retry waits out its backoff (Temporal reports that attempt
+ * RUNNING already, but no worker can answer it yet: seen on 2026-12-20, when
+ * `pnpm status` called the backoff a stuck run), its result once completed,
+ * or its close status and failure message otherwise. Undefined when Temporal
+ * holds no run for the date.
  */
 export async function describeEditionRun(
   client: Client,
   editionDate: EditionDate,
   timeZone: string,
   fallbackScheduledWorkflowId?: string,
+  now: () => number = Date.now,
 ): Promise<EditionRunFacts | undefined> {
   const run = await findEditionRun(client, editionDate, timeZone, fallbackScheduledWorkflowId);
   if (!run) return undefined;
   const base = { workflowId: run.workflowId, source: run.source };
   const description = await run.handle.describe();
   if (description.status.name === 'RUNNING') {
+    const startsAt = description.executionTime;
+    if (startsAt && startsAt.getTime() > now()) {
+      return { ...base, state: 'running', retry: await retryFacts(run.handle, startsAt) };
+    }
     let progress: EditionProgress | undefined;
     try {
-      progress = await client.withDeadline(Date.now() + PROGRESS_QUERY_TIMEOUT_MS, () =>
-        run.handle.query(progressQuery),
-      );
-    } catch {
-      // A query needs a worker; without one the run is stuck, which is what the report says.
+      progress = await client.withDeadline(now() + PROGRESS_QUERY_TIMEOUT_MS, () => run.handle.query(progressQuery));
+    } catch (err) {
+      if (isAttemptPending(err)) return { ...base, state: 'running', retry: await retryFacts(run.handle, undefined) };
+      // Otherwise a query needs a worker; without one the run is stuck, which is what the report says.
     }
     return { ...base, state: 'running', ...(progress ? { progress } : {}) };
   }

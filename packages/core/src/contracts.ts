@@ -134,6 +134,30 @@ export function storyDropReasonForError(err: unknown): StoryDropReason {
 }
 
 /**
+ * The root cause of a failed story child, for the edition's failure message:
+ * the message at the end of the failure's cause chain (child workflow →
+ * activity → the provider's error), cut to `max` characters. Undefined when
+ * there is none. Guarded like storyDropReasonForError, since it runs inside
+ * the workflow: any internal throw gives undefined. On 2026-12-20 the
+ * breaker's "only 0 of 20 stories passed" was all a stopped Ollama left.
+ */
+export function storyFailureCause(err: unknown, max = 160): string | undefined {
+  try {
+    let message: string | undefined;
+    let cur: unknown = err;
+    for (let depth = 0; cur !== null && typeof cur === 'object' && depth < 10; depth++) {
+      const m = (cur as { message?: unknown }).message;
+      if (typeof m === 'string' && m.trim() !== '') message = m.trim();
+      cur = (cur as { cause?: unknown }).cause;
+    }
+    if (message === undefined) return undefined;
+    return message.length > max ? `${message.slice(0, max - 1)}…` : message;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * One line for the page-excerpt counts, shared by the console panel and
  * `edition:report`: e.g. `16 of 18 enriched (1 paywall, 1 unsupported-host)`.
  * Outcomes other than 'enriched' are listed by name, most frequent first
@@ -215,6 +239,20 @@ export function wakeWaitText(wait: WakeWait, timeZone: string): string {
     );
   const why = wait.last === 'check-failed' ? 'the wake check did not complete' : 'lid closed';
   return `waiting for the Mac to wake since ${at(wait.since)} (${why}; ${wait.checks} ${wait.checks === 1 ? 'check' : 'checks'}; gives up at ${at(wait.deadline)})`;
+}
+
+/**
+ * Plain wording for a run waiting out a workflow retry's backoff, shared by
+ * `pnpm status`, `edition:report` and the morning check: "retrying: attempt 2
+ * starts at 06:52; the last attempt failed: <why>". The caller clips the
+ * message if it must. Pure (Intl only).
+ */
+export function retryText(retry: EditionRetry, timeZone: string): string {
+  const attempt = retry.attempt ? `attempt ${retry.attempt}` : 'the next attempt';
+  const when = retry.at
+    ? ` starts at ${new Intl.DateTimeFormat('en-CA', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(retry.at))}`
+    : ' starts shortly';
+  return `retrying: ${attempt}${when}; the last attempt failed${retry.message ? `: ${retry.message}` : ''}`;
 }
 
 /** Live state of one edition run, returned by `progressQuery` and at completion. */
@@ -393,6 +431,36 @@ export const NEWSROOM_TASK_QUEUE = 'newsroom';
 
 /** Progress of the running edition: stage, story counters, missing sources. */
 export const progressQuery = defineQuery<EditionProgress>('progress');
+
+/**
+ * Whether a progress query failed because the run has no workflow task yet:
+ * a workflow retry's next attempt waits out its backoff first. With a
+ * deadline the server answers `9 FAILED_PRECONDITION: Workflow task is not
+ * scheduled yet.`; the client wraps the gRPC error as the cause of a
+ * ServiceError, so this walks the cause chain. The console keeps a copy
+ * (apps/console/lib/progress.ts, which client components import and so must
+ * not pull in this module); a console test pins the two together.
+ */
+export function isAttemptPending(err: unknown): boolean {
+  let e: unknown = err;
+  for (let depth = 0; e instanceof Error && depth < 5; depth++, e = e.cause) {
+    const code = (e as { code?: unknown }).code;
+    if ((code === undefined || code === 9) && /workflow task is not scheduled yet/i.test(e.message)) return true;
+  }
+  return false;
+}
+
+/**
+ * A run that Temporal reports RUNNING but that is waiting out a workflow
+ * retry's backoff: its last attempt failed and the next has not started.
+ * `at` is when the next attempt starts (absent when Temporal did not say),
+ * `attempt` is that attempt's number, and `message` is why the last one failed.
+ */
+export interface EditionRetry {
+  at?: string;
+  attempt?: number;
+  message?: string;
+}
 
 /**
  * Approve the edition waiting in `awaiting-approval`. The workflow's validator

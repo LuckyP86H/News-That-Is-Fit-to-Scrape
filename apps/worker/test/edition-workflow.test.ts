@@ -520,6 +520,28 @@ describe('dailyEditionWorkflow', () => {
     expect(recovered.storyCount).toBe(3);
   });
 
+  test('(m) circuit breaker with the local model stopped: the failure names the cause, not just "0 of N passed" (2026-12-20 sandbox: only "No output generated" anywhere)', async () => {
+    const overrides: Record<string, () => Response> = {};
+    for (const s of SOURCES) if (s.id !== 'verge-ai') overrides[s.feedUrl] = notFound;
+    const refused = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async () => {
+        throw new Error('Cannot connect to API: connect ECONNREFUSED 127.0.0.1:11434');
+      },
+    });
+    const deps = testDeps({ fetch: fixtureFetch(overrides), model: refused });
+
+    const failure = await runEdition(deps, 'edition-workflow-test-m').catch((err: unknown) => err);
+
+    expect(failure).toBeInstanceOf(WorkflowFailedError);
+    const cause = (failure as WorkflowFailedError).cause;
+    expect(cause).toMatchObject({ type: 'InsufficientStories', nonRetryable: false });
+    expect(cause?.message).toMatch(
+      /only 0 of \d+ stories passed \(minimum \d+\); the first failure: Cannot connect to API: connect ECONNREFUSED 127\.0\.0\.1:11434; rolled back for retry$/,
+    );
+    expect(deps.db.select().from(schema.editions).all()).toEqual([]);
+  });
+
   test('(l) circuit breaker: nothing clustered while every feed answers 304 fails visibly and never publishes or exports (2026-12-15/17/18: "_No stories today_" on the live index)', async () => {
     // A quiet window: every source is reachable (no missing source) but has
     // nothing new, and nothing unused is left to cluster. The breaker's old

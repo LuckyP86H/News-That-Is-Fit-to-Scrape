@@ -4,7 +4,9 @@ import {
   DEFAULT_APPROVAL_TIMEOUT,
   formatPageExcerpts,
   parseApprovalTimeoutMs,
+  retryText,
   storyDropReasonForError,
+  storyFailureCause,
   validateDailyEditionInput,
 } from '../src/contracts.ts';
 
@@ -122,5 +124,36 @@ const PAGE_CASES: [Record<string, number>, string][] = [
 describe('formatPageExcerpts (pinned to the console copy in apps/console/lib/progress.ts)', () => {
   test.each(PAGE_CASES)('%o → %s', (counts, line) => {
     expect(formatPageExcerpts(counts)).toBe(line);
+  });
+});
+
+describe('storyFailureCause (2026-12-20 sandbox: the breaker message gave no cause)', () => {
+  test("follows the cause chain to the provider's message", () => {
+    const provider = new Error('Cannot connect to API: connect ECONNREFUSED 127.0.0.1:11434');
+    const activity = new Error('Activity task failed', { cause: provider });
+    const child = new Error('Child Workflow execution failed', { cause: activity });
+    expect(storyFailureCause(child)).toBe('Cannot connect to API: connect ECONNREFUSED 127.0.0.1:11434');
+  });
+
+  test('keeps the deepest non-empty message, clips long ones, and never throws', () => {
+    expect(storyFailureCause(new Error('outer', { cause: new Error('') }))).toBe('outer');
+    expect(storyFailureCause(new Error('x'.repeat(300)), 20)).toBe(`${'x'.repeat(19)}…`);
+    expect(storyFailureCause(undefined)).toBeUndefined();
+    expect(storyFailureCause('a string')).toBeUndefined();
+    const hostile = Object.defineProperty({}, 'message', {
+      get() {
+        throw new Error('boom');
+      },
+    });
+    expect(storyFailureCause(hostile)).toBeUndefined();
+  });
+});
+
+describe('retryText', () => {
+  test('names the attempt and local start time, and degrades without them', () => {
+    expect(
+      retryText({ at: '2026-11-30T11:52:00Z', attempt: 2, message: 'a synthetic failure' }, 'America/Toronto'),
+    ).toBe('retrying: attempt 2 starts at 06:52; the last attempt failed: a synthetic failure');
+    expect(retryText({}, 'America/Toronto')).toBe('retrying: the next attempt starts shortly; the last attempt failed');
   });
 });

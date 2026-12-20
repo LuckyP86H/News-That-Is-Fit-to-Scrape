@@ -255,3 +255,22 @@ describe('formatWakeWait (mirrors @newsroom/core wakeWaitText)', () => {
     );
   });
 });
+
+describe('isAttemptPending drift (the worker reads the same moment through @newsroom/core)', () => {
+  test("the console's copy agrees with core's on every shape", async () => {
+    const core = await import('@newsroom/core');
+    const pending = Object.assign(new Error('9 FAILED_PRECONDITION: Workflow task is not scheduled yet.'), { code: 9 });
+    const other = Object.assign(new Error('14 UNAVAILABLE: connection refused'), { code: 14 });
+    const wrongCode = Object.assign(new Error('Workflow task is not scheduled yet.'), { code: 14 });
+    const shapes: unknown[] = [
+      new Error('Failed to query Workflow', { cause: pending }),
+      new Error('Failed to query Workflow', { cause: other }),
+      new Error('Failed to query Workflow', { cause: wrongCode }),
+      pending,
+      'Workflow task is not scheduled yet',
+      undefined,
+    ];
+    for (const shape of shapes) expect(isAttemptPending(shape)).toBe(core.isAttemptPending(shape));
+    expect(shapes.map((s) => core.isAttemptPending(s))).toEqual([true, false, false, true, false, false]);
+  });
+});

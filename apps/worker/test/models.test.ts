@@ -399,3 +399,55 @@ describe('the hosted text budget', () => {
     ]);
   });
 });
+
+describe('a failed stream keeps its real cause (2026-12-20 sandbox: Ollama stopped, every failure said "No output generated")', () => {
+  const refused = () =>
+    new MockLanguageModelV4({
+      doStream: async () => {
+        throw new Error('Cannot connect to API: connect ECONNREFUSED 127.0.0.1:11434');
+      },
+    });
+
+  test('generateStructured throws the provider error, not the stream wrapper', async () => {
+    const { result } = run([{ name: 'local', model: refused() }]);
+    await expect(result).rejects.toThrow(/ECONNREFUSED 127\.0\.0\.1:11434/);
+  });
+
+  test('the Hacker News relevance check throws the provider error, once per attempt', async () => {
+    let asked = 0;
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        asked++;
+        throw new Error('Cannot connect to API: connect ECONNREFUSED 127.0.0.1:11434');
+      },
+    });
+    const deps = testDeps({ model });
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const articleId = deps.db
+      .insert(schema.articles)
+      .values({ sourceId: 'hackernews', canonicalUrl: 'https://example.com/novamodel', title: 'NovaModel ships' })
+      .returning({ id: schema.articles.id })
+      .get().id;
+    await expect(new MockActivityEnvironment().run(acts.checkHackerNewsArticle, { articleId })).rejects.toThrow(
+      /ECONNREFUSED 127\.0\.0\.1:11434/,
+    );
+    expect(asked).toBe(1);
+    expect(deps.db.select().from(schema.llmCalls).all()).toMatchObject([{ purpose: 'hn-filter', ok: false }]);
+  });
+
+  test('cancelling the Hacker News check stays a cancellation, not a stream failure', async () => {
+    const env = new MockActivityEnvironment();
+    const deps = testDeps({ model: hanging(() => env.cancel()) });
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const articleId = deps.db
+      .insert(schema.articles)
+      .values({ sourceId: 'hackernews', canonicalUrl: 'https://example.com/cancelled', title: 'NovaModel ships' })
+      .returning({ id: schema.articles.id })
+      .get().id;
+    const err = await env.run(acts.checkHackerNewsArticle, { articleId }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).name).toBe('CancelledFailure');
+  });
+});

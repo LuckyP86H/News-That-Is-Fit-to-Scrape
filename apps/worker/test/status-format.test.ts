@@ -2,7 +2,16 @@
 import { parseEditionDate } from '@newsroom/core';
 import type { DayStatus, ScheduleFacts, StatusReport } from '@newsroom/core/db';
 import { describe, expect, test } from 'vitest';
-import { clip, dayText, dropsText, formatStatus, monthText, morningProblems, usd } from '../src/status-format.ts';
+import {
+  clip,
+  clippedRetry,
+  dayText,
+  dropsText,
+  formatStatus,
+  monthText,
+  morningProblems,
+  usd,
+} from '../src/status-format.ts';
 
 const TZ = 'America/Toronto';
 const NO_SPEND = { textUsd: 0, speechUsd: 0, unpriced: [] };
@@ -288,5 +297,43 @@ describe('what makes a bad morning', () => {
         temporalError: 'cannot connect: refused',
       }),
     ).toEqual(['Temporal is not answering: cannot connect: refused.']);
+  });
+});
+
+describe('a run waiting out its retry backoff (2026-12-20 sandbox: status and the morning check called it stuck)', () => {
+  const retrying: DayStatus['edition'] = {
+    kind: 'running',
+    retry: {
+      at: '2026-11-30T11:52:00Z',
+      attempt: 2,
+      message: 'Edition 2026-11-30: only 0 of 20 stories passed (minimum 5); rolled back for retry',
+    },
+  };
+
+  test('pnpm status names the next attempt, its local start time and why the last one failed', () => {
+    expect(dayText(day('2026-11-30', { edition: retrying }), TZ)).toBe(
+      'retrying: attempt 2 starts at 06:52; the last attempt failed: Edition 2026-11-30: only 0 of 20 stories passed (minimum 5); rolled back for retry',
+    );
+    expect(dayText(day('2026-11-30', { edition: { kind: 'running', retry: {} } }), TZ)).toBe(
+      'retrying: the next attempt starts shortly; the last attempt failed',
+    );
+  });
+
+  test('the morning verdict says the run is retrying, never that no worker answered', () => {
+    const problems = morningProblems(day('2026-11-30', { edition: retrying }), 10, { timeZone: TZ });
+    expect(problems).toEqual([
+      'The edition run is retrying: attempt 2 starts at 06:52; the last attempt failed: Edition 2026-11-30: only 0 of 20 stories passed (minimum 5); rolled back for retry.',
+    ]);
+    expect(problems.join(' ')).not.toMatch(/no worker/);
+  });
+
+  test('clippedRetry flattens and bounds the failure message for one-line surfaces', () => {
+    const long = { attempt: 2, message: `first line\n${'x'.repeat(300)}` };
+    const clipped = clippedRetry(long, 200);
+    expect(clipped.attempt).toBe(2);
+    expect(clipped.message).toHaveLength(200);
+    expect(clipped.message).not.toMatch(/\n/);
+    expect(clipped.message?.endsWith('…')).toBe(true);
+    expect(clippedRetry({ attempt: 2 }, 200)).toEqual({ attempt: 2 });
   });
 });

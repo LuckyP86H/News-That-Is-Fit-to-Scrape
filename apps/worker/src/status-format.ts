@@ -3,7 +3,13 @@
 // or notified, so it is testable without a database or Temporal. Drop reasons
 // use the console panel's labels (apps/console/lib/progress.ts) and
 // edition:report's (edition-report-format.ts); keep the three in sync.
-import { editionDateForInstant, type StoryDropReason, wakeWaitText } from '@newsroom/core';
+import {
+  type EditionRetry,
+  editionDateForInstant,
+  retryText,
+  type StoryDropReason,
+  wakeWaitText,
+} from '@newsroom/core';
 import type { DayStatus, DropGroup, MonthSpend, NoRunReason, ScheduleFacts, StatusReport } from '@newsroom/core/db';
 
 /** Human-readable label for one drop reason — mirrors `droppedStoryReasonLabel` in apps/console/lib/progress.ts. */
@@ -26,6 +32,11 @@ export function usd(amount: number): string {
   if (amount === 0) return '$0';
   if (amount < 0.01) return '<$0.01';
   return `$${amount.toFixed(2)}`;
+}
+
+/** The retry facts with the last failure's message cut to one line of `max` characters. */
+export function clippedRetry(retry: EditionRetry, max: number): EditionRetry {
+  return retry.message ? { ...retry, message: clip(retry.message, max) } : retry;
 }
 
 function clock(instant: Date, timeZone: string): string {
@@ -110,6 +121,9 @@ function editionText(day: DayStatus, timeZone: string): string {
     case 'draft':
       return 'rendered but not published, and no run is going';
     case 'running':
+      if (e.retry) {
+        return retryText(clippedRetry(e.retry, 120), timeZone);
+      }
       if (e.progress?.stage === 'waiting-for-wake' && e.progress.wakeWait) {
         return wakeWaitText(e.progress.wakeWait, timeZone);
       }
@@ -265,12 +279,14 @@ export interface MorningContext {
   temporalError?: string;
   /** The daily schedule: null when Temporal answered and has none, undefined when unknown. */
   schedule?: ScheduleFacts | null;
+  /** The edition time zone, for clock times; America/Toronto when absent. */
+  timeZone?: string;
 }
 
 export function morningProblems(
   day: DayStatus,
   minStories: number,
-  { temporalError, schedule }: MorningContext = {},
+  { temporalError, schedule, timeZone = 'America/Toronto' }: MorningContext = {},
 ): string[] {
   const problems: string[] = [];
   const e = day.edition;
@@ -293,11 +309,13 @@ export function morningProblems(
       break;
     case 'running':
       problems.push(
-        e.progress?.stage === 'waiting-for-wake'
-          ? `The edition is waiting for the Mac to wake (${e.progress.wakeWait?.last === 'check-failed' ? 'the wake check did not complete' : 'the lid was closed'}): keep the lid open, or connect power and a display, and it runs within minutes.`
-          : e.progress
-            ? `The edition is still running (${e.progress.stage}, ${e.progress.storiesDone} of ${e.progress.storiesTotal} stories done).`
-            : 'The edition run is stuck: no worker answered.',
+        e.retry
+          ? `The edition run is ${retryText(clippedRetry(e.retry, 140), timeZone)}.`
+          : e.progress?.stage === 'waiting-for-wake'
+            ? `The edition is waiting for the Mac to wake (${e.progress.wakeWait?.last === 'check-failed' ? 'the wake check did not complete' : 'the lid was closed'}): keep the lid open, or connect power and a display, and it runs within minutes.`
+            : e.progress
+              ? `The edition is still running (${e.progress.stage}, ${e.progress.storiesDone} of ${e.progress.storiesTotal} stories done).`
+              : 'The edition run is stuck: no worker answered.',
       );
       break;
     case 'failed':

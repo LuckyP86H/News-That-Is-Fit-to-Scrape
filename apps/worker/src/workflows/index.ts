@@ -19,6 +19,7 @@ import {
   SCHEDULED_START_TIME_ATTRIBUTE,
   scanEditionsSignal,
   storyDropReasonForError,
+  storyFailureCause,
   validateDailyEditionInput,
   watchTopicSignal,
 } from '@newsroom/core';
@@ -456,6 +457,9 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
     }
 
     state.stage = 'summarizing';
+    // The first story's root cause, for the breaker's message (a string only:
+    // no command depends on it, so existing histories replay unchanged).
+    let firstStoryFailure: string | undefined;
     if (patched('story-workflows')) {
       await Promise.allSettled(
         storyIds.map((storyId) =>
@@ -473,6 +477,7 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
             },
             (err: unknown) => {
               state.droppedStories.push({ storyId, reason: storyDropReasonForError(err) });
+              firstStoryFailure ??= storyFailureCause(err);
             },
           ),
         ),
@@ -502,7 +507,7 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
         await failInsufficient(
           storyIds.length === 0
             ? 'no stories were clustered (no unused candidate articles)'
-            : `only ${state.storiesDone} of ${storyIds.length} stories passed (minimum ${minRequired})`,
+            : `only ${state.storiesDone} of ${storyIds.length} stories passed (minimum ${minRequired})${firstStoryFailure ? `; the first failure: ${firstStoryFailure}` : ''}`,
         );
       }
     }

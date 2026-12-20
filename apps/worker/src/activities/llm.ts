@@ -26,7 +26,7 @@ import { schema } from '@newsroom/core/db';
 import { Context } from '@temporalio/activity';
 import { streamText } from 'ai';
 import { and, asc, eq, sql } from 'drizzle-orm';
-import { acquireLocalModel, generateStructured } from '../models.ts';
+import { acquireLocalModel, generateStructured, streamFailure } from '../models.ts';
 import { type ActivityDeps, chainFor } from './deps.ts';
 
 export interface SummarizeResult {
@@ -417,12 +417,20 @@ export function llmActivities(deps: ActivityDeps) {
         throw err;
       }
       const started = Date.now();
+      let streamed: unknown;
       try {
         const result = streamText({
           model: deps.model,
           prompt: buildRelevancePrompt(article.title, article.excerpt),
           providerOptions: { ollama: { think: false } },
           abortSignal: ctx.cancellationSignal,
+          // Temporal's activity retries are the retries (as in generateStructured):
+          // the SDK's own two more tries per attempt made 30 checks against a
+          // stopped Ollama take nine minutes on 2026-12-20.
+          maxRetries: 0,
+          onError: ({ error }) => {
+            streamed = error;
+          },
         });
         for await (const _partial of result.textStream) {
           partials++;
@@ -448,6 +456,11 @@ export function llmActivities(deps: ActivityDeps) {
           })
           .run();
         return { articleId, verdict, isAi };
+      } catch (err) {
+        // Cancellation stays a cancellation (as in generateStructured): the
+        // streamed abort error must not replace it with a plain failure.
+        if (ctx.cancellationSignal.aborted) throw err;
+        throw streamFailure(err, streamed);
       } finally {
         clearInterval(beat);
         release();
