@@ -13,11 +13,18 @@ function db(): Db {
   return globalForDb.newsroomDb;
 }
 
+/**
+ * The edition's time zone: the same rule `pnpm status`, `edition:report` and the
+ * worker's resolveEditionDate use. The panel gets it as a prop, since a client
+ * component cannot read the server's environment.
+ */
+export function editionTimeZone(): string {
+  return process.env.NEWSROOM_TIME_ZONE ?? 'America/Toronto';
+}
+
 /** Today's date in the edition time zone — the same rule the worker's resolveEditionDate uses. */
 export function todayEditionDate(): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: process.env.NEWSROOM_TIME_ZONE ?? 'America/Toronto',
-  }).format(new Date());
+  return new Intl.DateTimeFormat('en-CA', { timeZone: editionTimeZone() }).format(new Date());
 }
 
 export type EditionRow = typeof schema.editions.$inferSelect;

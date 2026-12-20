@@ -24,9 +24,19 @@ export type ProgressState =
    * The last attempt failed and the workflow retry policy (the schedule's: 2
    * minutes, 2 attempts) has not started the next one yet. Temporal already
    * reports that attempt RUNNING, but it has no workflow task to answer a
-   * query; `startsAt` is when it starts, when known.
+   * query; `startsAt` is when it starts, when known. `text` is @newsroom/core's
+   * `retryText` in the edition time zone, made on the server: the very words
+   * and clock time `pnpm status` and `edition:report` print (row 11 of
+   * docs/recurring-errors.md: the console once showed this time in UTC).
    */
-  | { kind: 'retrying'; source: EditionRunSource; startsAt?: string }
+  | { kind: 'retrying'; source: EditionRunSource; startsAt?: string; text: string }
+  /**
+   * Temporal answered (the run is RUNNING) but no worker answered the progress
+   * query in time: the worker is down or stuck. `pnpm status` says "running,
+   * but no worker answered the progress query" for the same moment; the
+   * console used to call it "Temporal is unreachable".
+   */
+  | { kind: 'no-worker'; source: EditionRunSource; error: string }
   | { kind: 'unreachable'; error: string };
 
 /** How long the console waits for a run to answer the progress query. */
@@ -78,6 +88,61 @@ export function failedRunText(state: { status: string; error: string }): string 
     default:
       return `Run failed: ${state.error}`;
   }
+}
+
+/** A CLI fragment ("retrying: …") as a panel sentence ("Retrying: ….") — same words, same clock time. */
+export function sentence(fragment: string): string {
+  const text = fragment.trim();
+  if (text === '') return '';
+  return `${text[0]?.toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? '' : '.'}`;
+}
+
+/** The panel's line for a run no worker answers; it opens with `pnpm status`'s words for that moment. */
+export function noWorkerText(error: string): string {
+  return `Running, but no worker answered the progress query (${error}). Check that the worker is running.`;
+}
+
+/**
+ * Whether the panel polls the progress query for this state. Everything but a
+ * finished run can still change (a run starts, a retry begins, Temporal comes
+ * back), so a state added later polls unless it is listed here.
+ */
+export function shouldPoll(state: ProgressState): boolean {
+  return state.kind !== 'finished';
+}
+
+/**
+ * What the rest of the page (Recent editions) may need to be re-rendered for:
+ * a key that changes whenever the date's stored edition row can have changed.
+ * The panel calls router.refresh() when it changes (row 12 of
+ * docs/recurring-errors.md: the list stayed stale after a publish). `null`
+ * means "no news" (Temporal unreachable, a retry backoff, no worker), so a
+ * flapping connection never triggers a refresh. The run's kind is part of the
+ * key on purpose: a reject sets stage 'rejected' before it writes the row, and
+ * the move to 'finished' then refreshes once more, after the row is final.
+ */
+export function refreshKey(state: ProgressState): string | null {
+  switch (state.kind) {
+    case 'running':
+      return `running:${state.progress.stage}`;
+    case 'finished':
+      return `finished:${state.result.stage}`;
+    case 'failed':
+      return `failed:${state.status}:${state.editionStatus ?? ''}`;
+    case 'not-running':
+      return `not-running:${state.editionStatus ?? ''}`;
+    default:
+      return null;
+  }
+}
+
+/**
+ * The edition date of an instant in a time zone (YYYY-MM-DD), for the panel's
+ * midnight rollover check. Client-safe (Intl only): @newsroom/core's
+ * editionDateForInstant would pull the workflow package into the client bundle.
+ */
+export function editionDateAt(instant: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone }).format(instant);
 }
 
 /** Human-readable label for one drop reason, for the operator panel (not the reader-facing edition). */

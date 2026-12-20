@@ -12,12 +12,14 @@ import {
   deepDiveQuery,
   type EditionDate,
   type EditionProgress,
+  type EditionRetry,
   editionDateForInstant,
   editionWorkflowId,
   NEWSROOM_TASK_QUEUE,
   parseEditionDate,
   progressQuery,
   rejectUpdate,
+  retryText,
   SCHEDULED_BY_ID_ATTRIBUTE,
   SCHEDULED_START_TIME_ATTRIBUTE,
 } from '@newsroom/core';
@@ -29,7 +31,7 @@ import {
   WorkflowNotFoundError,
 } from '@temporalio/client';
 import { loadClientConnectConfig } from '@temporalio/envconfig';
-import { getEditionRow } from './editions';
+import { editionTimeZone, getEditionRow } from './editions';
 import {
   type EditionRunSource,
   isAttemptPending,
@@ -72,8 +74,8 @@ function errorMessage(err: unknown): string {
   return message;
 }
 
-/** The edition's time zone — the same rule `todayEditionDate` and the worker's resolveEditionDate use. */
-const EDITION_TIME_ZONE = process.env.NEWSROOM_TIME_ZONE ?? 'America/Toronto';
+/** The edition's time zone — the same rule `todayEditionDate`, `pnpm status` and `edition:report` use. */
+const EDITION_TIME_ZONE = editionTimeZone();
 
 interface EditionRun {
   handle: WorkflowHandle;
@@ -157,28 +159,98 @@ async function findEditionRun(client: Client, editionDate: EditionDate): Promise
   return manualRun;
 }
 
+/** One line of untrusted text, cut to `max` characters (as `clip` in apps/worker/src/status-format.ts). */
+export function clipLine(text: string, max: number): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+/** The longest last-failure message the retry line carries, as in `edition:report`. */
+const RETRY_MESSAGE_MAX = 200;
+
+/** The part of a workflow history `retryFacts` reads: the run's start event. */
+interface StartEventHistory {
+  events?: Array<{
+    workflowExecutionStartedEventAttributes?: {
+      attempt?: number | null;
+      continuedFailure?: StartFailure | null;
+    } | null;
+  }> | null;
+}
+interface StartFailure {
+  message?: string | null;
+  cause?: StartFailure | null;
+}
+
+/**
+ * What a run waiting out a workflow retry's backoff can say about itself: the
+ * attempt number and the last attempt's deepest failure message, from its
+ * start event. Mirrors `retryFacts` in apps/worker/src/edition-runs.ts (the
+ * console never imports worker code), so the panel names the attempt and the
+ * failure the CLIs name (row 11 of docs/recurring-errors.md). Best effort: a
+ * history Temporal will not serve, or a handle without one, leaves only `at`.
+ */
+export async function retryFacts(
+  handle: { fetchHistory?(): Promise<StartEventHistory> },
+  at: string | undefined,
+): Promise<EditionRetry> {
+  const retry: EditionRetry = at ? { at } : {};
+  try {
+    const history = await handle.fetchHistory?.();
+    const started = history?.events?.[0]?.workflowExecutionStartedEventAttributes;
+    if (started?.attempt) retry.attempt = started.attempt;
+    let failure = started?.continuedFailure;
+    let message: string | undefined;
+    for (let depth = 0; failure && depth < 10; depth++, failure = failure.cause) {
+      if (failure.message) message = failure.message;
+    }
+    if (message) retry.message = clipLine(message, RETRY_MESSAGE_MAX);
+  } catch {
+    // The time alone still says the run is not stuck.
+  }
+  return retry;
+}
+
 /**
  * The progress of a RUNNING run, without ever blocking the page: the query
  * gets a deadline, and a workflow retry's pending attempt (RUNNING, but no
  * workflow task until its backoff ends) reads as 'retrying', not as an
- * unreachable Temporal (PR #67 review).
+ * unreachable Temporal (PR #67 review). The retry line is @newsroom/core's
+ * `retryText` in the edition time zone over the same facts the CLIs read
+ * (`retryFacts`), so it says what `pnpm status` and `edition:report` say
+ * (2026-12-20: the panel showed the time in UTC, without the attempt). Any
+ * other query failure — Temporal has just described the run, so it is
+ * reachable — means no worker answered, the rule the CLIs use
+ * (apps/worker/src/edition-runs.ts, describeEditionRun).
  */
 export async function runningProgress(
   client: Pick<Client, 'withDeadline'>,
-  run: { handle: { query(def: typeof progressQuery): Promise<EditionProgress> }; source: EditionRunSource },
+  run: {
+    handle: { query(def: typeof progressQuery): Promise<EditionProgress>; fetchHistory?(): Promise<StartEventHistory> };
+    source: EditionRunSource;
+  },
   description: { executionTime?: Date },
   now = Date.now(),
+  timeZone = EDITION_TIME_ZONE,
 ): Promise<ProgressState> {
   const startsAt = description.executionTime;
   if (startsAt && startsAt.getTime() > now) {
-    return { kind: 'retrying', source: run.source, startsAt: startsAt.toISOString() };
+    const at = startsAt.toISOString();
+    const retry = await retryFacts(run.handle, at);
+    return { kind: 'retrying', source: run.source, startsAt: at, text: retryText(retry, timeZone) };
   }
   try {
     const progress = await client.withDeadline(now + PROGRESS_QUERY_TIMEOUT_MS, () => run.handle.query(progressQuery));
     return { kind: 'running', progress: normalizeEditionProgress(progress), source: run.source };
   } catch (err) {
-    if (isAttemptPending(err)) return { kind: 'retrying', source: run.source };
-    throw err;
+    if (isAttemptPending(err)) {
+      return {
+        kind: 'retrying',
+        source: run.source,
+        text: retryText(await retryFacts(run.handle, undefined), timeZone),
+      };
+    }
+    return { kind: 'no-worker', source: run.source, error: errorMessage(err) };
   }
 }
 

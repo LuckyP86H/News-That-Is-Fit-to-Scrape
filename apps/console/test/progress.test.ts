@@ -10,14 +10,19 @@ import { describe, expect, test } from 'vitest';
 import {
   canRunNow,
   droppedStoryReasonLabel,
+  editionDateAt,
   failedRunText,
   formatDroppedStories,
+  formatDroppedVocabulary,
   formatPageExcerpts,
   formatWakeWait,
   isAttemptPending,
   normalizeDailyEditionResult,
   normalizeEditionProgress,
   type ProgressState,
+  refreshKey,
+  sentence,
+  shouldPoll,
 } from '../lib/progress.ts';
 
 const runningScheduled: ProgressState = {
@@ -103,7 +108,18 @@ describe('canRunNow (PR #17 fix)', () => {
   });
 
   test('a run waiting out its workflow-retry backoff offers no Run now (its ID is taken by the pending attempt)', () => {
-    expect(canRunNow({ kind: 'retrying', source: 'scheduled', startsAt: '2026-12-17T11:32:00.000Z' })).toBe(false);
+    expect(
+      canRunNow({
+        kind: 'retrying',
+        source: 'scheduled',
+        startsAt: '2026-12-17T11:32:00.000Z',
+        text: 'retrying: the next attempt starts at 06:32; the last attempt failed',
+      }),
+    ).toBe(false);
+  });
+
+  test('a run no worker answers offers no Run now (the run exists; a second one would be refused)', () => {
+    expect(canRunNow({ kind: 'no-worker', source: 'scheduled', error: '1 CANCELLED: Call cancelled' })).toBe(false);
   });
 });
 
@@ -272,5 +288,102 @@ describe('isAttemptPending drift (the worker reads the same moment through @news
     ];
     for (const shape of shapes) expect(isAttemptPending(shape)).toBe(core.isAttemptPending(shape));
     expect(shapes.map((s) => core.isAttemptPending(s))).toEqual([true, false, false, true, false, false]);
+  });
+});
+
+describe("formatDroppedVocabulary drift (row 11: the console keeps a copy of core's wording)", () => {
+  test("the console's copy says what edition:report says", async () => {
+    const core = await import('@newsroom/core');
+    const cases = [
+      [],
+      [
+        { storyId: 9, term: 'Zeta term', status: 'failed', reason: 'gloss does not match' },
+        { storyId: 2, status: 'unchecked', reason: 'check timed out' },
+        { storyId: 9, term: 'Alpha term', status: 'failed', reason: 'not in the summary' },
+      ],
+    ] as unknown as Parameters<typeof formatDroppedVocabulary>[0][];
+    for (const dropped of cases) expect(formatDroppedVocabulary(dropped)).toBe(core.formatDroppedVocabulary(dropped));
+  });
+});
+
+describe('sentence (a CLI fragment as a panel sentence)', () => {
+  test('capitalizes and ends with one full stop', () => {
+    expect(sentence('retrying: the next attempt starts at 06:32; the last attempt failed')).toBe(
+      'Retrying: the next attempt starts at 06:32; the last attempt failed.',
+    );
+    expect(sentence('done.')).toBe('Done.');
+    expect(sentence('')).toBe('');
+  });
+});
+
+// Row 12 of docs/recurring-errors.md: a console view keeps what it showed at render time.
+const running = (stage: string): ProgressState => ({
+  kind: 'running',
+  source: 'scheduled',
+  progress: { ...runningScheduled.progress, stage } as never,
+});
+const finished = (stage: string): ProgressState => ({
+  kind: 'finished',
+  source: 'scheduled',
+  result: { ...finishedScheduled.result, stage } as never,
+});
+
+describe('(2026-12-20 real-app validation: Recent editions stayed stale after a publish) refreshKey', () => {
+  test('every step that can change the stored row changes the key: render, publish, finish', () => {
+    const keys = ['rendering', 'publishing', 'published'].map((s) => refreshKey(running(s)));
+    keys.push(refreshKey(finished('published')));
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  test('a reject refreshes again once the run finishes: the stage moves before the row is written', () => {
+    // dailyEditionWorkflow sets stage 'rejected', then awaits markEditionRejected.
+    expect(refreshKey(running('rejected'))).not.toBe(refreshKey(finished('rejected')));
+    expect(refreshKey(running('awaiting-approval'))).not.toBe(refreshKey(running('rejected')));
+  });
+
+  test('a stored row appearing or changing while no run is going changes the key', () => {
+    expect(refreshKey({ kind: 'not-running' })).not.toBe(
+      refreshKey({ kind: 'not-running', editionStatus: 'published' }),
+    );
+    const failed = { kind: 'failed', status: 'FAILED', error: 'x', source: 'scheduled' } as const;
+    expect(refreshKey(failed)).not.toBe(refreshKey({ ...failed, editionStatus: 'draft' }));
+  });
+
+  test('the same state keeps the same key, so polling alone never refreshes the page', () => {
+    expect(refreshKey(running('summarizing'))).toBe(refreshKey(running('summarizing')));
+  });
+
+  test('states that carry no news about the row give no key (a flapping connection never refreshes)', () => {
+    expect(refreshKey({ kind: 'unreachable', error: 'boom' })).toBeNull();
+    expect(refreshKey({ kind: 'retrying', source: 'scheduled', text: 'retrying: …' })).toBeNull();
+    expect(refreshKey({ kind: 'no-worker', source: 'scheduled', error: 'x' })).toBeNull();
+  });
+});
+
+describe('(2026-12-20 audit: 3 s polls queued without bound while Temporal or the worker was down) shouldPoll', () => {
+  test('every state but a finished run polls, including states added later', () => {
+    expect(shouldPoll(finishedScheduled)).toBe(false);
+    for (const state of [
+      runningScheduled,
+      { kind: 'not-running' },
+      { kind: 'unreachable', error: 'x' },
+      { kind: 'no-worker', source: 'manual', error: 'x' },
+      { kind: 'retrying', source: 'manual', text: 'x' },
+      { kind: 'failed', status: 'FAILED', error: 'x', source: 'manual' },
+    ] as ProgressState[]) {
+      expect(shouldPoll(state)).toBe(true);
+    }
+  });
+});
+
+describe('(2026-12-20 audit: the panel kept the date it was rendered on) editionDateAt', () => {
+  test.each([
+    ['one second before Toronto midnight (winter)', '2026-12-21T04:59:59Z', 'America/Toronto', '2026-12-20'],
+    ['Toronto midnight (winter, UTC-5)', '2026-12-21T05:00:00Z', 'America/Toronto', '2026-12-21'],
+    ['before Toronto midnight (summer, UTC-4)', '2026-07-15T03:59:59Z', 'America/Toronto', '2026-07-14'],
+    ['Toronto midnight (summer)', '2026-07-15T04:00:00Z', 'America/Toronto', '2026-07-15'],
+    ['another edition time zone', '2026-12-20T23:30:00Z', 'Europe/Berlin', '2026-12-21'],
+  ])('%s', (_label, instant, timeZone, date) => {
+    expect(editionDateAt(new Date(instant), timeZone)).toBe(date);
   });
 });
