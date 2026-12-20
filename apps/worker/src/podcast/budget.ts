@@ -33,6 +33,20 @@ export function monthSpendUsd(db: Db, now: Date): number {
  * length. Anything longer is thrown away, but is billed first.
  */
 export const MAX_AUDIO_LENGTH_RATIO = 2.5;
+/** The shortest audio accepted, as a share of its expected length: anything shorter is truncated. */
+export const MIN_AUDIO_LENGTH_RATIO = 0.45;
+
+/**
+ * Whether audio of this length is broken (truncated or looping) for text expected to take
+ * `expectedSeconds`. One rule for a whole request and for each line of a voice that works line by line,
+ * so lines that each pass can never add up to a segment that fails.
+ */
+export function audioOutOfBounds(actualSeconds: number, expectedSeconds: number): boolean {
+  return (
+    actualSeconds < expectedSeconds * MIN_AUDIO_LENGTH_RATIO ||
+    actualSeconds > expectedSeconds * MAX_AUDIO_LENGTH_RATIO + 5
+  );
+}
 
 /** The most a call can bill: output measured in audio can run long, text cannot. */
 export function worstCaseUsage(expected: Usage): Usage {
@@ -42,6 +56,8 @@ export function worstCaseUsage(expected: Usage): Usage {
 
 /** Throws when a call with this expected usage could pass the monthly cap. */
 export function assertWithinBudget(db: Db, config: PodcastConfig, model: string, expected: Usage, now: Date): void {
+  // Nothing to buy (every line already cached) spends nothing, whatever the cap or the price list.
+  if (expected.amount <= 0 && (expected.inputAmount ?? 0) <= 0) return;
   const cost = costUsd(config, model, worstCaseUsage(expected));
   if (cost <= 0) return;
   const spent = monthSpendUsd(db, now);
