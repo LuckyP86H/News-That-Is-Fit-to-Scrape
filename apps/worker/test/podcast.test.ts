@@ -457,6 +457,39 @@ describe.skipIf(!hasFfmpeg)('line-by-line synthesis and its ledger (fake MiniMax
     expect(calls().every((c) => c.costUsd > 0)).toBe(true);
   });
 
+  test('resuming a mostly cached segment reserves budget only for the lines still to buy', async () => {
+    // First attempt: the 10th line is unusable twice, so the episode ends with nine lines cached
+    // and the segment itself uncached. Those nine are already paid for and in the ledger.
+    let bad = true;
+    const minimax = fakeMinimaxVoice((text) => full(text) * (bad && text === SEG2_LINES[9] ? 0.1 : 1));
+    const deps = testDeps({ voiceFor: () => minimax.voice });
+    const { scriptVersion } = seedSegment(deps, SEG2_LINES);
+    const ref = { editionDate: DATE, language: 'en' as const, scriptVersion };
+    const run = () => new MockActivityEnvironment().run(createActivities(deps).synthesizeEpisode, ref);
+
+    await expect(run()).rejects.toMatchObject({ type: 'TtsUnusableAudio', nonRetryable: true });
+    expect(minimax.texts).toHaveLength(11);
+
+    // Cap headroom fits the nine lines still to buy, but not the whole 18-line segment:
+    // reserving the whole segment again would count the cached lines a second time and refuse.
+    const spent = deps.db
+      .select()
+      .from(schema.ttsCalls)
+      .all()
+      .reduce((sum, c) => sum + c.costUsd, 0);
+    const price = loadPodcastConfig().prices['speech-2.8-turbo']?.usdPerMillionOutput ?? 0;
+    const remainingCost = (SEG2_LINES.slice(9).reduce((n, line) => n + minimaxBilledCharacters(line), 0) * price) / 1e6;
+    deps.podcastConfig = {
+      ...loadPodcastConfig(),
+      budget: { monthlyCapUsd: spent + remainingCost * 1.5 },
+    };
+
+    bad = false;
+    await expect(run()).resolves.toMatchObject({ synthesized: 1, reused: 0 });
+    // Only the nine uncached lines were bought on the resume.
+    expect(minimax.texts.slice(11)).toEqual(SEG2_LINES.slice(9));
+  });
+
   test('lines that each pass are not re-checked as a stitched whole and bought again', async () => {
     // Brisk lines, each within bounds, with the other host's |backchannel| in every turn: the line-by-line
     // voice never speaks those words, so a whole-segment estimate that counts them is longer than the audio.
@@ -516,6 +549,8 @@ describe('hardening (PR #35 review)', () => {
     );
     // Text is billed as written.
     expect(() => assertWithinBudget(deps.db, config, 'voice', { unit: 'characters', amount: 1 }, NOW)).not.toThrow();
+    // Nothing to buy spends nothing: a fully cached segment is not refused, priced model or not.
+    expect(() => assertWithinBudget(deps.db, config, 'unpriced', { unit: 'characters', amount: 0 }, NOW)).not.toThrow();
   });
 
   test('an oversize turn is split at sentences, keeping voice tags whole', () => {

@@ -89,6 +89,13 @@ export interface DialogueVoice {
   readonly limits: { maxTurns: number; maxChars: number };
   /** What a request is expected to bill, for the budget check before the call. */
   estimateUsage(req: DialogueRequest): Usage;
+  /**
+   * What a request still has to buy, for the budget check before it starts: an adapter that reuses
+   * cached work (line by line, from `req.cacheDir`) leaves the already-paid part out, so resuming a
+   * mostly cached segment is not refused for reserving its cached lines a second time. Absent means
+   * the whole request is still to buy (`estimateUsage`).
+   */
+  estimatePendingUsage?(req: DialogueRequest): Usage;
   synthesize(req: DialogueRequest): Promise<DialogueAudio>;
 }
 

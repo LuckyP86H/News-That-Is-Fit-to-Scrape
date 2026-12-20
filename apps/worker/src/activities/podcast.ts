@@ -471,7 +471,13 @@ export function podcastActivities(deps: ActivityDeps) {
           const unusable = new Map<string, number>();
           for (;;) {
             signal.throwIfAborted();
-            assertWithinBudget(db, settings, voice.model, estimate, deps.now());
+            // Reserve only what this attempt still has to buy, recomputed each time: a line-by-line
+            // voice reuses its cached turns for free, and they are already in the ledger, so
+            // reserving the whole segment would count them twice and refuse a resume (or a
+            // one-line retry) that fits the cap. The per-call assert in beforeProviderCall still
+            // guards every actual provider call.
+            const pending = voice.estimatePendingUsage?.({ ...req, cacheDir }) ?? estimate;
+            assertWithinBudget(db, settings, voice.model, pending, deps.now());
             const pause = lastCallAt + settings.synthesis.minSecondsBetweenRequests * 1000 - Date.now();
             if (pause > 0) await sleep(pause, undefined, { signal });
             const started = Date.now();

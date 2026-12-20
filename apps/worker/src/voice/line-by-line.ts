@@ -89,6 +89,33 @@ export function lineByLineVoice(options: {
     unit: 'characters',
     amount: lines(req).reduce((sum, l) => sum + billedCharacters(l.text), 0),
   });
+  /** Each spoken line with its cast, cache key, and the cached audio that may stand in for buying it. */
+  const prepared = (req: DialogueRequest) =>
+    lines(req).map(({ turn, text }) => {
+      const member = req.cast[turn.speaker];
+      if (!member) throw new TtsRequestError(`No voice is cast for ${turn.speaker}`);
+      const instructions = [member.style, turn.style].filter(Boolean).join('; ');
+      const key = turnKey({
+        adapter: `line-by-line:${provider}`,
+        model: modelId,
+        language: req.language,
+        voiceId: member.voiceId,
+        instructions,
+        text,
+        sampleRate: SAMPLE_RATE,
+      });
+      const expected = estimatedSeconds(text, req.language);
+      // A line on disk is held to the same bounds as a line just bought: a file cut short is made again.
+      const onDisk = req.cacheDir ? readCachedSegment(req.cacheDir, key, SAMPLE_RATE) : undefined;
+      const cached = onDisk && !audioOutOfBounds(pcmSeconds(onDisk), expected) ? onDisk : undefined;
+      return { turn, text, member, instructions, key, expected, cached };
+    });
+  // Only the lines with no usable cached audio are still to buy; the rest were paid for when
+  // they were made and are already in the ledger the budget is checked against.
+  const estimatePendingUsage = (req: DialogueRequest): Usage => ({
+    unit: 'characters',
+    amount: prepared(req).reduce((sum, l) => sum + (l.cached ? 0 : billedCharacters(l.text)), 0),
+  });
 
   return {
     id: `line-by-line:${provider}`,
@@ -96,29 +123,15 @@ export function lineByLineVoice(options: {
     model: modelId,
     limits: { maxTurns: 60, maxChars },
     estimateUsage,
+    estimatePendingUsage,
     async synthesize(req: DialogueRequest): Promise<DialogueAudio> {
       req.onPerTurnLedger?.();
-      const spoken = lines(req);
+      const spoken = prepared(req);
       const parts: Uint8Array[] = [];
       let previous: DialogueTurn | undefined;
       let billedChars = 0;
-      for (const [idx, { turn, text }] of spoken.entries()) {
-        const member = req.cast[turn.speaker];
-        if (!member) throw new TtsRequestError(`No voice is cast for ${turn.speaker}`);
-        const instructions = [member.style, turn.style].filter(Boolean).join('; ');
-        const key = turnKey({
-          adapter: `line-by-line:${provider}`,
-          model: modelId,
-          language: req.language,
-          voiceId: member.voiceId,
-          instructions,
-          text,
-          sampleRate: SAMPLE_RATE,
-        });
-        const expected = estimatedSeconds(text, req.language);
-        // A line on disk is held to the same bounds as a line just bought: a file cut short is made again.
-        const cached = req.cacheDir ? readCachedSegment(req.cacheDir, key, SAMPLE_RATE) : undefined;
-        if (cached && !audioOutOfBounds(pcmSeconds(cached), expected)) {
+      for (const [idx, { turn, text, member, instructions, key, expected, cached }] of spoken.entries()) {
+        if (cached) {
           if (previous) parts.push(silence(gapBeforeMs(previous, turn), SAMPLE_RATE));
           parts.push(cached.pcm);
           previous = turn;

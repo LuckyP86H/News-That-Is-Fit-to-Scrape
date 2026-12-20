@@ -56,6 +56,8 @@ export function worstCaseUsage(expected: Usage): Usage {
 
 /** Throws when a call with this expected usage could pass the monthly cap. */
 export function assertWithinBudget(db: Db, config: PodcastConfig, model: string, expected: Usage, now: Date): void {
+  // Nothing to buy (every line already cached) spends nothing, whatever the cap or the price list.
+  if (expected.amount <= 0 && (expected.inputAmount ?? 0) <= 0) return;
   const cost = costUsd(config, model, worstCaseUsage(expected));
   if (cost <= 0) return;
   const spent = monthSpendUsd(db, now);
