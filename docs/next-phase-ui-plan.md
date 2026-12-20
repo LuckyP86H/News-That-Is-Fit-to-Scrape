@@ -87,6 +87,13 @@ zone, "no worker answered" rather than "Temporal is unreachable"), refresh the
 page when the run's state changes or the date rolls over, keep one poll in
 flight, fit a phone, and meet AA contrast. No new buttons.
 
+## Rollout
+
+Export re-renders only the exported day and its neighbours, so after this
+merges, re-export every past published date once (`pnpm export:edition
+<date>` per date) or the feed stops at T−2 on old-format pages. Empty
+published dates refuse and are skipped by the feed and archive.
+
 ## Not in this round
 
 Failure classes A/B/C, a repair mode for degraded editions, the stale daily

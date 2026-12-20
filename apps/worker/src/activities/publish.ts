@@ -193,11 +193,16 @@ export function publishActivities(deps: Pick<ActivityDeps, 'db' | 'exportUploade
         .orderBy(asc(schema.editions.date))
         .all()
         .map((row) => {
-          const stored = getEditionStories(db, row.date);
-          const stories = readerStories(stored);
-          // The count a reader sees leaves out any story that was dropped as empty.
-          return { ...row, stories, storyCount: row.storyCount - (stored.length - stories.length) };
-        });
+          const stories = readerStories(getEditionStories(db, row.date));
+          // The count a reader sees is the stories on the page, whatever the
+          // stored row says (summaries can change after publish).
+          return { ...row, stories, storyCount: stories.length };
+        })
+        // The EmptyEdition gate above refuses exporting an empty date, but an
+        // empty published row between real ones must not enter the feed, the
+        // archive or the front page either (2026-12-15/17/18 shape): the
+        // neighbours link and load across it, with the gap note naming it.
+        .filter((row) => row.stories.length > 0);
       const position = published.findIndex((row) => row.date === editionDate);
 
       /** One date's page, its JSON and its ready episodes' JSON (which the page's player loads). */

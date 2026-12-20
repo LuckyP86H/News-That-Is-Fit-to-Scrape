@@ -9,7 +9,7 @@ const root = new URL('../../../', import.meta.url);
 describe('repository tools ignore agent worktrees', () => {
   test('(2026-12-20 console and podcast worktrees: pnpm lint stopped on a nested biome root) biome skips .claude', () => {
     const biome = JSON.parse(readFileSync(new URL('biome.json', root), 'utf8')) as { files: { includes: string[] } };
-    expect(biome.files.includes).toContain('!.claude');
+    expect(biome.files.includes).toContain('!.claude/worktrees');
   });
 
   test('vitest only collects the project test folders', () => {

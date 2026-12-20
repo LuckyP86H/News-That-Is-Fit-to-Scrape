@@ -104,19 +104,35 @@ export function checkConnections(
       dropped.push(`${name}: story ${outside.join(', ')} is not in the plan`);
       continue;
     }
-    const unproven = ids.filter((id) => {
+    // Exactly one validated quote per listed story survives: extra evidence
+    // (for unlisted stories, or a second invented quote) must not reach the
+    // writer labelled as checked material.
+    const evidence = ids.map((id) => {
       const story = stories.get(id);
-      return !story || !connection.evidence.some((e) => e.storyId === id && quoteInStory(e.quote, story));
+      const found = story
+        ? connection.evidence.find((e) => e.storyId === id && quoteInStory(e.quote, story))
+        : undefined;
+      return found ? { storyId: id, quote: found.quote.slice(0, 200) } : undefined;
     });
+    const unproven = ids.filter((_, i) => !evidence[i]);
     if (unproven.length > 0) {
       dropped.push(`${name}: no quote from the material of story ${unproven.join(', ')}`);
+      continue;
+    }
+    if (kept.some((k) => k.storyIds.length === ids.length && k.storyIds.every((id) => ids.includes(id)))) {
+      dropped.push(`${name}: same stories as a connection already kept`);
       continue;
     }
     if (kept.length >= MAX_CONNECTIONS) {
       dropped.push(`${name}: more than ${MAX_CONNECTIONS} connections`);
       continue;
     }
-    kept.push({ ...connection, storyIds: ids });
+    kept.push({
+      ...connection,
+      label: connection.label.trim().slice(0, 120),
+      storyIds: ids,
+      evidence: evidence.filter((e) => e !== undefined),
+    });
   }
   return { kept, dropped };
 }

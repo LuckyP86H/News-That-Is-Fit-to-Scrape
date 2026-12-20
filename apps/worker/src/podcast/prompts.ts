@@ -116,7 +116,7 @@ const conceptsFor = (material: EpisodeMaterial, storyId: number) => material.wor
  * with its evidence, or a plain statement that there are none. Written by code
  * so a link the producer could not quote never reaches the script.
  */
-export function connectionLines(plan: EpisodePlan, language: PodcastLanguage): string {
+export function connectionLines(plan: Pick<EpisodePlan, 'connections'>, language: PodcastLanguage): string {
   const kept = plan.connections ?? [];
   if (kept.length === 0) {
     return language === 'en'
@@ -259,7 +259,7 @@ export function writerPrompt(
     '- Length comes from real conversation (questions, doubts, unpacking one fact at a time), never from repeating a fact or from facts that are not in the material.',
     '',
     'Output rules:',
-    '- segments in order: one "open", one "story" per deep story (with its storyId), one "brief" if there are brief items, a "word" segment only if instructed below, one "close".',
+    '- segments in order: one "open", one "story" per deep story (with its storyId), one "brief" if there are brief items, one "close". No "word" segment.',
     `- speaker is exactly "${a.name}" or "${b.name}".`,
     '- Every turn has a kind. Every "news" turn has a storyId; so does any turn in the "brief" or "close" segment that is about one story.',
     '- The "close" segment has at least one "reflect" turn (recap plus the closing strategy), may have the other host answer it, and ends with a "signoff" turn.',
@@ -310,6 +310,7 @@ export function repairPrompt(
   script: EpisodeScript,
   problems: string,
   target: ScriptRepairTarget,
+  plan?: Pick<EpisodePlan, 'connections'>,
 ): string {
   const { show, material, language } = context;
   const [a, b] = show.hosts;
@@ -380,6 +381,9 @@ export function repairPrompt(
     '',
     'Problems to fix:',
     problems,
+    '',
+    // A repair must not delete a checked link or invent an unkept one.
+    connectionLines({ connections: plan?.connections ?? [] }, language),
   ];
   const flaggedMeta: string[] = [];
   if (target.metaTitle) flaggedMeta.push(`Episode title: ${script.title}`);
@@ -406,7 +410,11 @@ export function repairPrompt(
   return lines.join('\n');
 }
 
-export function checkerPrompt(context: ShowContext, script: EpisodeScript): string {
+export function checkerPrompt(
+  context: ShowContext,
+  script: EpisodeScript,
+  plan?: Pick<EpisodePlan, 'connections'>,
+): string {
   const { material, language } = context;
   let n = 0;
   const turns = script.segments.flatMap((segment) => [
@@ -462,7 +470,7 @@ export function checkerPrompt(context: ShowContext, script: EpisodeScript): stri
     '- claims that someone, or the report, did not say, did not include, did not answer or declined something;',
     '- adds precision the material lacks ("on a single query", "today", "overnight", "directly") or widens it ("one benchmark" becoming "every workload");',
     '- invents a personal experience for a host, or gives a host a name, job, employer, team or past, in any turn including greetings;',
-    '- claims two stories share something, contrast or continue each other, or that the day or week has a theme, unless the material of each of those stories states it (in any turn, including transitions, the open and the close);',
+    '- claims two stories share something, contrast or continue each other, or that the day or week has a theme, unless it is one of the checked connections listed below, stated only in that way (in any turn, including transitions, the open and the close);',
     '- in the closing "reflect" turn, adds a fact, tells the listener to buy or adopt something, or states a prediction as fact;',
     '- talks about "the source", "the summary" or missing text.',
     'The episode title, description and chapter titles are checked by the same standard: report them as turn 0.',
@@ -476,6 +484,7 @@ export function checkerPrompt(context: ShowContext, script: EpisodeScript): stri
     'Return every violation with its turn number, the offending words and one sentence saying why. Return an empty list when there is none. An opinion or question is not a violation; a general-knowledge assertion dressed up as one is.',
     '',
     `Date: ${material.date} (${spokenDate(material.date, language)}). Stories in the edition: ${material.stories.length}.`,
+    connectionLines({ connections: plan?.connections ?? [] }, language),
     ...material.words.map((w) => `Checked vocabulary card: ${w.term}: ${w.definitionEn} / ${w.glossZh}`),
     '',
     'Material:',

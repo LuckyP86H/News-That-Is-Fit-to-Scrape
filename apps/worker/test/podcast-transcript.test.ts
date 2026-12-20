@@ -662,6 +662,25 @@ describe('connections in the plan', () => {
     expect(checkConnections([toAcme], weeklyMaterial(), new Set([101, 105])).kept).toHaveLength(1);
   });
 
+  test('only validated evidence survives, and the same stories connect once', () => {
+    const padded = {
+      ...PRICE_CUTS,
+      evidence: [
+        ...PRICE_CUTS.evidence,
+        { storyId: 999, quote: 'invented words never reported' },
+        { storyId: 101, quote: 'a second invented quote' },
+      ],
+    };
+    const { kept, dropped } = checkConnections(
+      [padded, { ...PRICE_CUTS, kind: 'contrast' as const, label: 'same pair again' }],
+      weeklyMaterial(),
+      new Set([101, 102, 103, 104, 105]),
+    );
+    expect(kept).toHaveLength(1);
+    expect(kept[0]?.evidence).toEqual(PRICE_CUTS.evidence);
+    expect(dropped).toEqual([expect.stringContaining('same stories as a connection already kept')]);
+  });
+
   test('leads alternate between the two hosts and use their spelling', () => {
     const same = plan({ deep: plan().deep.map((d) => ({ ...d, lead: 'mia' })) });
     expect(tidyPlan(same, context).deep.map((d) => d.lead)).toEqual(['Mia', 'Leo', 'Mia']);

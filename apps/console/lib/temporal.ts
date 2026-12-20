@@ -193,10 +193,16 @@ interface StartFailure {
 export async function retryFacts(
   handle: { fetchHistory?(): Promise<StartEventHistory> },
   at: string | undefined,
+  timeoutMs = PROGRESS_QUERY_TIMEOUT_MS,
 ): Promise<EditionRetry> {
   const retry: EditionRetry = at ? { at } : {};
   try {
-    const history = await handle.fetchHistory?.();
+    // Best effort means bounded: a history fetch that never settles must not
+    // stall the poll loop (or queue Approve behind it), so race a deadline.
+    const history = await Promise.race([
+      handle.fetchHistory?.(),
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), timeoutMs)),
+    ]);
     const started = history?.events?.[0]?.workflowExecutionStartedEventAttributes;
     if (started?.attempt) retry.attempt = started.attempt;
     let failure = started?.continuedFailure;

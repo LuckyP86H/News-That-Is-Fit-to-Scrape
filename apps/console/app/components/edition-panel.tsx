@@ -77,10 +77,15 @@ export default function EditionPanel({
   // Past midnight in the edition time zone this panel's date is yesterday:
   // re-render the page once for the new date (page.tsx keys the panel by date,
   // so it remounts). Once per date, so a server whose clock disagrees cannot loop.
-  const rolledOverFrom = useRef<string | null>(null);
+  const rolledOverFrom = useRef<{ date: string; at: number } | null>(null);
   const checkRollover = useCallback(() => {
-    if (rolledOverFrom.current === date || editionDateAt(new Date(), timeZone) === date) return;
-    rolledOverFrom.current = date;
+    if (editionDateAt(new Date(), timeZone) === date) return;
+    // A client clock ahead of the server refreshes before the server's
+    // midnight and would spend a once-ever guard; retry at most every
+    // 5 minutes instead, so skew self-heals without a refresh loop.
+    const last = rolledOverFrom.current;
+    if (last?.date === date && Date.now() - last.at < 5 * 60_000) return;
+    rolledOverFrom.current = { date, at: Date.now() };
     router.refresh();
   }, [date, timeZone, router]);
 
@@ -92,9 +97,14 @@ export default function EditionPanel({
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
-      checkRollover();
-      if (shouldPoll(stateRef.current)) await refresh();
-      if (!stopped) timer = setTimeout(tick, POLL_MS);
+      try {
+        checkRollover();
+        if (shouldPoll(stateRef.current)) await refresh();
+      } finally {
+        // Reschedule even if the rollover check throws: polling must not die
+        // for the life of the tab over one bad date computation.
+        if (!stopped) timer = setTimeout(tick, POLL_MS);
+      }
     };
     timer = setTimeout(tick, POLL_MS);
     // A Mac waking from sleep shows the tab again: check the date at once.

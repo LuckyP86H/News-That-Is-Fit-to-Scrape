@@ -189,12 +189,13 @@ export async function repairScript(
   script: EpisodeScript,
   problems: string,
   target: ScriptRepairTarget,
+  plan?: Pick<EpisodePlan, 'connections'>,
 ) {
   const { object, modelName } = await generateStructured({
     db: deps.db,
     chain: scriptChain(deps, config),
     schema: ScriptPatch,
-    prompt: repairPrompt(context, script, problems, target),
+    prompt: repairPrompt(context, script, problems, target, plan),
     // Distinct from a full rewrite's purpose so llm_calls shows whether the
     // surgical path engaged, and a repair+rewrite pair marks a fallback.
     purpose: 'episode-repair',
@@ -219,7 +220,7 @@ export async function reviseScript(
   const target = parseTargetedProblems(revision.problems, turnCount, revision.script);
   if (target) {
     try {
-      const repaired = await repairScript(deps, config, context, revision.script, revision.problems, target);
+      const repaired = await repairScript(deps, config, context, revision.script, revision.problems, target, plan);
       // A patch that leaves a flagged turn or metadata field untouched would
       // only re-fail the check and burn a rewrite; fall back instead.
       if (repaired.changed && repaired.addressedAll) return { script: repaired.script, modelName: repaired.modelName };
@@ -275,7 +276,7 @@ export async function checkScript(
     db: deps.db,
     chain: checkChain(deps, config),
     schema: ScriptVerdict,
-    prompt: checkerPrompt(context, script),
+    prompt: checkerPrompt(context, script, plan),
     purpose: 'episode-check',
     temperature: 0,
   });

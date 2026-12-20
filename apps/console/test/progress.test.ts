@@ -5,7 +5,12 @@
 // 'scheduled') and after it published (a finished run, or a stored
 // 'published' row) — so every state except a truly untouched date must
 // refuse here, and `startEdition` backstops the same rule server-side.
-import { type DailyEditionResult, type EditionProgress, wakeWaitText } from '@newsroom/core';
+import {
+  formatPageExcerpts as coreFormatPageExcerpts,
+  type DailyEditionResult,
+  type EditionProgress,
+  wakeWaitText,
+} from '@newsroom/core';
 import { describe, expect, test } from 'vitest';
 import {
   canRunNow,
@@ -240,6 +245,9 @@ const PAGE_CASES: [Record<string, number>, string][] = [
 describe('formatPageExcerpts (pinned to @newsroom/core formatPageExcerpts: same cases)', () => {
   test.each(PAGE_CASES)('%o → %s', (counts, line) => {
     expect(formatPageExcerpts(counts)).toBe(line);
+    // Compared against core itself, so the console copy cannot drift while
+    // both suites stay green (row 11 of docs/recurring-errors.md).
+    expect(formatPageExcerpts(counts)).toBe(coreFormatPageExcerpts(counts));
   });
 });
 

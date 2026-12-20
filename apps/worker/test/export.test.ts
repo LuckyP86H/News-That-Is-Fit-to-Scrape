@@ -9,6 +9,7 @@ import {
   siteStaticFiles,
 } from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
+import { eq } from 'drizzle-orm';
 import { parseRssFeed } from 'feedsmith';
 import { describe, expect, test } from 'vitest';
 import { fixtureEpisode, fixtureStories } from '../../../packages/core/test/site-fixture.ts';
@@ -149,9 +150,13 @@ describe('exportEdition (Step 12)', () => {
     const acts = createActivities(deps);
     await acts.listSources();
     seedEdition(deps, 'published');
-    for (const date of ['2026-11-21', '2026-11-23', '2026-11-25']) {
-      deps.db.insert(schema.editions).values({ date, status: 'published', missingSources: [], storyCount: 0 }).run();
-    }
+    seedEdition(deps, 'published', '2026-11-21');
+    seedEdition(deps, 'published', '2026-11-23');
+    // An empty published row further out is not a neighbour and not listed.
+    deps.db
+      .insert(schema.editions)
+      .values({ date: '2026-11-25', status: 'published', missingSources: [], storyCount: 0 })
+      .run();
     const puts: RecordedPut[] = [];
     await acts.exportEdition({ editionDate: '2026-11-22', uploader: fakeUploader(puts) });
     expect(puts.map((p) => p.key)).toEqual([
@@ -170,14 +175,39 @@ describe('exportEdition (Step 12)', () => {
     expect(body(puts, 'editions/2026-11-22/index.html')).toContain('data-next="2026-11-21"');
   });
 
+  test('an empty published edition between real ones never reaches the feed, archive or front page', async () => {
+    const deps = testDeps();
+    const acts = createActivities(deps);
+    await acts.listSources();
+    seedEdition(deps, 'published', '2026-11-20');
+    // The Dec 15/17/18 shape: published, but nothing for a reader.
+    deps.db
+      .insert(schema.editions)
+      .values({ date: '2026-11-21', status: 'published', missingSources: [], storyCount: 0 })
+      .run();
+    seedEdition(deps, 'published', '2026-11-22');
+    const puts: RecordedPut[] = [];
+    await acts.exportEdition({ editionDate: '2026-11-22', uploader: fakeUploader(puts) });
+    const keys = puts.map((p) => p.key);
+    expect(keys).not.toContain('editions/2026-11-21/index.html');
+    expect(body(puts, 'archive.html')).not.toContain('/editions/2026-11-21/');
+    expect(body(puts, 'index.html')).toContain('data-date="2026-11-22"');
+    // The feed load control jumps the empty day, naming the gap.
+    expect(body(puts, 'editions/2026-11-22/index.html')).toContain('data-next="2026-11-20"');
+    const feed = parseRssFeed(body(puts, 'feeds/reading.xml'));
+    expect(feed.items?.map((i) => i.guid?.value)).toEqual(['ai-news-edition-2026-11-22', 'ai-news-edition-2026-11-20']);
+  });
+
   test('the reading feed: one item per published edition, stable GUIDs, placeholder links, no clock', async () => {
     const deps = testDeps();
     const acts = createActivities(deps);
     await acts.listSources();
     seedEdition(deps, 'published');
+    seedEdition(deps, 'published', '2026-11-23');
     deps.db
-      .insert(schema.editions)
-      .values({ date: '2026-11-23', status: 'published', publishedAt: '2026-11-23T11:41:00.000Z' })
+      .update(schema.editions)
+      .set({ publishedAt: '2026-11-23T11:41:00.000Z' })
+      .where(eq(schema.editions.date, '2026-11-23'))
       .run();
     deps.db.insert(schema.editions).values({ date: '2026-11-24', status: 'rejected' }).run();
     const puts: RecordedPut[] = [];

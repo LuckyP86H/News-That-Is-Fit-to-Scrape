@@ -17,7 +17,7 @@ function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) return sourceFiles(path);
-    return /\.tsx?$/.test(name) ? [path] : [];
+    return /\.(?:tsx?|mts|mjs|js)$/.test(name) ? [path] : [];
   });
 }
 
@@ -46,8 +46,11 @@ function codeLines(text: string): { line: number; code: string }[] {
 }
 
 const FORBIDDEN: [RegExp, string][] = [
-  [/\.slice\(\s*11\s*,\s*16\s*\)/, 'slices HH:MM out of an ISO string (that clock is UTC)'],
-  [/\bUTC\b/, 'labels a time UTC; the CLIs show the edition time zone'],
+  [/\.(?:slice|substring|substr)\(\s*11\s*,\s*16\s*\)/, 'slices HH:MM out of an ISO string (that clock is UTC)'],
+  [/\.split\(\s*['"]T['"]\s*\)/, 'splits an ISO string to reach its UTC clock'],
+  [/\.toISOString\(\)\s*\.\s*(?:slice|substring|substr)\(/, 'slices a UTC ISO string for a date or time'],
+  [/\.getUTC\w*\(/, 'reads UTC clock fields; the CLIs show the edition time zone'],
+  [/\butc\b/i, 'labels a time UTC; the CLIs show the edition time zone'],
 ];
 
 function parityViolations(files: readonly string[]): string[] {

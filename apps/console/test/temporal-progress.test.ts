@@ -186,6 +186,11 @@ describe('(2026-12-20 real-app validation: the console showed the retry time in 
     ).toEqual({ at });
   });
 
+  test('a history fetch that never settles is bounded by the deadline', async () => {
+    const at = '2026-11-30T11:52:00.000Z';
+    expect(await temporal.retryFacts({ fetchHistory: () => new Promise<never>(() => {}) }, at, 20)).toEqual({ at });
+  });
+
   test('a long last-failure message is cut to one line of 200 characters, as edition:report cuts it', async () => {
     const message = `first line\n${'x'.repeat(300)}`;
     const retry = await temporal.retryFacts(

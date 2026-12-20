@@ -2,7 +2,14 @@
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
-    "includes": ["**", "!**/node_modules", "!.data", "!.claude", "!**/*.md", "!docs/news-reading-page-prototype.html"]
+    "includes": [
+      "**",
+      "!**/node_modules",
+      "!.data",
+      "!.claude/worktrees",
+      "!**/*.md",
+      "!docs/news-reading-page-prototype.html"
+    ]
   },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 120 },
   "css": { "parser": { "tailwindDirectives": true } },
