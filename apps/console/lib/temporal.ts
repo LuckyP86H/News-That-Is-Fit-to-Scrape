@@ -199,10 +199,13 @@ export async function retryFacts(
   try {
     // Best effort means bounded: a history fetch that never settles must not
     // stall the poll loop (or queue Approve behind it), so race a deadline.
+    let deadline: ReturnType<typeof setTimeout> | undefined;
     const history = await Promise.race([
       handle.fetchHistory?.(),
-      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), timeoutMs)),
-    ]);
+      new Promise<undefined>((resolve) => {
+        deadline = setTimeout(() => resolve(undefined), timeoutMs);
+      }),
+    ]).finally(() => clearTimeout(deadline));
     const started = history?.events?.[0]?.workflowExecutionStartedEventAttributes;
     if (started?.attempt) retry.attempt = started.attempt;
     let failure = started?.continuedFailure;
