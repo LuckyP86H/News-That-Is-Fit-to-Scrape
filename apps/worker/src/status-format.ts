@@ -3,7 +3,7 @@
 // or notified, so it is testable without a database or Temporal. Drop reasons
 // use the console panel's labels (apps/console/lib/progress.ts) and
 // edition:report's (edition-report-format.ts); keep the three in sync.
-import { editionDateForInstant, type StoryDropReason } from '@newsroom/core';
+import { editionDateForInstant, type StoryDropReason, wakeWaitText } from '@newsroom/core';
 import type { DayStatus, DropGroup, MonthSpend, NoRunReason, ScheduleFacts, StatusReport } from '@newsroom/core/db';
 
 /** Human-readable label for one drop reason — mirrors `droppedStoryReasonLabel` in apps/console/lib/progress.ts. */
@@ -96,7 +96,7 @@ export function dropsText(drops: readonly DropGroup[]): string {
   return `dropped ${total}: ${groups}`;
 }
 
-function editionText(day: DayStatus): string {
+function editionText(day: DayStatus, timeZone: string): string {
   const e = day.edition;
   switch (e.kind) {
     case 'published': {
@@ -110,6 +110,9 @@ function editionText(day: DayStatus): string {
     case 'draft':
       return 'rendered but not published, and no run is going';
     case 'running':
+      if (e.progress?.stage === 'waiting-for-wake' && e.progress.wakeWait) {
+        return wakeWaitText(e.progress.wakeWait, timeZone);
+      }
       return e.progress
         ? `running: ${e.progress.stage}, ${e.progress.storiesDone} of ${e.progress.storiesTotal} stories done`
         : 'running, but no worker answered the progress query';
@@ -155,7 +158,7 @@ function detailLines(day: DayStatus): string[] {
 
 /** The whole line for one day, without its date. */
 export function dayText(day: DayStatus, timeZone: string): string {
-  const parts = [editionText(day), dropsText(day.drops), podcastText(day), spendText(day)].filter(Boolean);
+  const parts = [editionText(day, timeZone), dropsText(day.drops), podcastText(day), spendText(day)].filter(Boolean);
   if (day.run?.source === 'manual') parts.push('manual run');
   if (day.lateStart) {
     parts.push(
@@ -290,9 +293,11 @@ export function morningProblems(
       break;
     case 'running':
       problems.push(
-        e.progress
-          ? `The edition is still running (${e.progress.stage}, ${e.progress.storiesDone} of ${e.progress.storiesTotal} stories done).`
-          : 'The edition run is stuck: no worker answered.',
+        e.progress?.stage === 'waiting-for-wake'
+          ? `The edition is waiting for the Mac to wake (${e.progress.wakeWait?.last === 'check-failed' ? 'the wake check did not complete' : 'the lid was closed'}): keep the lid open, or connect power and a display, and it runs within minutes.`
+          : e.progress
+            ? `The edition is still running (${e.progress.stage}, ${e.progress.storiesDone} of ${e.progress.storiesTotal} stories done).`
+            : 'The edition run is stuck: no worker answered.',
       );
       break;
     case 'failed':

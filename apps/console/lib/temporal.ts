@@ -11,6 +11,7 @@ import {
   type DeepDiveProgress,
   deepDiveQuery,
   type EditionDate,
+  type EditionProgress,
   editionDateForInstant,
   editionWorkflowId,
   NEWSROOM_TASK_QUEUE,
@@ -20,13 +21,21 @@ import {
   SCHEDULED_BY_ID_ATTRIBUTE,
   SCHEDULED_START_TIME_ATTRIBUTE,
 } from '@newsroom/core';
-import { Client, Connection, type WorkflowHandle, WorkflowNotFoundError } from '@temporalio/client';
+import {
+  Client,
+  Connection,
+  type WorkflowHandle,
+  WorkflowIdReusePolicy,
+  WorkflowNotFoundError,
+} from '@temporalio/client';
 import { loadClientConnectConfig } from '@temporalio/envconfig';
 import { getEditionRow } from './editions';
 import {
   type EditionRunSource,
+  isAttemptPending,
   normalizeDailyEditionResult,
   normalizeEditionProgress,
+  PROGRESS_QUERY_TIMEOUT_MS,
   type ProgressState,
 } from './progress';
 import { scheduledRunFromSchedule } from './scheduled-run';
@@ -87,7 +96,8 @@ function scheduledStartOf(searchAttributes: Record<string, unknown>): Date | und
 /**
  * Finds the workflow run that owns one edition date, across both ID spaces
  * (PR #17 review fix). Manual runs (console "Run now", the CLI) carry the
- * `edition-<date>` ID and win when present. Schedule-started runs carry
+ * `edition-<date>` ID and win when present, unless they are closed while a
+ * scheduled run for the date is still running. Schedule-started runs carry
  * server-generated schedule-prefixed IDs, so they are found through the
  * visibility index instead: every run the daily schedule started carries
  * `TemporalScheduledById = 'daily-edition'`, and the one whose
@@ -103,9 +113,11 @@ function scheduledStartOf(searchAttributes: Record<string, unknown>): Date | und
 async function findEditionRun(client: Client, editionDate: EditionDate): Promise<EditionRun | undefined> {
   const manualId = editionWorkflowId(editionDate);
   const manual = client.workflow.getHandle(manualId);
+  let manualRun: EditionRun | undefined;
   try {
-    await manual.describe();
-    return { handle: manual, source: 'manual', workflowId: manualId };
+    const { status } = await manual.describe();
+    manualRun = { handle: manual, source: 'manual', workflowId: manualId };
+    if (status.name === 'RUNNING') return manualRun;
   } catch (err) {
     if (!(err instanceof WorkflowNotFoundError)) throw err;
   }
@@ -128,10 +140,46 @@ async function findEditionRun(client: Client, editionDate: EditionDate): Promise
       best = candidate;
     }
   }
-  // Visibility may not have indexed a run the schedule has just started (a catch-up right after wake).
-  const workflowId = best?.workflowId ?? (await scheduledRunFromSchedule(client, editionDate, EDITION_TIME_ZONE));
-  if (!workflowId) return undefined;
-  return { handle: client.workflow.getHandle(workflowId), source: 'scheduled', workflowId };
+  // A closed manual run still wins over a closed scheduled one, but never over
+  // a RUNNING scheduled run: a failed "Run now" must not hide the run that is
+  // producing the date, or the panel would offer a second, concurrent run
+  // (and the circuit breaker's rollback is per date).
+  if (best && (best.running || !manualRun)) {
+    return { handle: client.workflow.getHandle(best.workflowId), source: 'scheduled', workflowId: best.workflowId };
+  }
+  if (!best) {
+    // Visibility may not have indexed a run the schedule has just started (a
+    // catch-up right after wake): that run is producing the date, so it also
+    // wins over a closed manual run.
+    const workflowId = await scheduledRunFromSchedule(client, editionDate, EDITION_TIME_ZONE);
+    if (workflowId) return { handle: client.workflow.getHandle(workflowId), source: 'scheduled', workflowId };
+  }
+  return manualRun;
+}
+
+/**
+ * The progress of a RUNNING run, without ever blocking the page: the query
+ * gets a deadline, and a workflow retry's pending attempt (RUNNING, but no
+ * workflow task until its backoff ends) reads as 'retrying', not as an
+ * unreachable Temporal (PR #67 review).
+ */
+export async function runningProgress(
+  client: Pick<Client, 'withDeadline'>,
+  run: { handle: { query(def: typeof progressQuery): Promise<EditionProgress> }; source: EditionRunSource },
+  description: { executionTime?: Date },
+  now = Date.now(),
+): Promise<ProgressState> {
+  const startsAt = description.executionTime;
+  if (startsAt && startsAt.getTime() > now) {
+    return { kind: 'retrying', source: run.source, startsAt: startsAt.toISOString() };
+  }
+  try {
+    const progress = await client.withDeadline(now + PROGRESS_QUERY_TIMEOUT_MS, () => run.handle.query(progressQuery));
+    return { kind: 'running', progress: normalizeEditionProgress(progress), source: run.source };
+  } catch (err) {
+    if (isAttemptPending(err)) return { kind: 'retrying', source: run.source };
+    throw err;
+  }
 }
 
 /**
@@ -164,16 +212,27 @@ export async function getProgress(date: string): Promise<ProgressState> {
   }
   try {
     const description = await run.handle.describe();
-    if (description.status.name === 'RUNNING') {
-      // Normalize at this entry point (fix round, Fix 1): a run executed
-      // by pre-PR code returns a progress payload with no `droppedStories`
-      // key, which the panel reads unguarded — default it to [] here so
-      // both payload paths are safe.
-      const progress = normalizeEditionProgress(await run.handle.query(progressQuery));
-      return { kind: 'running', progress, source: run.source };
+    if (description.status.name === 'RUNNING') return await runningProgress(client, run, description);
+    if (description.status.name === 'COMPLETED') {
+      const result = normalizeDailyEditionResult((await run.handle.result()) as DailyEditionResult);
+      return { kind: 'finished', result, source: run.source };
     }
-    const result = normalizeDailyEditionResult((await run.handle.result()) as DailyEditionResult);
-    return { kind: 'finished', result, source: run.source };
+    const row = getEditionRow(date);
+    let failureMessage = `Workflow ${description.status.name.toLowerCase()}`;
+    try {
+      // The run describe() just saw, not the latest one: an unpinned handle
+      // follows the chain, and would wait out a run started since.
+      await client.workflow.getHandle(run.workflowId, description.runId, { followRuns: false }).result();
+    } catch (inner) {
+      failureMessage = errorMessage(inner);
+    }
+    return {
+      kind: 'failed',
+      status: description.status.name,
+      error: failureMessage,
+      source: run.source,
+      ...(row?.status ? { editionStatus: row.status } : {}),
+    };
   } catch (err) {
     if (err instanceof WorkflowNotFoundError) {
       const row = getEditionRow(date);
@@ -201,23 +260,30 @@ export async function startEdition(date: string): Promise<ActionOutcome> {
     const editionDate = parseEditionDate(date);
     const client = await temporalClient();
     const existing = await findEditionRun(client, editionDate);
+    let closedRun = false;
     if (existing) {
-      const status = (await existing.handle.describe()).status.name.toLowerCase();
-      return {
-        ok: false,
-        message: `Edition ${date} already has a ${existing.source} run (${existing.workflowId}, ${status}); "Run now" is only for a date with no run yet.`,
-      };
+      const statusName = (await existing.handle.describe()).status.name;
+      if (statusName === 'RUNNING' || statusName === 'COMPLETED') {
+        return {
+          ok: false,
+          message: `Edition ${date} already has a ${existing.source} run (${existing.workflowId}, ${statusName.toLowerCase()}); "Run now" is only for a date with no active or completed run.`,
+        };
+      }
+      closedRun = true;
     }
     const row = getEditionRow(date);
-    if (row) {
+    // A draft left by a run that closed without completing is not being
+    // produced by anything: re-running re-renders it (see canRunNow).
+    if (row && !(row.status === 'draft' && closedRun)) {
       return {
         ok: false,
-        message: `Edition ${date} already exists with stored status "${row.status}"; "Run now" is only for a date with no run yet.`,
+        message: `Edition ${date} already exists with stored status "${row.status}"; "Run now" is only for a date with no stored edition.`,
       };
     }
     await client.workflow.start('dailyEditionWorkflow', {
       taskQueue: NEWSROOM_TASK_QUEUE,
       workflowId: editionWorkflowId(editionDate),
+      workflowIdReusePolicy: WorkflowIdReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
       args: [{ editionDate, approval: 'required', approvalTimeout: DEFAULT_APPROVAL_TIMEOUT }],
     });
     return { ok: true, message: `Edition ${date} started; it will wait for approval before publishing.` };

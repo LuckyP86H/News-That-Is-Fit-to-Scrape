@@ -23,7 +23,7 @@ import {
   type ScriptSegment,
   type TranscriptLine,
 } from '@newsroom/core';
-import { getEditionStories, schema } from '@newsroom/core/db';
+import { getEditionStories, schema, weeklyEpisodePage } from '@newsroom/core/db';
 import { ApplicationFailure, Context } from '@temporalio/activity';
 import { and, eq } from 'drizzle-orm';
 import { decodeToPcm, joinSegments, renderMp3, trimSilence } from '../podcast/audio.ts';
@@ -746,11 +746,10 @@ export function podcastActivities(deps: ActivityDeps) {
         .onConflictDoUpdate({ target: [schema.episodes.date, schema.episodes.language], set: values })
         .run();
       // For a weekly episode whose week ends on a weekend day with no edition
-      // of its own, re-export the week's latest published edition (e.g. Friday)
-      // so the reading app and home page pick up the Listen card.
-      const pageDate = ref.fromDate
-        ? (publishedEditionDates(db, ref.fromDate, editionDate).at(-1) ?? editionDate)
-        : editionDate;
+      // of its own, re-export the week's latest published edition with a story
+      // (e.g. Friday) so the reading app and home page pick up the Listen card;
+      // getReadyEpisodes attaches the episode to that same page.
+      const pageDate = ref.fromDate ? (weeklyEpisodePage(db, ref.fromDate, editionDate) ?? editionDate) : editionDate;
       return { audioKey, keys: objects.map((o) => o.key), pageDate };
     },
 

@@ -13,6 +13,7 @@ import { loadClientConnectConfig } from '@temporalio/envconfig';
 import { loadNewsroomConfig } from './config.ts';
 import { errorMessage, temporalRunLookup } from './edition-runs.ts';
 import { loadPodcastConfig } from './podcast/config.ts';
+import { liveScheduleDrift, scheduleDriftWarning } from './schedule.ts';
 import { formatStatus } from './status-format.ts';
 
 const EDITION_TIME_ZONE = process.env.NEWSROOM_TIME_ZONE ?? 'America/Toronto';
@@ -48,12 +49,14 @@ try {
 }
 
 let connection: Connection | undefined;
+let client: Client | undefined;
 let runs: RunLookup | undefined;
 let connectError: string | undefined;
 try {
   const config = loadClientConnectConfig();
   connection = await Connection.connect(config.connectionOptions);
-  runs = temporalRunLookup(new Client({ connection, namespace: config.namespace ?? 'default' }), EDITION_TIME_ZONE);
+  client = new Client({ connection, namespace: config.namespace ?? 'default' });
+  runs = temporalRunLookup(client, EDITION_TIME_ZONE);
 } catch (err) {
   connectError = `cannot connect: ${errorMessage(err)}`;
 }
@@ -74,6 +77,15 @@ try {
   console.log(
     formatStatus(connectError ? { ...report, temporalAsked: true, temporalError: connectError } : report, spend),
   );
+  // A deploy that skipped `pnpm schedule:upsert` leaves the old schedule running.
+  if (client) {
+    try {
+      const warning = scheduleDriftWarning(await liveScheduleDrift(client.schedule));
+      if (warning) console.log(`\nWarning: ${warning}`);
+    } catch (err) {
+      console.log(`\nCould not compare the live schedules with the code: ${errorMessage(err)}`);
+    }
+  }
 } catch (err) {
   console.error(`status: ${errorMessage(err)}`);
   process.exitCode = 1;

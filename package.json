@@ -13,6 +13,7 @@
     "format": "biome check --write .",
     "test": "vitest run",
     "kill-test": "pnpm --filter @newsroom/worker kill-test",
+    "resilience-test": "pnpm --filter @newsroom/worker resilience-test",
     "schedule:upsert": "pnpm --filter @newsroom/worker schedule:upsert",
     "edition:report": "pnpm --filter @newsroom/worker edition:report",
     "status": "pnpm --filter @newsroom/worker status",

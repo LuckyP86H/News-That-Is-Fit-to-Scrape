@@ -5,13 +5,16 @@
 // 'scheduled') and after it published (a finished run, or a stored
 // 'published' row) — so every state except a truly untouched date must
 // refuse here, and `startEdition` backstops the same rule server-side.
-import type { DailyEditionResult, EditionProgress } from '@newsroom/core';
+import { type DailyEditionResult, type EditionProgress, wakeWaitText } from '@newsroom/core';
 import { describe, expect, test } from 'vitest';
 import {
   canRunNow,
   droppedStoryReasonLabel,
+  failedRunText,
   formatDroppedStories,
   formatPageExcerpts,
+  formatWakeWait,
+  isAttemptPending,
   normalizeDailyEditionResult,
   normalizeEditionProgress,
   type ProgressState,
@@ -69,6 +72,61 @@ describe('canRunNow (PR #17 fix)', () => {
 
   test('an unreachable Temporal offers no Run now (its start would fail anyway)', () => {
     expect(canRunNow({ kind: 'unreachable', error: 'boom' })).toBe(false);
+  });
+
+  test('a failed run that rolled back (no stored edition) unlocks Run now, while a stored edition blocks it', () => {
+    expect(canRunNow({ kind: 'failed', status: 'FAILED', error: 'InsufficientStories', source: 'scheduled' })).toBe(
+      true,
+    );
+    expect(
+      canRunNow({
+        kind: 'failed',
+        status: 'FAILED',
+        error: 'InsufficientStories',
+        source: 'scheduled',
+        editionStatus: 'published',
+      }),
+    ).toBe(false);
+  });
+
+  test('a terminated run that left only a draft row unlocks Run now; a rejected row still blocks it (PR #67 review)', () => {
+    // Termination runs no rollback: the draft has no run behind it, and a new
+    // run re-renders it from the date's stories.
+    const terminated = {
+      kind: 'failed',
+      status: 'TERMINATED',
+      error: 'Workflow terminated',
+      source: 'manual',
+    } as const;
+    expect(canRunNow({ ...terminated, editionStatus: 'draft' })).toBe(true);
+    expect(canRunNow({ ...terminated, editionStatus: 'rejected' })).toBe(false);
+  });
+
+  test('a run waiting out its workflow-retry backoff offers no Run now (its ID is taken by the pending attempt)', () => {
+    expect(canRunNow({ kind: 'retrying', source: 'scheduled', startsAt: '2026-12-17T11:32:00.000Z' })).toBe(false);
+  });
+});
+
+describe('failed-run panel line (PR #67 review: only a failed or cancelled run rolls back)', () => {
+  test('a terminated or timed-out run says nothing was rolled back', () => {
+    expect(failedRunText({ status: 'TERMINATED', error: 'Workflow terminated' })).toMatch(/Nothing was rolled back/);
+    expect(failedRunText({ status: 'TIMED_OUT', error: 'Workflow timed out' })).toMatch(/^Run timed out: .*Nothing/);
+  });
+
+  test('a failed run shows its failure as is', () => {
+    expect(failedRunText({ status: 'FAILED', error: 'Edition 2026-12-17: only 0 of 3 stories passed' })).toBe(
+      'Run failed: Edition 2026-12-17: only 0 of 3 stories passed',
+    );
+  });
+});
+
+describe('isAttemptPending (PR #67 review: a progress query during the workflow-retry backoff)', () => {
+  test('the gRPC FAILED_PRECONDITION "not scheduled yet" under the client error counts, other errors do not', () => {
+    const grpc = Object.assign(new Error('9 FAILED_PRECONDITION: Workflow task is not scheduled yet.'), { code: 9 });
+    expect(isAttemptPending(new Error('Failed to query Workflow', { cause: grpc }))).toBe(true);
+    const unavailable = Object.assign(new Error('14 UNAVAILABLE: Connection refused'), { code: 14 });
+    expect(isAttemptPending(new Error('Failed to query Workflow', { cause: unavailable }))).toBe(false);
+    expect(isAttemptPending('Workflow task is not scheduled yet')).toBe(false);
   });
 });
 
@@ -166,5 +224,34 @@ const PAGE_CASES: [Record<string, number>, string][] = [
 describe('formatPageExcerpts (pinned to @newsroom/core formatPageExcerpts: same cases)', () => {
   test.each(PAGE_CASES)('%o → %s', (counts, line) => {
     expect(formatPageExcerpts(counts)).toBe(line);
+  });
+});
+
+describe('formatWakeWait (mirrors @newsroom/core wakeWaitText)', () => {
+  test('a scheduled run waiting at the wake gate, in the edition time zone', () => {
+    expect(
+      formatWakeWait({
+        since: '2026-11-30T11:30:04Z',
+        checks: 3,
+        last: 'clamshell-sleep',
+        deadline: '2026-11-30T23:30:00Z',
+      }),
+    ).toBe(
+      'Waiting for the Mac to wake since 06:30 (lid closed; 3 checks; gives up at 18:30). Open the lid, or connect power and a display, and it runs within minutes.',
+    );
+  });
+
+  // The console keeps its own copy (the core module would pull the workflow
+  // package into the client bundle): this holds it to what pnpm status says.
+  test.each([
+    ['clamshell-sleep', 1],
+    ['clamshell-sleep', 4],
+    ['check-failed', 2],
+  ] as const)('says what pnpm status says for last=%s, %i check(s)', (last, checks) => {
+    const wait = { since: '2026-11-30T11:30:04Z', checks, last, deadline: '2026-11-30T23:30:00Z' };
+    const status = wakeWaitText(wait, 'America/Toronto');
+    expect(formatWakeWait(wait)).toBe(
+      `${status[0]?.toUpperCase()}${status.slice(1)}. Open the lid, or connect power and a display, and it runs within minutes.`,
+    );
   });
 });

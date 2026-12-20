@@ -86,6 +86,27 @@ describe('formatEditionReport', () => {
     expect(report({})).toContain('Page excerpts: none needed');
   });
 
+  test('(2026-12-16 story-338/339/341) skipped candidates: each with its source and reason; no line before the patch', () => {
+    const report = (skippedCandidates?: DailyEditionResult['skippedCandidates']) =>
+      formatEditionReport({
+        editionDate: '2026-11-27',
+        source: 'manual',
+        workflowId: 'edition-2026-11-27',
+        data: { kind: 'finished', result: { ...baseResult, ...(skippedCandidates ? { skippedCandidates } : {}) } },
+      });
+    expect(
+      report([
+        { headline: 'New Halcyon Flash gains 12 points', sourceId: 'hackernews', reason: 'unreadable-host' },
+        { headline: 'AI errands are clumsy', sourceId: 'verge-ai', reason: 'off-topic-teaser' },
+        { headline: 'Marlo Venn hints at Quillmark', sourceId: 'hackernews', reason: 'empty' },
+      ]),
+    ).toContain(
+      'Skipped candidates: "Marlo Venn hints at Quillmark" (hackernews, empty); "AI errands are clumsy" (verge-ai, off-topic-teaser); "New Halcyon Flash gains 12 points" (hackernews, unreadable-host)',
+    );
+    expect(report([])).toContain('Skipped candidates: none');
+    expect(report()).not.toContain('Skipped candidates');
+  });
+
   test('finished old-shape payload with no droppedStories key prints the not-recorded line', () => {
     const oldResult = {
       editionDate: '2026-11-27',
@@ -141,6 +162,32 @@ describe('formatEditionReport', () => {
     expect(out).toContain('Status: running (stage: summarizing)');
     expect(out).toContain('Stories: 5 done of 20 clustered');
     expect(out).toContain('Dropped stories: story 2 (summary check failed)');
+  });
+
+  test('a run waiting at the wake gate prints the wait, not "stage: waiting-for-wake"', () => {
+    const out = formatEditionReport({
+      editionDate: '2026-11-27',
+      source: 'scheduled',
+      workflowId: 'daily-edition-workflow-2026-11-27T11:30:00Z',
+      data: {
+        kind: 'running',
+        progress: {
+          ...baseProgress,
+          stage: 'waiting-for-wake',
+          storiesDone: 0,
+          storiesTotal: 0,
+          wakeWait: {
+            since: '2026-11-27T11:30:02Z',
+            checks: 1,
+            last: 'check-failed',
+            deadline: '2026-11-27T23:30:00Z',
+          },
+        },
+      },
+    });
+    expect(out).toContain(
+      'Status: running, waiting for the Mac to wake since 06:30 (the wake check did not complete; 1 check; gives up at 18:30)',
+    );
   });
 
   test('running old-shape payload with no droppedStories key prints the not-recorded line', () => {

@@ -24,6 +24,7 @@ import {
 } from '@newsroom/core';
 import {
   ApplicationFailure,
+  CancellationScope,
   condition,
   continueAsNew,
   deprecatePatch,
@@ -39,6 +40,7 @@ import {
 } from '@temporalio/workflow';
 import type { Activities } from '../activities/index.ts';
 import { episodeWorkflow } from './episode.ts';
+import { waitForSustainableWake } from './wake-gate.ts';
 
 export type { DailyEditionInput, DailyEditionResult } from '@newsroom/core';
 
@@ -56,10 +58,15 @@ const io = proxyActivities<
     Activities,
     | 'listSources'
     | 'resolveEditionDate'
+    | 'checkSustainableWake'
     | 'clusterStories'
+    | 'selectCandidatePool'
+    | 'commitSufficientStories'
     | 'renderEdition'
     | 'publishEdition'
     | 'markEditionRejected'
+    | 'rollbackEdition'
+    | 'discardSummary'
     | 'listHackerNewsArticleIds'
     | 'listThinExcerptArticleIds'
   >
@@ -105,6 +112,9 @@ const pages = proxyActivities<Pick<Activities, 'enrichArticleExcerpt'>>({
 });
 /** Page fetches in flight at once: polite to sites that several articles share (qbitai.com). */
 const PAGE_FETCH_CONCURRENCY = 4;
+/** Minimum stories required to publish a full 20-story edition before the circuit breaker rolls back. */
+const DEFAULT_MIN_PUBLISHED_STORIES = 5;
+const MIN_SURVIVAL_RATIO = 0.5;
 
 const llm = proxyActivities<
   Pick<Activities, 'summarizeStory' | 'checkSummary' | 'discardSummary' | 'checkHackerNewsArticle' | 'checkVocabulary'>
@@ -113,7 +123,7 @@ const llm = proxyActivities<
   // Covers the slowest model chain (see the constant); heartbeats prove liveness meanwhile.
   startToCloseTimeout: LLM_ACTIVITY_TIMEOUT_MS,
   heartbeatTimeout: '30 seconds',
-  scheduleToCloseTimeout: '60 minutes',
+  scheduleToCloseTimeout: '3 hours',
   retry: { maximumAttempts: 3 },
 });
 
@@ -188,7 +198,11 @@ export async function storyWorkflow(input: StoryWorkflowInput): Promise<StoryWor
     // best-effort (its own retries run first); the original failure is what
     // fails the child.
     try {
-      await llm.discardSummary({ storyId: input.storyId, promptVersion });
+      if (patched('discard-on-newsroom-queue')) {
+        await CancellationScope.nonCancellable(() => io.discardSummary({ storyId: input.storyId, promptVersion }));
+      } else {
+        await llm.discardSummary({ storyId: input.storyId, promptVersion });
+      }
     } catch {
       // Nothing better is available from inside the child; the parent still
       // records the child as failed.
@@ -287,7 +301,9 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
     droppedStories: [...state.droppedStories],
     ...(state.droppedVocabulary ? { droppedVocabulary: [...state.droppedVocabulary] } : {}),
     ...(state.pageExcerpts ? { pageExcerpts: { ...state.pageExcerpts } } : {}),
+    ...(state.skippedCandidates ? { skippedCandidates: [...state.skippedCandidates] } : {}),
     ...(state.episodes ? { episodes: [...state.episodes] } : {}),
+    ...(state.wakeWait ? { wakeWait: { ...state.wakeWait } } : {}),
   }));
   const refuseUnlessAwaiting = (action: string): void => {
     if (decision !== undefined) {
@@ -359,175 +375,178 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
     input.editionDate ?? (await io.resolveEditionDate({ scheduledStartTime: scheduledStartTimeIso() }));
   state.editionDate = editionDate;
 
-  state.stage = 'fetching';
-  const sources = await io.listSources();
-  const fetched = await Promise.allSettled(sources.map((sourceId) => feeds.fetchFeed({ sourceId })));
-  state.missingSources = sources.filter((_, i) => fetched[i]?.status === 'rejected');
-
-  // Step 10: Hacker News candidates are filtered before clustering. Behind
-  // the 'hackernews-filter' patch gate for the same reason as the Step 8
-  // gates: histories recorded before this deploy (the Step 4 fixture above
-  // all) contain no such commands, so the old branch — straight to
-  // clustering — must remain what those histories replay. New runs record
-  // the marker, list the HN candidates that have no verdict yet, and run
-  // the llm queue's yes/no relevance check on each. The verdict mechanism
-  // (the verdicts redesign): a completed check records its verdict in
-  // `hn_verdicts` and deletes nothing; `clusterStories` admits an HN-owned
-  // article only on a 'yes' verdict, and first-party articles are never
-  // gated. A check that fails outright — retries exhausted — therefore
-  // needs no workflow-level handling: the article stays verdictless, hence
-  // unclusterable in this edition, and is a candidate again in the next
-  // one. The edition proceeds either way; no check outcome can fail it.
-  if (patched('hackernews-filter')) {
-    const hnCandidateIds = await io.listHackerNewsArticleIds();
-    await Promise.allSettled(hnCandidateIds.map((articleId) => llm.checkHackerNewsArticle({ articleId })));
+  // Option 1A: if a closed-lid DarkWake started this run, wait on a durable
+  // workflow timer (consuming zero DB locks, zero retries, and zero LLM queue
+  // timeouts) until the lid is opened or an external display is attached.
+  // The bound is wall-clock (scheduled start + the 12-hour catch-up window),
+  // and a check that fails outright counts as "still asleep" (wake-gate.ts).
+  if (patched('sustainable-wake-gate')) {
+    await waitForSustainableWake(() => io.checkSustainableWake(), {
+      pollMs: parseApprovalTimeoutMs(input.wakePollInterval ?? '5 minutes'),
+      label: `Edition ${editionDate}`,
+      onWait: (wait) => {
+        state.stage = 'waiting-for-wake';
+        state.wakeWait = wait;
+      },
+    });
   }
 
-  state.stage = 'clustering';
-  const storyIds = await io.clusterStories({ editionDate });
-  // storiesTotal stays the clustered count: storiesDone counts successful
-  // children and droppedStories explains the gap between the two.
-  state.storiesTotal = storyIds.length;
+  // The circuit breaker's way out: roll the date back, then fail. Retryable
+  // only when the rollback freed the date; a refused rollback (the date is
+  // already published or rejected) would fail the same way on every retry.
+  const failInsufficient = async (why: string): Promise<never> => {
+    const { rolledBack } = await io.rollbackEdition({ editionDate });
+    throw ApplicationFailure.create({
+      type: 'InsufficientStories',
+      nonRetryable: !rolledBack,
+      message: `Edition ${editionDate}: ${why}; ${rolledBack ? 'rolled back for retry' : 'not rolled back: the date is already published or rejected'}`,
+    });
+  };
 
-  // Page excerpts (2026-11-27): before summarizing, fetch the page of every
-  // clustered article whose feed excerpt is empty or near-empty (every HN
-  // link item, most qbitai items), so the summarizer has source text rather
-  // than only a title. Behind the 'page-excerpts' patch gate like the other
-  // command-adding changes: histories recorded before this deploy contain
-  // none of these activities and replay through the old path. Best-effort:
-  // a page that cannot be read leaves the feed excerpt as it was, and the
-  // stage is still 'clustering' to the progress query (no new stage name,
-  // so the console's progress mapping is unchanged). Batches of
-  // PAGE_FETCH_CONCURRENCY run in id order, so the commands are deterministic.
-  if (patched('page-excerpts')) {
-    const thinIds = await io.listThinExcerptArticleIds({ storyIds });
-    // Outcome counts go into workflow state as each fetch settles, so the
-    // progress query and the result show them. `.then` issues no command.
-    const counts: Record<string, number> = {};
-    state.pageExcerpts = counts;
-    const tally = (outcome: string) => {
-      counts[outcome] = (counts[outcome] ?? 0) + 1;
+  let rendered: Awaited<ReturnType<typeof io.renderEdition>>;
+  try {
+    state.stage = 'fetching';
+    const sources = await io.listSources();
+    const fetched = await Promise.allSettled(sources.map((sourceId) => feeds.fetchFeed({ sourceId })));
+    state.missingSources = sources.filter((_, i) => fetched[i]?.status === 'rejected');
+
+    if (patched('hackernews-filter')) {
+      const hnCandidateIds = await io.listHackerNewsArticleIds();
+      await Promise.allSettled(hnCandidateIds.map((articleId) => llm.checkHackerNewsArticle({ articleId })));
+    }
+
+    state.stage = 'clustering';
+    let storyIds: number[];
+    const enrichThinBatch = async (thinIds: number[]) => {
+      const counts: Record<string, number> = {};
+      state.pageExcerpts = counts;
+      const tally = (outcome: string) => {
+        counts[outcome] = (counts[outcome] ?? 0) + 1;
+      };
+      for (let i = 0; i < thinIds.length; i += PAGE_FETCH_CONCURRENCY) {
+        await Promise.allSettled(
+          thinIds.slice(i, i + PAGE_FETCH_CONCURRENCY).map((articleId) =>
+            pages.enrichArticleExcerpt({ articleId }).then(
+              (r) => {
+                if (r.outcome !== 'not-thin') tally(r.outcome);
+              },
+              () => tally('failed'),
+            ),
+          ),
+        );
+      }
     };
-    for (let i = 0; i < thinIds.length; i += PAGE_FETCH_CONCURRENCY) {
+
+    if (patched('reserve-pool-selection')) {
+      const pool = await io.selectCandidatePool({ editionDate });
+      await enrichThinBatch(pool.thinArticleIds);
+      const committed = await io.commitSufficientStories({ editionDate, poolGroups: pool.poolGroups });
+      // The candidates the sufficiency gate kept out, for the progress query and the
+      // morning report. (An array result is the pre-review activity's shape.)
+      storyIds = Array.isArray(committed) ? committed : committed.storyIds;
+      state.skippedCandidates = [...(pool.skipped ?? []), ...(Array.isArray(committed) ? [] : committed.skipped)];
+      state.storiesTotal = storyIds.length;
+    } else {
+      storyIds = await io.clusterStories({ editionDate });
+      state.storiesTotal = storyIds.length;
+      if (patched('page-excerpts')) {
+        const thinIds = await io.listThinExcerptArticleIds({ storyIds });
+        await enrichThinBatch(thinIds);
+      }
+    }
+
+    state.stage = 'summarizing';
+    if (patched('story-workflows')) {
       await Promise.allSettled(
-        thinIds.slice(i, i + PAGE_FETCH_CONCURRENCY).map((articleId) =>
-          pages.enrichArticleExcerpt({ articleId }).then(
-            // 'not-thin' is not a fetch outcome: it is what a retry sees when
-            // an earlier attempt already stored the excerpt but its
-            // completion was lost. Counting it would understate 'enriched'
-            // (PR #31 review, S7), so it is left out.
-            (r) => {
-              if (r.outcome !== 'not-thin') tally(r.outcome);
+        storyIds.map((storyId) =>
+          executeChild(storyWorkflow, {
+            workflowId: `story-${storyId}`,
+            args: [{ storyId, promptVersion: PROMPT_VERSION }],
+            parentClosePolicy: ParentClosePolicy.TERMINATE,
+          }).then(
+            (child) => {
+              state.storiesDone++;
+              if (child.droppedVocabulary) {
+                state.droppedVocabulary ??= [];
+                state.droppedVocabulary.push(...child.droppedVocabulary);
+              }
             },
-            () => tally('failed'),
+            (err: unknown) => {
+              state.droppedStories.push({ storyId, reason: storyDropReasonForError(err) });
+            },
           ),
         ),
       );
+    } else {
+      // Pre-Step-8 legacy branch, kept verbatim. Its outcomes stay
+      // unrecorded, as they were when those histories ran.
+      await Promise.allSettled(
+        storyIds.map(async (storyId) => {
+          await llm.summarizeStory({ storyId, promptVersion: PROMPT_VERSION });
+          state.storiesDone++;
+        }),
+      );
     }
-  }
 
-  state.stage = 'summarizing';
-  // Step 8: per-story work moves into `storyWorkflow` children behind the
-  // 'story-workflows' patch gate. The old branch below is the pre-Step-8 code
-  // verbatim, so histories recorded before this deploy replay through it
-  // command-for-command; new runs record the patch marker and take the child
-  // path. This gate deliberately stays `patched` (it is NOT switched to
-  // `deprecatePatch` with the old branch removed): the move is structural —
-  // child workflows instead of activity calls — so dropping the old branch
-  // would break replay of the Step 4 and pre-patch histories, which this
-  // step's command-compatibility constraint forbids. It can be deprecated
-  // once those fixtures are retired; the 'render-v2' gate below could be
-  // deprecated in this step because its divergence is not structural
-  // (see there).
-  if (patched('story-workflows')) {
-    // Each child's outcome is recorded as that child settles (fix round,
-    // Fix 2), restoring the pre-PR live progress: fulfilled children count
-    // toward storiesDone immediately, rejected ones are recorded in
-    // droppedStories with their classified reason (proposal 2) instead of
-    // being silently discarded as before — not only after ALL children
-    // settle, which left storiesDone at 0 for the whole summarizing stage.
-    // The tap adds no commands: `executeChild` is still invoked
-    // synchronously in map order with identical workflowId/args/
-    // parentClosePolicy, and `.then` on its promise issues no command;
-    // `allSettled` over the tapped promises simply waits for every child.
-    await Promise.allSettled(
-      storyIds.map((storyId) =>
-        executeChild(storyWorkflow, {
-          workflowId: `story-${storyId}`,
-          args: [{ storyId, promptVersion: PROMPT_VERSION }],
-          // Parent-close policy: TERMINATE. A child is a single-story unit of
-          // work whose only caller is this edition; if the edition closes
-          // first (terminated, or abandoned), a surviving child would keep
-          // spending serialized local-model calls writing a summary for an
-          // edition that will never render, and its result would be orphaned.
-          // The child's lifetime is exactly the edition's.
-          parentClosePolicy: ParentClosePolicy.TERMINATE,
-        }).then(
-          (child) => {
-            state.storiesDone++;
-            if (child.droppedVocabulary) {
-              state.droppedVocabulary ??= [];
-              state.droppedVocabulary.push(...child.droppedVocabulary);
-            }
-          },
-          (err: unknown) => {
-            state.droppedStories.push({ storyId, reason: storyDropReasonForError(err) });
-          },
-        ),
-      ),
-    );
-  } else {
-    // Pre-Step-8 legacy branch, kept verbatim. Its outcomes stay
-    // unrecorded, as they were when those histories ran.
-    await Promise.allSettled(
-      storyIds.map(async (storyId) => {
-        await llm.summarizeStory({ storyId, promptVersion: PROMPT_VERSION });
-        state.storiesDone++;
-      }),
-    );
-  }
-  // A story whose summary keeps failing is left out of the edition. That isn't fatal.
-
-  state.stage = 'rendering';
-  // Step 8: the 'render-v2' patch gate selected the edition's Markdown layout
-  // while pre-patch runs were still open (`patched`: no marker in a run's
-  // history → it rendered v1 via the argument-for-argument pre-patch call;
-  // marker → v2). Every pre-patch run is closed now, so the gate is
-  // deprecated in the SDK's form: an unconditional `deprecatePatch` call and
-  // the v2 path only. This is safe here — and only here — because the two
-  // paths issue the SAME single renderEdition command; they differ only in
-  // the activity's `layout` input, which replay does not compare. (The
-  // 'story-workflows' gate above cannot do this: its paths issue different
-  // commands.) New runs record the marker with `deprecated: true`; the
-  // replay suite over all fixtures is the standing proof.
-  deprecatePatch('render-v2');
-  const rendered = await io.renderEdition({
-    editionDate,
-    missingSources: state.missingSources,
-    layout: 'v2',
-  });
-
-  if ((input.approval ?? 'auto') === 'required') {
-    state.stage = 'awaiting-approval';
-    const decided = await condition(
-      () => decision !== undefined,
-      parseApprovalTimeoutMs(input.approvalTimeout ?? DEFAULT_APPROVAL_TIMEOUT),
-    );
-    if (!decided && decision === undefined) {
-      // Timeout rule (plan Section 2.3 #10): nobody decided, so auto-publish.
-      decision = 'approved';
-      state.decision = decision;
+    // Minimum-story publication circuit breaker: never publish or export a 0-story
+    // or sleep-decimated edition. Roll back clustered rows so retry recovers cleanly.
+    // The minimum is never below one: a quiet window with nothing clustered
+    // (every candidate already used, feeds answering 304) fails visibly instead
+    // of publishing "_No stories today_" (2026-12-15/17/18).
+    if (patched('edition-circuit-breaker')) {
+      const minRequired = Math.max(
+        1,
+        input.minStories ?? Math.min(DEFAULT_MIN_PUBLISHED_STORIES, Math.ceil(storyIds.length * MIN_SURVIVAL_RATIO)),
+      );
+      if (state.storiesDone < minRequired) {
+        await failInsufficient(
+          storyIds.length === 0
+            ? 'no stories were clustered (no unused candidate articles)'
+            : `only ${state.storiesDone} of ${storyIds.length} stories passed (minimum ${minRequired})`,
+        );
+      }
     }
-    if (decision === 'rejected') {
-      state.stage = 'rejected';
-      // Persist the rejection (status + reason) on the editions row: without
-      // this the row stayed 'draft' forever and the reason lived only in the
-      // workflow result (PR #16 review). This call is unreachable for Step 4
-      // histories — it needs approval 'required' plus a reject update — so
-      // replay of the recorded history issues no new commands.
-      await io.markEditionRejected({ editionDate, reason: state.rejectionReason ?? '' });
-      return { ...state, stage: 'rejected', storyCount: rendered.storyCount };
+
+    state.stage = 'rendering';
+    deprecatePatch('render-v2');
+    rendered = await io.renderEdition({
+      editionDate,
+      missingSources: state.missingSources,
+      layout: 'v2',
+    });
+    // The same gate on what was actually rendered, whatever storiesDone said:
+    // an edition about to be published must hold at least one story.
+    if (patched('edition-circuit-breaker') && rendered.storyCount === 0 && !rendered.alreadyPublished) {
+      await failInsufficient('the rendered edition has no stories');
     }
+
+    if ((input.approval ?? 'auto') === 'required') {
+      state.stage = 'awaiting-approval';
+      const decided = await condition(
+        () => decision !== undefined,
+        parseApprovalTimeoutMs(input.approvalTimeout ?? DEFAULT_APPROVAL_TIMEOUT),
+      );
+      if (!decided && decision === undefined) {
+        // Timeout rule (plan Section 2.3 #10): nobody decided, so auto-publish.
+        decision = 'approved';
+        state.decision = decision;
+      }
+      if (decision === 'rejected') {
+        state.stage = 'rejected';
+        await io.markEditionRejected({ editionDate, reason: state.rejectionReason ?? '' });
+        return { ...state, stage: 'rejected', storyCount: rendered.storyCount };
+      }
+    }
+  } catch (err) {
+    if (isCancellation(err) && patched('edition-circuit-breaker')) {
+      try {
+        await CancellationScope.nonCancellable(() => io.rollbackEdition({ editionDate }));
+      } catch {
+        // Best-effort: a failed rollback must not turn the cancellation into a
+        // failure, which the schedule's workflow retry would run again.
+      }
+    }
+    throw err;
   }
 
   state.stage = 'publishing';

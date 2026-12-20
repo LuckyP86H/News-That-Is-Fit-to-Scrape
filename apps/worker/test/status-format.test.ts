@@ -218,6 +218,29 @@ describe('what makes a bad morning', () => {
     expect(problems({ kind: 'running' })).toEqual(['The edition run is stuck: no worker answered.']);
   });
 
+  test('a run waiting at the wake gate (2026-12-15 shape: lid closed at 06:30) says so instead of "starting, 0 of 0"', () => {
+    const waiting: DayStatus['edition'] = {
+      kind: 'running',
+      progress: {
+        stage: 'waiting-for-wake',
+        storiesDone: 0,
+        storiesTotal: 0,
+        wakeWait: {
+          since: '2026-11-30T11:30:04Z',
+          checks: 3,
+          last: 'clamshell-sleep',
+          deadline: '2026-11-30T23:30:00Z',
+        },
+      },
+    };
+    expect(dayText(day('2026-11-30', { edition: waiting }), TZ)).toBe(
+      'waiting for the Mac to wake since 06:30 (lid closed; 3 checks; gives up at 18:30)',
+    );
+    expect(morningProblems(day('2026-11-30', { edition: waiting }), 10)).toEqual([
+      'The edition is waiting for the Mac to wake (the lid was closed): keep the lid open, or connect power and a display, and it runs within minutes.',
+    ]);
+  });
+
   test('a slot the schedule still owes and a pending export are said as such', () => {
     expect(dayText(day('2026-12-14', { edition: { kind: 'no-run', why: 'overdue' } }), TZ)).toBe(
       'no run yet: the slot has passed and the schedule still owes its catch-up run (the Mac was asleep)',

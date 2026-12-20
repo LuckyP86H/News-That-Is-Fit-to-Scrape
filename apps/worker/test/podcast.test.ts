@@ -63,6 +63,9 @@ describe('episode workflows', () => {
     const feedbacks: string[] = [];
     let checks = 0;
     const activities = {
+      async checkSustainableWake() {
+        return { sustainable: true, reason: 'awake' as const };
+      },
       async writeEpisodeScript({ language, feedback }: { language: string; feedback?: string }) {
         calls.push(`${language}:write${feedback ? ':rewrite' : ''}`);
         if (feedback) feedbacks.push(feedback);
@@ -214,11 +217,87 @@ describe('episode workflows', () => {
     expect(calls.filter((c) => c === 'en:synthesize')).toHaveLength(1);
     expect(calls.at(-1)).toBe('en:failed:TtsBudgetExceeded');
   });
+
+  test('waits on a durable timer during closed-lid DarkWake before writing or synthesizing an episode', async () => {
+    const { calls, activities } = standIns();
+    let wakeChecks = 0;
+    const gated = {
+      ...activities,
+      async checkSustainableWake() {
+        wakeChecks += 1;
+        calls.push(`wake:${wakeChecks}`);
+        return wakeChecks < 3
+          ? { sustainable: false, reason: 'clamshell-sleep' as const }
+          : { sustainable: true, reason: 'awake' as const };
+      },
+      async exportEdition() {},
+    };
+    await withWorkers(gated, async () => {
+      const result = await env.client.workflow.execute(episodeWorkflow, {
+        taskQueue: 'newsroom',
+        workflowId: 'episode-wake-gate',
+        args: [{ editionDate: DATE, language: 'en', wakePollInterval: '1 second' }],
+      });
+      expect(result).toMatchObject({ audioKey: 'audio/en.mp3' });
+    });
+    expect(calls.slice(0, 4)).toEqual(['wake:1', 'wake:2', 'wake:3', 'en:write']);
+  });
+
+  test('(2026-12-12 shape: a DarkWake ends mid-check) a wake check that fails every attempt keeps the episode waiting', async () => {
+    // Before synthesis the gate checks again; the check starts at the end of a
+    // DarkWake and times out on the next wake, every attempt. That must not
+    // fail the episode (before the fix it was marked failed with the
+    // check's ActivityFailure); it polls again and synthesizes once awake.
+    const { calls, activities } = standIns();
+    let wakeChecks = 0;
+    const gated = {
+      ...activities,
+      async checkSustainableWake() {
+        wakeChecks += 1;
+        // Check 1 (before the script) passes; all 3 attempts of check 2 fail.
+        if (wakeChecks >= 2 && wakeChecks <= 4) throw new Error('synthetic: the host slept mid-check');
+        return { sustainable: true, reason: 'awake' as const };
+      },
+      async exportEdition() {},
+    };
+    await withWorkers(gated, async () => {
+      const result = await env.client.workflow.execute(episodeWorkflow, {
+        taskQueue: 'newsroom',
+        workflowId: 'episode-wake-check-fails',
+        args: [{ editionDate: DATE, language: 'en', wakePollInterval: '1 second' }],
+      });
+      expect(result).toMatchObject({ audioKey: 'audio/en.mp3' });
+    });
+    expect(wakeChecks).toBe(5);
+    expect(calls).toContain('en:synthesize');
+    expect(calls.some((c) => c.startsWith('en:failed'))).toBe(false);
+  });
 });
 
-/** A published synthetic edition with a passed three-segment script. */
+/**
+ * A published synthetic edition with a passed three-segment script. The
+ * edition has one summarized story: exportEdition refuses an empty one.
+ */
 function seedScript(deps: ReturnType<typeof testDeps>): { scriptVersion: string; script: EpisodeScript } {
-  deps.db.insert(schema.editions).values({ date: DATE, status: 'published', storyCount: 0 }).run();
+  deps.db.insert(schema.editions).values({ date: DATE, status: 'published', storyCount: 1 }).run();
+  const story = deps.db
+    .insert(schema.stories)
+    .values({ editionDate: DATE, headline: 'Northwind moves its query cache' })
+    .returning()
+    .get();
+  deps.db
+    .insert(schema.summaries)
+    .values({
+      storyId: story.id,
+      promptVersion: PROMPT_VERSION,
+      headlineEn: 'Northwind moves its query cache next to its servers',
+      summaryEn: 'Northwind moved its query cache onto the machines that answer requests.',
+      headlineZh: 'Northwind 把查询缓存移到服务器旁',
+      summaryZh: 'Northwind 把查询缓存搬到了响应请求的机器上。',
+      importance: 3,
+      model: 'mock',
+    })
+    .run();
   const line = 'Northwind moved its query cache onto the same machines that answer requests, which is the odd part.';
   const turn = (speaker: string, kind: 'greeting' | 'observe' | 'signoff') => ({ speaker, kind, text: line });
   const script: EpisodeScript = {

@@ -43,22 +43,26 @@ function fakeUploader(recorded: RecordedPut[]): EditionUploader {
 }
 
 /** Seeds one edition row in the given status, with one summarized story when published content is needed. */
-function seedEdition(deps: ReturnType<typeof testDeps>, status: 'draft' | 'published' | 'rejected') {
+function seedEdition(
+  deps: ReturnType<typeof testDeps>,
+  status: 'draft' | 'published' | 'rejected',
+  date = '2026-11-22',
+) {
   deps.db
     .insert(schema.editions)
-    .values({ date: '2026-11-22', status, missingSources: ['qbitai'], storyCount: 1 })
+    .values({ date, status, missingSources: ['qbitai'], storyCount: 1 })
     .run();
   const article = deps.db
     .insert(schema.articles)
     .values({
       sourceId: 'verge-ai',
-      canonicalUrl: 'https://theverge.com/x',
+      canonicalUrl: date === '2026-11-22' ? 'https://theverge.com/x' : `https://theverge.com/x-${date}`,
       title: 'T',
       firstSeenAt: NOW.toISOString(),
     })
     .returning({ id: schema.articles.id })
     .get();
-  const story = deps.db.insert(schema.stories).values({ editionDate: '2026-11-22', headline: 'T' }).returning().get();
+  const story = deps.db.insert(schema.stories).values({ editionDate: date, headline: 'T' }).returning().get();
   deps.db.insert(schema.storyArticles).values({ storyId: story.id, articleId: article.id }).run();
   deps.db
     .insert(schema.summaries)
@@ -260,10 +264,7 @@ describe('exportEdition (Step 12)', () => {
     const acts = createActivities(deps);
     await acts.listSources();
     seedEdition(deps, 'published');
-    deps.db
-      .insert(schema.editions)
-      .values({ date: '2026-11-23', status: 'published', missingSources: [], storyCount: 0 })
-      .run();
+    seedEdition(deps, 'published', '2026-11-23');
     deps.db
       .insert(schema.editions)
       .values({ date: '2026-11-24', status: 'draft', missingSources: [], storyCount: 0 })
@@ -274,6 +275,22 @@ describe('exportEdition (Step 12)', () => {
     expect(indexJson.editions.map((e) => e.date)).toEqual(['2026-11-23', '2026-11-22']);
     expect(body(puts, 'index.html')).not.toContain('2026-11-24');
     expect(puts.some((p) => p.key.includes('2026-11-24'))).toBe(false);
+  });
+
+  test('a published edition with no stories is refused and nothing is uploaded (2026-12-15/17/18: empty editions went live)', async () => {
+    const deps = testDeps();
+    const acts = createActivities(deps);
+    await acts.listSources();
+    deps.db
+      .insert(schema.editions)
+      .values({ date: '2026-12-17', status: 'published', missingSources: [], storyCount: 0 })
+      .run();
+    const puts: RecordedPut[] = [];
+    const failure = await acts
+      .exportEdition({ editionDate: '2026-12-17', uploader: fakeUploader(puts) })
+      .catch((err: unknown) => err);
+    expect(failure).toMatchObject({ type: 'EmptyEdition', nonRetryable: true });
+    expect(puts).toEqual([]);
   });
 });
 

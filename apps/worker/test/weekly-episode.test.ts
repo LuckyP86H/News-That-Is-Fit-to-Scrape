@@ -3,9 +3,10 @@
 // Stories here are synthetic; no speech or language API is called.
 import { fileURLToPath } from 'node:url';
 import { PROMPT_VERSION } from '@newsroom/core';
-import { getReadyEpisodes, schema } from '@newsroom/core/db';
+import { getReadyEpisodes, schema, weeklyEpisodePage } from '@newsroom/core/db';
 import { MockActivityEnvironment, TestWorkflowEnvironment } from '@temporalio/testing';
 import { Worker } from '@temporalio/worker';
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { createActivities } from '../src/activities/index.ts';
 import { loadPodcastConfig } from '../src/podcast/config.ts';
@@ -143,6 +144,9 @@ describe('the weekly workflow', () => {
     const asked: { language: string; editionDate: string; fromDate?: string }[] = [];
     const exportedPages: string[] = [];
     const activities = {
+      async checkSustainableWake() {
+        return { sustainable: true, reason: 'awake' as const };
+      },
       async writeEpisodeScript(ref: { language: string; editionDate: string; fromDate?: string }) {
         asked.push({ language: ref.language, editionDate: ref.editionDate, fromDate: ref.fromDate });
         if (ref.language === 'zh') throw new Error('no zh today');
@@ -394,6 +398,51 @@ test('a Saturday weekly episode with no Saturday edition attaches to Friday’s 
   expect(uploaded.get('editions/2026-11-27/index.html')).toContain('data-json="/episodes/2026-11-28-en.json"');
   expect(uploaded.get('editions/2026-11-27/index.html')).toContain(weeklyMeta.audioKey);
   expect(uploaded.get('index.html')).toContain('data-json="/episodes/2026-11-28-en.json"');
+});
+
+test('a weekly episode skips an empty Friday edition and goes on Wednesday’s page (2026-12-18: the Friday edition went live with no stories)', () => {
+  const { db } = testDeps();
+  for (const day of ['2026-12-14', '2026-12-15', '2026-12-16']) seedStory(db, day, 3);
+  // Thursday's only story says nothing, so a reader sees no story there either.
+  const thursday = seedStory(db, '2026-12-17', 3);
+  db.update(schema.summaries)
+    .set({ headlineEn: 'No specific story details were provided', headlineZh: '无具体故事细节' })
+    .where(eq(schema.summaries.storyId, thursday))
+    .run();
+  db.insert(schema.editions).values({ date: '2026-12-18', status: 'published', storyCount: 0 }).run();
+  const meta = {
+    schemaVersion: 1 as const,
+    date: '2026-12-19',
+    fromDate: '2026-12-13',
+    language: 'en' as const,
+    title: 'Weekly AI roundup',
+    description: 'The week’s top stories.',
+    hosts: ['Mia', 'Leo'],
+    audioKey: 'audio/week-2026-12-19-en-0123456789abcdef.mp3',
+    bytes: 12345,
+    durationSeconds: 510,
+    publishedAt: '2026-12-19T13:00:00.000Z',
+    chapters: [],
+    transcript: [],
+    transcriptTiming: 'estimated' as const,
+  };
+  db.insert(schema.episodes)
+    .values({
+      date: '2026-12-19',
+      language: 'en',
+      status: 'ready',
+      reason: '',
+      meta,
+      adapter: 'minimax',
+      model: 'm',
+      costUsd: 0.24,
+    })
+    .run();
+
+  expect(weeklyEpisodePage(db, '2026-12-13', '2026-12-19')).toBe('2026-12-16');
+  expect(getReadyEpisodes(db, '2026-12-18')).toEqual({});
+  expect(getReadyEpisodes(db, '2026-12-17')).toEqual({});
+  expect(getReadyEpisodes(db, '2026-12-16')).toEqual({ en: meta });
 });
 
 test('dates: a week back and the local day in Toronto', () => {

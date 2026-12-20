@@ -209,6 +209,7 @@ describe('newsDeskWorkflow', () => {
     let scanCalls = 0;
     const spied = {
       ...newsroomActivities,
+      discardSummary,
       scanWatchedTopics: async (input: { topics: string[]; excludeStoryIds?: number[] }) => {
         scanCalls++;
         if (scanCalls === 1) {
