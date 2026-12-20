@@ -3,8 +3,11 @@
 import { createHash } from 'node:crypto';
 import {
   applyScriptPatch,
+  bibleExampleLines,
+  checkConnections,
   EpisodePlan,
   type EpisodeScript,
+  groupByConnections,
   type PodcastLanguage,
   parseTargetedProblems,
   SCRIPT_MODEL_TIMEOUT_MS,
@@ -19,6 +22,7 @@ import {
   verdictProblems,
 } from '@newsroom/core';
 import type { Db } from '@newsroom/core/db';
+import { Context } from '@temporalio/activity';
 import { type ActivityDeps, chainFor } from '../activities/deps.ts';
 import { generateStructured, type ModelChoice, thinkingOptions } from '../models.ts';
 import { loadShowBible, type PodcastConfig } from './config.ts';
@@ -29,6 +33,7 @@ import {
   producerPrompt,
   repairPrompt,
   type ShowContext,
+  spokenOutlets,
   writerPrompt,
 } from './prompts.ts';
 
@@ -96,9 +101,13 @@ function checkChain(deps: ActivityDeps, config: PodcastConfig): ModelChoice[] {
 
 /**
  * Keeps the plan inside what today's material allows: only usable stories, deep
- * ones only with article text, no repeats, no more than the day's shape.
+ * ones only with article text, no repeats, no more than the day's shape. Then
+ * what links the stories: a connection stays only if every story in it has a
+ * quote from its own material (`checkConnections`), and the stories of a kept
+ * connection are put next to each other. Leads alternate between the hosts, and
+ * a "thread" closing without a kept connection becomes a takeaway.
  */
-export function tidyPlan(plan: EpisodePlan, context: ShowContext): EpisodePlan {
+export function tidyPlanWithDrops(plan: EpisodePlan, context: ShowContext): { plan: EpisodePlan; dropped: string[] } {
   const depth = new Map(context.material.stories.map((s) => [s.storyId, storyDepth(s)] as const));
   const used = new Set<number>();
   const take = <T extends { storyId: number }>(items: T[], max: number, ok: (id: number) => boolean): T[] =>
@@ -109,9 +118,32 @@ export function tidyPlan(plan: EpisodePlan, context: ShowContext): EpisodePlan {
         return true;
       })
       .slice(0, max);
-  const deep = take(plan.deep, context.shape.deepStories, (id) => depth.get(id) === 'full');
-  const brief = take(plan.brief, context.shape.briefStories, (id) => (depth.get(id) ?? 'none') !== 'none');
-  return { ...plan, deep, brief };
+  const pickedDeep = take(plan.deep, context.shape.deepStories, (id) => depth.get(id) === 'full');
+  const pickedBrief = take(plan.brief, context.shape.briefStories, (id) => (depth.get(id) ?? 'none') !== 'none');
+  const planned = new Set([...pickedDeep, ...pickedBrief].map((item) => item.storyId));
+  const { kept, dropped } = checkConnections(plan.connections ?? [], context.material, planned);
+
+  const hosts = context.show.hosts.map((h) => h.name);
+  const deep = groupByConnections(pickedDeep, kept).map((item, i) => {
+    const named = hosts.find((h) => h.toLowerCase() === item.lead.trim().toLowerCase());
+    return { ...item, lead: named ?? hosts[i % 2] ?? item.lead };
+  });
+  for (let i = 1; i < deep.length; i++) {
+    const current = deep[i];
+    if (current && current.lead === deep[i - 1]?.lead) {
+      current.lead = hosts.find((h) => h !== current.lead) ?? current.lead;
+    }
+  }
+  const brief = groupByConnections(pickedBrief, kept);
+  const closing =
+    plan.closing.strategy === 'thread' && kept.length === 0
+      ? { ...plan.closing, strategy: 'takeaway' as const, idea: '' }
+      : plan.closing;
+  return { plan: { ...plan, deep, brief, connections: kept, thread: '', closing }, dropped };
+}
+
+export function tidyPlan(plan: EpisodePlan, context: ShowContext): EpisodePlan {
+  return tidyPlanWithDrops(plan, context).plan;
 }
 
 export async function planEpisode(deps: ActivityDeps, config: PodcastConfig, context: ShowContext) {
@@ -122,7 +154,15 @@ export async function planEpisode(deps: ActivityDeps, config: PodcastConfig, con
     prompt: producerPrompt(context),
     purpose: 'episode-plan',
   });
-  return { plan: tidyPlan(object, context), modelName };
+  const { plan, dropped } = tidyPlanWithDrops(object, context);
+  if (dropped.length > 0) {
+    try {
+      Context.current().log.warn('Dropped plan connections the material does not support', { dropped });
+    } catch {
+      // Outside an activity (a script or a test) there is no activity logger.
+    }
+  }
+  return { plan, modelName, droppedConnections: dropped };
 }
 
 export async function writeScript(
@@ -193,15 +233,26 @@ export async function reviseScript(
   return writeScript(deps, config, context, plan, revision);
 }
 
-/** The deterministic guards alone: free, so they run after every draft. */
-export function guardProblems(context: ShowContext, script: EpisodeScript, plannedDeep: readonly number[]): string[] {
+/**
+ * The deterministic guards alone: free, so they run after every draft. The
+ * plan says which stories have their own segment and which links it kept; a
+ * missing plan (an old stored script) means no planned segments and no links.
+ */
+export function guardProblems(
+  context: ShowContext,
+  script: EpisodeScript,
+  plan: Pick<EpisodePlan, 'deep' | 'connections'> | undefined,
+): string[] {
   return scriptProblems(script, {
     language: context.language,
     date: context.material.date,
     hosts: context.show.hosts.map((h) => h.name),
     material: context.material,
     shape: context.shape,
-    plannedDeep,
+    plannedDeep: plan?.deep.map((d) => d.storyId) ?? [],
+    connections: plan?.connections ?? [],
+    bibleExamples: bibleExampleLines(context.bible),
+    outlets: spokenOutlets(context.material, context.language),
   });
 }
 
@@ -217,9 +268,9 @@ export async function checkScript(
   config: PodcastConfig,
   context: ShowContext,
   script: EpisodeScript,
-  plannedDeep: readonly number[],
+  plan: Pick<EpisodePlan, 'deep' | 'connections'> | undefined,
 ): Promise<string[]> {
-  const problems = guardProblems(context, script, plannedDeep);
+  const problems = guardProblems(context, script, plan);
   const { object } = await generateStructured({
     db: deps.db,
     chain: checkChain(deps, config),

@@ -8,6 +8,7 @@ export * from './edition.ts';
 export * from './episode.ts';
 export * from './names.ts';
 export * from './news.ts';
+export * from './podcast-flow.ts';
 export * from './podcast-guards.ts';
 export * from './podcast-material.ts';
 export * from './podcast-numbers.ts';

@@ -6,6 +6,7 @@ import {
   type EpisodePlan,
   type EpisodeScript,
   type EpisodeStory,
+  type EpisodeWord,
   numberContextLines,
   type PodcastLanguage,
   type ScriptRepairTarget,
@@ -16,7 +17,7 @@ import {
 import type { LanguageConfig } from './config.ts';
 
 /** Bump when a prompt here changes: scripts are keyed on it and the show bible's version. */
-export const PODCAST_PROMPT_VERSION = 'p3';
+export const PODCAST_PROMPT_VERSION = 'p4';
 
 export const PRODUCER_MARKER = 'podcast producer';
 export const WRITER_MARKER = 'podcast scriptwriter';
@@ -59,8 +60,23 @@ export function spokenDate(date: string, language: PodcastLanguage): string {
 /** Outlet names as the English show says them. */
 const SPOKEN_OUTLETS: Record<string, string> = { 量子位: 'QbitAI' };
 
-/** One story as the models see it: everything that may be said about it. */
-export function storyBlock(story: EpisodeStory, language: PodcastLanguage, withText = true): string {
+/** Every outlet of the material as the show says it; the guards know an outlet when they hear one. */
+export function spokenOutlets(material: EpisodeMaterial, language: PodcastLanguage): string[] {
+  const names = material.stories.flatMap((s) => s.sources.map((src) => src.name));
+  return [...new Set(language === 'en' ? names.map((n) => SPOKEN_OUTLETS[n] ?? n) : names)];
+}
+
+/**
+ * One story as the models see it: everything that may be said about it. The
+ * checked vocabulary cards of the story come with it as concepts a listener may
+ * not know, the only explanations a host may give beyond textbook knowledge.
+ */
+export function storyBlock(
+  story: EpisodeStory,
+  language: PodcastLanguage,
+  withText = true,
+  concepts: readonly EpisodeWord[] = [],
+): string {
   const depth = storyDepth(story);
   const spoken = (name: string) => (language === 'en' ? (SPOKEN_OUTLETS[name] ?? name) : name);
   const lines = [
@@ -72,7 +88,9 @@ export function storyBlock(story: EpisodeStory, language: PodcastLanguage, withT
     `headline (zh): ${story.headlineZh}`,
     `summary (zh): ${story.summaryZh}`,
   ];
-  if (story.whyEn) lines.push(`why it matters (stored): ${story.whyEn}`);
+  if (story.whyEn) lines.push(`why it matters (en): ${story.whyEn}`);
+  if (story.whyZh) lines.push(`why it matters (zh): ${story.whyZh}`);
+  for (const c of concepts) lines.push(`concept a listener may not know: ${c.term}: ${c.definitionEn} / ${c.glossZh}`);
   if (withText) {
     for (const source of story.sources) {
       lines.push(`original title (${spoken(source.name)}): ${source.title}`);
@@ -90,6 +108,58 @@ export function span(material: EpisodeMaterial) {
 }
 
 const usable = (material: EpisodeMaterial) => material.stories.filter((s) => storyDepth(s) !== 'none');
+
+const conceptsFor = (material: EpisodeMaterial, storyId: number) => material.words.filter((w) => w.storyId === storyId);
+
+/**
+ * The links the writer may draw, as code checked them: each kept connection
+ * with its evidence, or a plain statement that there are none. Written by code
+ * so a link the producer could not quote never reaches the script.
+ */
+export function connectionLines(plan: EpisodePlan, language: PodcastLanguage): string {
+  const kept = plan.connections ?? [];
+  if (kept.length === 0) {
+    return language === 'en'
+      ? "Connections: none today. The stories are separate: don't link them, or give the day a theme, in the title, description, open, transitions or close."
+      : '主线：今天没有。几条消息各说各的：标题、简介、开场、过渡和结尾都不要把它们串起来，也不要给这一期定主题。';
+  }
+  const lines = kept.map((c) => {
+    const evidence = c.evidence.map((e) => `story ${e.storyId}: "${e.quote}"`).join('; ');
+    return language === 'en'
+      ? `- ${c.kind} "${c.label}", stories ${c.storyIds.join(' and ')} (the material says: ${evidence}). Say where the comparison stops.`
+      : `- ${c.kind}「${c.label}」，第 ${c.storyIds.join('、')} 条（材料原话：${evidence}）。要说清这个对比到哪里就不成立了。`;
+  });
+  return language === 'en'
+    ? [
+        "Connections (checked: each story's material says it). Link only these stories, only in these ways; let one story lead into the other with a short line of conversation, not an announcement:",
+        ...lines,
+      ].join('\n')
+    : [
+        '主线（已核对，每条消息的材料里都有原话）。只能按下面的方式把这些消息连起来，用一句对话自然带过去，不要报幕：',
+        ...lines,
+      ].join('\n');
+}
+
+/**
+ * How the goodbye fits the calendar. The daily episodes run on weekdays and the
+ * weekly one on Saturday, so a Friday or a weekly "see you tomorrow" is false.
+ */
+export function signoffLine(material: EpisodeMaterial, language: PodcastLanguage): string {
+  const weekday = new Date(`${material.date}T12:00:00Z`).getUTCDay();
+  if (material.fromDate) {
+    return language === 'en'
+      ? 'Sign-off: the goodbye is for the week; never say "tomorrow".'
+      : '道别：这是一周的道别，不说"明天见"。';
+  }
+  if (weekday === 5) {
+    return language === 'en'
+      ? 'Sign-off: it\'s Friday, the last edition of the week. The goodbye can wish a good weekend; never say "tomorrow" or promise when the next show is.'
+      : '道别：今天周五，是这周最后一期。可以说周末愉快；不说"明天见"，也不承诺下一期哪天出。';
+  }
+  return language === 'en'
+    ? 'Sign-off: say goodbye for today, without promising when the next show is and without weekend wishes.'
+    : '道别：只说今天的再见，不承诺下一期哪天出，也不说周末的话。';
+}
 
 function dayFacts(context: ShowContext): string {
   const { material, language } = context;
@@ -121,7 +191,7 @@ export function producerPrompt(context: ShowContext): string {
     `Plan ${when.periods} show before anyone writes a line. Think like a producer who has to keep one tired, sharp engineer listening for the whole commute.`,
     ...(material.fromDate
       ? [
-          'This is the weekly show: the week’s stories that still matter on Saturday, not a day-by-day recap. Stories on one subject from different days can be one deep story.',
+          'This is the weekly show: the week’s stories that still matter on Saturday, not a day-by-day recap. A story continued on another day becomes one "continues" connection, its stories covered one after the other, unless you plan it otherwise.',
         ]
       : []),
     '',
@@ -131,9 +201,9 @@ export function producerPrompt(context: ShowContext): string {
     'Your decisions:',
     `1. Exactly ${shape.deepStories} deep stories, in running order, chosen only from stories marked "enough material to discuss". Pick for what two engineers could actually talk about: a real tension, a surprising mechanism, a decision someone now has to make. A press release with nothing in it is a poor choice even if its importance score is high.`,
     `2. Up to ${shape.briefStories} brief mentions from the other usable stories. Leave out anything with nothing worth saying, and anything duplicated.`,
-    '3. For each deep story: the surprising way in, the questions a senior engineer would ask (say honestly which the material cannot answer), at most one term to explain (only if you are sure of its general meaning), and where the second host doubts or pushes back. Vary these: not every story needs an explanation or a disagreement.',
-    '4. A thread connecting stories, only if one really exists: a shared concrete subject or problem a listener would notice unprompted. A shared abstraction ("constraints", "efficiency", "control", everything being "about AI") is not a thread. Leave it empty otherwise, which is the usual case.',
-    `5. The closing strategy (thread, question or takeaway) that ${when.periods} material actually supports, with its recap and idea. No motivational lines, no predictions stated as fact.`,
+    '3. For each deep story: the surprising way in, the questions a senior engineer would ask (say honestly which the material cannot answer), and where the second host doubts or pushes back. If the story turns on an idea a listener may not know (often one of its "concept a listener may not know" lines), name that one concept in "explain": the other host will ask about it once and get a plain answer built from the material, about what is new, why it matters and what it changes in practice. At most one per story, never a glossary; leave it empty when nothing needs explaining.',
+    '4. Connections: read the stories side by side and list what the reporting itself shows links them: the same thing happening twice (shared), two moves pulling in opposite directions (contrast), or one story continuing another (continues). For every story in a connection, copy a short phrase word for word from that story\'s material as evidence. A label may be general ("price cuts") when the quotes show it; a link you cannot quote from each story is not a connection. At most two; none is a normal answer. Order the stories so a listener can follow, with connected ones next to each other. Leave "thread" empty.',
+    `5. The closing strategy that ${when.periods} material actually supports, with its recap and idea: "thread" only to land a connection you listed; "question" only from a real tension inside one story or one connection; otherwise "takeaway". No motivational lines, no predictions stated as fact.`,
     '',
     'Use only what the material states. Do not add facts from your own knowledge about these events, companies or products.',
     language === 'zh' ? '用中文填写计划里的文字内容。' : '',
@@ -142,7 +212,7 @@ export function producerPrompt(context: ShowContext): string {
     dayFacts(context),
     '',
     `${when.periods.charAt(0).toUpperCase()}${when.periods.slice(1)} material:`,
-    ...usable(material).map((s) => storyBlock(s, language)),
+    ...usable(material).map((s) => storyBlock(s, language, true, conceptsFor(material, s.storyId))),
   ].join('\n');
 }
 
@@ -183,6 +253,9 @@ export function writerPrompt(
     "The producer's plan:",
     JSON.stringify(plan, null, 1),
     '',
+    connectionLines(plan, language),
+    signoffLine(material, language),
+    '',
     'Length:',
     `- About ${total} ${unit} spoken in all (${shape.targetMinutes} minutes). Aim within 15% of that; do not pad to reach it and do not stop short.`,
     `- Opening about ${Math.round(0.4 * perMinute)}, each deep story about ${deepBudget}, each brief item about ${Math.round(0.3 * perMinute)}, the close about ${Math.round(0.5 * perMinute)}.`,
@@ -196,6 +269,8 @@ export function writerPrompt(
     '- Segment titles are short chapter names a listener would recognize. The episode title names the lead stories concretely.',
     '- Say only what the material states. When a host wonders about something the material does not cover, it must sound like their own question, not a fact, and not a claim that nobody has answered it.',
     '- Do not read summaries aloud. Reshape every fact into something a person would say.',
+    '- When a deep story has an "explain" in the plan, the other host asks about it once, as a real question, and the answer comes in plain words from the material and its "concept a listener may not know" lines: what is new, why it matters, what it changes in practice. Explain nothing the material does not explain.',
+    '- Keep reported facts and interpretation apart: a fact is said as reported; a reading of it sounds like one ("my read is", "that\'s a guess, but").',
     language === 'en'
       ? '- Write contractions everywhere a speaker would use them (it’s, that’s, I’m, we’re, don’t), with a plain apostrophe.'
       : '- 全部用说话的方式写：短、直接、带语气词（啊、呢、吧、嘛、诶），但不要每句都带。',
@@ -207,9 +282,9 @@ export function writerPrompt(
     'Material for the stories in the plan:',
     ...usable(material)
       .filter((s) => chosen.has(s.storyId))
-      .map((s) => storyBlock(s, language, deep.has(s.storyId))),
+      .map((s) => storyBlock(s, language, deep.has(s.storyId), conceptsFor(material, s.storyId))),
     '',
-    'Then check every plain declarative sentence about the world, in every kind of turn including the opening, reactions and jokes: does the material below state it, or is it a textbook definition? If neither, turn it into an honest question or an audible "if" or "my guess", or cut it. Sentences like "that is where everyone builds", "that will hit a lot of teams", "this usually means trouble", "that is exactly what regulators want" or an added "overnight" are all inventions.',
+    'Then check every plain declarative sentence about the world, in every kind of turn including the opening, reactions and jokes: does the material above state it, or is it a textbook definition? If neither, turn it into an honest question or an audible "if" or "my guess", or cut it. Sentences like "that is where everyone builds", "that will hit a lot of teams", "this usually means trouble", "that is exactly what regulators want" or an added "overnight" are all inventions.',
     '',
     'Before you answer, read the draft aloud in your head and fix it: any line a person would not say; two hosts taking neat equal turns; turns that start the same way; a host announcing what the other already knows; a reaction that is empty praise; an ending that moralizes.',
   ];
@@ -302,7 +377,9 @@ export function repairPrompt(
     '- Return replacements ONLY for the turns marked [FIX] (and title, description or segmentTitles only for the metadata fields listed below as flagged). Speaker and turn kind stay as they are; fix the words, not the structure.',
     '- Fix each flagged line by stating only facts explicitly in the material below, turning an unsupported assertion into an honest host question or hedged opinion, or setting text to "" to delete an unnecessary offending aside/reaction.',
     '- Never replace a flagged claim with a new unstated fact, comparison, cause or number, and never bring back anything rejected earlier.',
-    '- Keep the natural spoken style and language of the show.',
+    language === 'en'
+      ? '- Keep the natural spoken style of the show, in English.'
+      : '- 保持节目自然的口语风格。新写的句子用中文口语；只有名字和术语保留英文。',
     '',
     'Problems to fix:',
     problems,
@@ -387,7 +464,8 @@ export function checkerPrompt(context: ShowContext, script: EpisodeScript): stri
     '- in an "explain" turn, adds anything about this particular event, gives a general definition that is wrong, or guesses what a named thing is from its name;',
     '- claims that someone, or the report, did not say, did not include, did not answer or declined something;',
     '- adds precision the material lacks ("on a single query", "today", "overnight", "directly") or widens it ("one benchmark" becoming "every workload");',
-    '- invents a personal experience for a host;',
+    '- invents a personal experience for a host, or gives a host a name, job, employer, team or past, in any turn including greetings;',
+    '- claims two stories share something, contrast or continue each other, or that the day or week has a theme, unless the material of each of those stories states it (in any turn, including transitions, the open and the close);',
     '- in the closing "reflect" turn, adds a fact, tells the listener to buy or adopt something, or states a prediction as fact;',
     '- talks about "the source", "the summary" or missing text.',
     'The episode title, description and chapter titles are checked by the same standard: report them as turn 0.',
@@ -396,7 +474,7 @@ export function checkerPrompt(context: ShowContext, script: EpisodeScript): stri
     '- questions, doubts, hypotheticals and opinions that are clearly the host’s own ("I wonder whether...", "if that holds up...", "what I would measure is...");',
     '- correct general knowledge used to explain a term, with nothing added about the event;',
     '- plain paraphrase, translation, or a casual restatement that keeps the meaning;',
-    '- naming the outlet, greetings, reactions, transitions, the date, the day of the week and the number of stories.',
+    '- naming the outlet, the date, the day of the week and the number of stories, and greetings, reactions and transitions that state no fact and link no stories.',
     '',
     'Return every violation with its turn number, the offending words and one sentence saying why. Return an empty list when there is none. An opinion or question is not a violation; a general-knowledge assertion dressed up as one is.',
     '',

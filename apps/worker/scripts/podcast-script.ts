@@ -85,7 +85,7 @@ const lines = [
   '',
   `${fromDate ? `Week ${fromDate} to ` : 'Date '}${date} · ${language} · script ${scriptVersion} · model ${row.model} · about ${scriptMinutes(script).toFixed(1)} minutes · check: ${row.verdict}`,
   '',
-  `Closing strategy: ${plan.closing.strategy}. Thread: ${plan.thread || 'none'}`,
+  `Closing strategy: ${plan.closing.strategy}. Connections: ${(plan.connections ?? []).map((c) => `${c.kind} "${c.label}" (${c.storyIds.join(', ')})`).join('; ') || 'none'}`,
 ];
 for (const segment of script.segments) {
   lines.push('', `## [${segment.kind}${segment.storyId ? ` · story ${segment.storyId}` : ''}] ${segment.title}`, '');
