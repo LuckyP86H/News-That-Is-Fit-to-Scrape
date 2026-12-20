@@ -103,8 +103,8 @@ export function storyBlock(
 /** How the prompts name the episode's span: one day, or a week of editions. */
 export function span(material: EpisodeMaterial) {
   return material.fromDate
-    ? { show: 'weekly', period: 'this week', periods: 'this week’s', word: 'Word of the week' }
-    : { show: 'daily', period: 'today', periods: 'today’s', word: 'Word of the day' };
+    ? { show: 'weekly', period: 'this week', periods: 'this week’s' }
+    : { show: 'daily', period: 'today', periods: 'today’s' };
 }
 
 const usable = (material: EpisodeMaterial) => material.stories.filter((s) => storyDepth(s) !== 'none');
@@ -216,16 +216,13 @@ export function producerPrompt(context: ShowContext): string {
   ].join('\n');
 }
 
-function wordBlock(context: ShowContext): string {
-  const { material } = context;
-  const when = span(material);
-  if (material.words.length === 0) {
-    return `${when.word}: none passed the check ${when.period}. Do not include a "word" segment or any "word" turn.`;
-  }
-  return [
-    `${when.word}: pick exactly one of these checked cards, the most useful one, and give it a short "word" segment before the close:`,
-    ...material.words.slice(0, 8).map((w) => `- ${w.term} (story ${w.storyId}): ${w.definitionEn} / ${w.glossZh}`),
-  ].join('\n');
+/**
+ * No glossary segment: the reading site gives each story's facts, and the show
+ * explains a term only inside its story, when a host asks (the concept lines
+ * under each story in the material).
+ */
+function wordBlock(): string {
+  return 'No "word" segment and no "word" turn: a term a listener may not know is explained inside its own story, only when a host asks about it, from the concept lines under that story.';
 }
 
 export function writerPrompt(
@@ -275,7 +272,7 @@ export function writerPrompt(
       ? '- Write contractions everywhere a speaker would use them (it’s, that’s, I’m, we’re, don’t), with a plain apostrophe.'
       : '- 全部用说话的方式写：短、直接、带语气词（啊、呢、吧、嘛、诶），但不要每句都带。',
     '',
-    wordBlock(context),
+    wordBlock(),
     '',
     dayFacts(context),
     '',

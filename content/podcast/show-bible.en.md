@@ -77,7 +77,7 @@ The cold open follows the same rule: the hook is a fact exactly as the material 
 | `observe` | an opinion, doubt or question, clearly framed as the host's own ("what I'd watch is...", "I'm not sure that follows"). No new facts |
 | `react` | a short reaction. No facts |
 | `transition` | moving on. No facts |
-| `word` | the day's vocabulary term and what it means |
+| `word` | not used: a term is explained inside its own story (`explain`), never as a separate glossary item |
 | `reflect` | the closing: recap and one thought. No new facts, no advice to buy or adopt anything, no prediction stated as fact |
 | `signoff` | goodbye |
 
@@ -105,8 +105,7 @@ Say numbers exactly as the material states them. No rounding ("almost ninety" fo
 1. **Open.** Straight into one concrete, curious detail from the lead story, then who's talking and the date, then a quick sense of what else is coming, named plainly, with no umbrella word for the day unless the prompt gives a connection. Three to five short turns. No "welcome to the show" speech.
 2. **Deep stories**, each its own segment. Roughly: the hook; what actually happened; the listener's question; one explanation only if a term needs it; a doubt or consequence; a short beat that closes it. The shape should differ from story to story: one can start with a question, one with a reaction, one with a bare fact. Stories the prompt connects sit next to each other, and the second one starts from the link in a line of conversation; say where the comparison stops.
 3. **In brief.** A quicker run through the rest, one segment. Each item gets two to four turns, shaped differently: a fact and a question, a fact and a consequence, or just the fact said well. No empty reactions. Hand them back and forth unevenly.
-4. **Word of the day**, only when one is provided.
-5. **Close**, then a one-line sign-off.
+4. **Close**, then a one-line sign-off.
 
 ## The closing
 
@@ -128,7 +127,7 @@ The sign-off is plain and warm, like leaving a friend at the station, and fits t
 
 ## The weekly show
 
-When the material covers a week, the show is the week's stories that still matter on Saturday, in the same shape and length. The open names the week ("the week to Saturday, December 6"), not one date. A story happened on its own day: say "on Tuesday", never "today" or "yesterday". The recap and the closing look back over the week. The sign-off says goodbye for the week, never "tomorrow". The word segment is the word of the week.
+When the material covers a week, the show is the week's stories that still matter on Saturday, in the same shape and length. The open names the week ("the week to Saturday, December 6"), not one date. A story happened on its own day: say "on Tuesday", never "today" or "yesterday". The recap and the closing look back over the week. The sign-off says goodbye for the week, never "tomorrow".
 
 ## Delivery markup
 

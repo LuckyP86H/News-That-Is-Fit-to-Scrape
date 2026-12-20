@@ -764,7 +764,7 @@ test('the configured script checker is a model the checker chain actually contai
   expect(scriptChecker.some((spec) => spec.endsWith(`:${preferred}`))).toBe(true);
 });
 
-test('scriptProblems accepts the 2026-11-30 word-of-the-day turn that failed the EN episode', () => {
+test('(2026-12-20 owner: terms are explained inside their story, not as a glossary) a word segment is flagged, however correct its term', () => {
   const word = {
     storyId: 1,
     term: 'Crypto Irregularity Review Group (CIRG)',
@@ -787,9 +787,9 @@ test('scriptProblems accepts the 2026-11-30 word-of-the-day turn that failed the
         material: { date: DATE, stories: [], words: [word], recentEpisodes: [], firstEpisode: false },
         shape: { deepStories: 0, briefStories: 0, targetMinutes: 1 },
       },
-    ).filter((p) => p.startsWith('The word of the day'));
-  expect(problemsWith("Today's term is Crypto Irregularity Review Group, or CIRG.")).toEqual([]);
-  expect(problemsWith("Today's term is zero-knowledge proof.")).not.toEqual([]);
+    ).filter((p) => p.startsWith('Remove the word segment'));
+  expect(problemsWith("Today's term is Crypto Irregularity Review Group, or CIRG.")).toHaveLength(1);
+  expect(problemsWith("Today's term is zero-knowledge proof.")).toHaveLength(1);
 });
 
 test('the word of the day counts when the host says either part of a bracketed term (2026-11-30 EN failure)', () => {

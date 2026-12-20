@@ -254,13 +254,12 @@ export function scriptProblems(script: EpisodeScript, context: GuardContext): st
   if (flat.at(-1)?.turn.kind !== 'signoff') problems.push('The last turn must be the sign-off.');
 
   const wordTurns = flat.filter(({ segment, turn }) => segment.kind === 'word' || turn.kind === 'word');
-  if (material.words.length === 0 && wordTurns.length > 0) {
-    problems.push('No vocabulary card passed the check today: remove the word of the day entirely.');
-  } else if (wordTurns.length > 0) {
-    const said = wordTurns.map(({ turn }) => turn.text).join(' ');
-    if (!material.words.some((w) => saysTerm(said, w.term))) {
-      problems.push(`The word of the day must be one of: ${material.words.map((w) => w.term).join(', ')}.`);
-    }
+  // The show explains a term inside its story, when a host asks; a separate
+  // word segment turns the episode into a glossary (owner, 2026-12-20).
+  if (wordTurns.length > 0) {
+    problems.push(
+      'Remove the word segment: explain a term inside its own story, when a host asks about it, never as a separate glossary item.',
+    );
   }
 
   // ---- Turn by turn ---------------------------------------------------------
