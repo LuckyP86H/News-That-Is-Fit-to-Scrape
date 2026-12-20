@@ -241,6 +241,20 @@ describe('what makes a bad morning', () => {
     ]);
   });
 
+  test('a slot the schedule still owes and a pending export are said as such', () => {
+    expect(dayText(day('2026-12-14', { edition: { kind: 'no-run', why: 'overdue' } }), TZ)).toBe(
+      'no run yet: the slot has passed and the schedule still owes its catch-up run (the Mac was asleep)',
+    );
+    expect(morningProblems(day('2026-12-14', { edition: { kind: 'no-run', why: 'overdue' } }), 10)).toEqual([
+      'No edition today: the schedule still has not started the catch-up run for the slot the Mac slept through.',
+    ]);
+    const exporting = day('2026-12-16', { edition: { ...published(20, 20), exportPending: true } });
+    expect(dayText(exporting, TZ)).toBe('published 20 of 20 stories · web export pending');
+    expect(morningProblems(exporting, 10)).toEqual([
+      'The web export has not finished, so readers may not see the edition yet.',
+    ]);
+  });
+
   test('a rejected edition, a run not yet due, and an unscheduled weekend are not judged', () => {
     const problems = (edition: DayStatus['edition']) => morningProblems(day('2026-11-30', { edition }), 10);
     expect(problems({ kind: 'rejected', reason: 'Rejected from the console', clustered: 12 })).toEqual([]);

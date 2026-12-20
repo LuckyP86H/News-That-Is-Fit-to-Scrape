@@ -38,6 +38,7 @@ import {
   PROGRESS_QUERY_TIMEOUT_MS,
   type ProgressState,
 } from './progress';
+import { scheduledRunFromSchedule } from './scheduled-run';
 
 let clientPromise: Promise<Client> | undefined;
 
@@ -104,7 +105,9 @@ function scheduledStartOf(searchAttributes: Record<string, unknown>): Date | und
  * is this date's run — the same slot rule the workflow itself dates by, so
  * catch-up and backfill runs resolve to their slot's date, not the day
  * they happened to execute. A running scheduled run beats a finished one;
- * among finished ones the latest start wins. Returns undefined when no run
+ * among finished ones the latest start wins. When the search finds none, the
+ * schedule's own latest firing for the date is described by ID (Visibility
+ * lags a run the schedule has just started). Returns undefined when no run
  * of either origin exists for the date.
  */
 async function findEditionRun(client: Client, editionDate: EditionDate): Promise<EditionRun | undefined> {
@@ -143,6 +146,13 @@ async function findEditionRun(client: Client, editionDate: EditionDate): Promise
   // (and the circuit breaker's rollback is per date).
   if (best && (best.running || !manualRun)) {
     return { handle: client.workflow.getHandle(best.workflowId), source: 'scheduled', workflowId: best.workflowId };
+  }
+  if (!best) {
+    // Visibility may not have indexed a run the schedule has just started (a
+    // catch-up right after wake): that run is producing the date, so it also
+    // wins over a closed manual run.
+    const workflowId = await scheduledRunFromSchedule(client, editionDate, EDITION_TIME_ZONE);
+    if (workflowId) return { handle: client.workflow.getHandle(workflowId), source: 'scheduled', workflowId };
   }
   return manualRun;
 }

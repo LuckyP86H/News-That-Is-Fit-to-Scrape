@@ -99,6 +99,7 @@ try {
       to: date,
       timeZone: EDITION_TIME_ZONE,
       prices,
+      now: new Date(),
       ...(runs ? { runs } : {}),
     });
     const day = report.days[0];

@@ -232,3 +232,29 @@ test.each([
     workflowId,
   );
 });
+
+// PR #66 (weekly 'weekly-fail-when-none-made', ALLOW_DUPLICATE_FAILED_ONLY on
+// the children), recorded in the time-skipping test environment with stand-in
+// episode activities and synthetic dates. The pre-patch history ran on the
+// code before PR #66: every language failed and the parent still COMPLETED
+// with `made: []` (2026-12-12 weekly), and its child start has no reuse
+// policy. Replaying it proves a run started before the deploy keeps that
+// outcome and that the added reuse policy is not a command change replay
+// sees. The other two pin the patched shape: the marker and the
+// WeeklyEpisodeFailed failure, and a child refused as already made
+// (START_CHILD_WORKFLOW_EXECUTION_FAILED) that completes the run.
+test.each([
+  ['weekly-episode-prepatch-none-made', 'weekly-episode-2026-12-12-prepatch'],
+  ['weekly-episode-none-made', 'weekly-episode-2026-12-19-none-made'],
+  ['weekly-episode-made-elsewhere', 'weekly-episode-2026-12-26-made-elsewhere'],
+])('replays %s', async (file, workflowId) => {
+  const history: unknown = JSON.parse(readFileSync(new URL(`./histories/${file}.json`, import.meta.url), 'utf8'));
+  await Worker.runReplayHistory(
+    {
+      workflowsPath: fileURLToPath(new URL('../src/workflows/index.ts', import.meta.url)),
+      plugins: [aiSdkTestPlugin()],
+    },
+    history,
+    workflowId,
+  );
+});

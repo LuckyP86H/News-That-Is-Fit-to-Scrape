@@ -16,6 +16,7 @@ import {
   log,
   patched,
   proxyActivities,
+  WorkflowIdReusePolicy,
   workflowInfo,
 } from '@temporalio/workflow';
 import type { Activities } from '../activities/index.ts';
@@ -197,9 +198,13 @@ export function localDate(at: Date, timeZone: string): string {
  * once and `pnpm podcast:make --week` can remake it. A language that fails
  * does not stop the others.
  */
-export async function weeklyEpisodeWorkflow(
-  input: WeeklyEpisodeInput,
-): Promise<{ toDate: string; made: PodcastLanguage[]; failed: { language: PodcastLanguage; reason: string }[] }> {
+export async function weeklyEpisodeWorkflow(input: WeeklyEpisodeInput): Promise<{
+  toDate: string;
+  made: PodcastLanguage[];
+  failed: { language: PodcastLanguage; reason: string }[];
+  /** Languages another run had already made (or is making) under the same ID: refused, not bought again. */
+  madeElsewhere?: PodcastLanguage[];
+}> {
   // A schedule-started run dates its week from its scheduled time, so a run
   // caught up after the Mac slept still makes the week it was due for.
   const scheduled = workflowInfo().searchAttributes[SCHEDULED_START_TIME_ATTRIBUTE]?.[0];
@@ -212,19 +217,33 @@ export async function weeklyEpisodeWorkflow(
         await executeChild(episodeWorkflow, {
           workflowId: weeklyEpisodeId(toDate, language),
           args: [{ editionDate: toDate, fromDate, language }],
+          workflowIdReusePolicy: WorkflowIdReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
         });
-        return { language, ok: true as const };
+        return { language, status: 'made' as const };
       } catch (err) {
         if (isCancellation(err)) throw err;
-        return { language, ok: false as const, reason: failureReason(err) };
+        // ALLOW_DUPLICATE_FAILED_ONLY refuses an ID whose run completed (or is
+        // still running): the week's episode in this language was made by an
+        // earlier run or by hand (`pnpm podcast:make --week`). Not bought
+        // again, and not this run's failure. Matched by name: @temporalio/workflow
+        // 1.26 does not re-export the class (it lives in @temporalio/common).
+        if (err instanceof Error && err.name === 'WorkflowExecutionAlreadyStartedError') {
+          return { language, status: 'elsewhere' as const };
+        }
+        return { language, status: 'failed' as const, reason: failureReason(err) };
       }
     }),
   );
-  return {
-    toDate,
-    made: outcomes.filter((o) => o.ok).map((o) => o.language),
-    failed: outcomes.flatMap((o) => (o.ok ? [] : [{ language: o.language, reason: o.reason }])),
-  };
+  const made = outcomes.flatMap((o) => (o.status === 'made' ? [o.language] : []));
+  const madeElsewhere = outcomes.flatMap((o) => (o.status === 'elsewhere' ? [o.language] : []));
+  const failed = outcomes.flatMap((o) => (o.status === 'failed' ? [{ language: o.language, reason: o.reason }] : []));
+  if (patched('weekly-fail-when-none-made') && failed.length > 0 && made.length + madeElsewhere.length === 0) {
+    throw ApplicationFailure.nonRetryable(
+      `Weekly episode ${fromDate} to ${toDate} failed for all languages: ${failed.map((f) => `${f.language} (${f.reason})`).join('; ')}`,
+      'WeeklyEpisodeFailed',
+    );
+  }
+  return { toDate, made, failed, ...(madeElsewhere.length > 0 ? { madeElsewhere } : {}) };
 }
 
 /** The one-episode workflow ID of a weekly episode. */

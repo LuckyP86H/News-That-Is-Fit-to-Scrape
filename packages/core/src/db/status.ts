@@ -62,8 +62,11 @@ export interface ScheduleFacts {
  * Temporal client (apps/worker/src/edition-runs.ts); tests pass a fake.
  */
 export interface RunLookup {
-  /** The run that owns a date's edition (manual first, then scheduled), while Temporal still holds it. */
-  editionRun(date: EditionDate): Promise<EditionRunFacts | undefined>;
+  /**
+   * The run that owns a date's edition (manual first, then scheduled), while Temporal still holds it.
+   * `fallbackScheduledWorkflowId` lets callers bypass visibility-index lag right after a catch-up slot fires.
+   */
+  editionRun(date: EditionDate, fallbackScheduledWorkflowId?: string): Promise<EditionRunFacts | undefined>;
   /** One language's episode run for a date, while Temporal still holds it. */
   episodeRun(date: EditionDate, language: PodcastLanguage): Promise<EpisodeRunFacts | undefined>;
   /** The daily edition schedule; undefined when it does not exist. */
@@ -82,6 +85,11 @@ export type NoRunReason =
   | 'before-schedule'
   /** There is no daily schedule. */
   | 'no-schedule'
+  /**
+   * The slot has passed but the schedule has not acted on it yet (it is still among the next action
+   * times): the Mac slept through the slot, and the schedule still owes a catch-up run.
+   */
+  | 'overdue'
   /** The schedule's recent firings cover the date and it never fired: the Mac was off or asleep past the catch-up window. */
   | 'not-started'
   /** Temporal was not asked or could not be reached. */
@@ -90,7 +98,17 @@ export type NoRunReason =
   | 'unknown';
 
 export type EditionOutcome =
-  | { kind: 'published'; stories: number; clustered: number; exportStatus?: 'exported' | 'failed' }
+  /**
+   * `exportPending` is set while the run that published it is still going: whether the web
+   * export worked is not known until it ends (publishEdition runs before exportEdition).
+   */
+  | {
+      kind: 'published';
+      stories: number;
+      clustered: number;
+      exportStatus?: 'exported' | 'failed';
+      exportPending?: true;
+    }
   | { kind: 'rejected'; reason: string | null; clustered: number }
   /** Rendered but never published, and no run is going any more. */
   | { kind: 'draft'; clustered: number }
@@ -163,6 +181,8 @@ export interface StatusOptions {
   prices: TextPrices;
   /** Omit to report from the database alone. */
   runs?: RunLookup;
+  /** Current instant for distinguishing upcoming (`not-due`) from overdue (`overdue`) slots; defaults to `new Date()`. */
+  now?: Date;
 }
 
 /** A scheduled run counts as late when it started this long after its slot. */
@@ -371,9 +391,13 @@ export function monthSpend(db: Db, now: Date, prices: TextPrices): MonthSpend {
   return result;
 }
 
-/** The recent firing of the schedule whose slot falls on a date, if it kept one. */
+/**
+ * The latest recent firing of the schedule whose slot falls on a date, if it kept one. A manual
+ * trigger (`temporal schedule trigger`) after a failed morning adds a second firing that day; the
+ * later one owns the date, so it is the one a Visibility-lag fallback must describe.
+ */
 function actionFor(schedule: ScheduleFacts | undefined, date: EditionDate, timeZone: string) {
-  return schedule?.recentActions.find((a) => editionDateForInstant(a.scheduledAt, timeZone) === date);
+  return schedule?.recentActions.findLast((a) => editionDateForInstant(a.scheduledAt, timeZone) === date);
 }
 
 /** Why a date has no edition and Temporal holds no run for it. */
@@ -382,13 +406,31 @@ function noRunReason(
   schedule: ScheduleFacts | undefined,
   temporalAnswered: boolean,
   timeZone: string,
+  now: Date,
 ): NoRunReason {
   if (!temporalAnswered) return 'temporal-unavailable';
   if (!schedule) return 'no-schedule';
-  if (schedule.nextActionTimes.some((t) => editionDateForInstant(t, timeZone) === date)) return 'not-due';
+  if (
+    schedule.nextActionTimes.some((t) => t.getTime() > now.getTime() && editionDateForInstant(t, timeZone) === date)
+  ) {
+    return 'not-due';
+  }
+  if (schedule.paused) {
+    if (date <= editionDateForInstant(schedule.createdAt, timeZone)) return 'before-schedule';
+    if (isWeekendDate(date)) return 'not-scheduled';
+    return 'paused';
+  }
+  // Right after wake, an overdue slot still sits in nextActionTimes until Temporal's scheduler
+  // processes it — 161 ms on 2026-12-15, 33 minutes of DarkWakes on 2026-12-14. The schedule
+  // still owes its catch-up run, so this is neither not-due (the morning check exited with "a
+  // good morning") nor not-started (a short grace, then a false "did not start a run").
+  if (
+    schedule.nextActionTimes.some((t) => t.getTime() <= now.getTime() && editionDateForInstant(t, timeZone) === date)
+  ) {
+    return 'overdue';
+  }
   if (date <= editionDateForInstant(schedule.createdAt, timeZone)) return 'before-schedule';
   if (isWeekendDate(date)) return 'not-scheduled';
-  if (schedule.paused) return 'paused';
   // The schedule keeps only its latest firings: a date older than all of them
   // may have fired and been forgotten.
   const oldest = schedule.recentActions[0];
@@ -403,7 +445,7 @@ function noRunReason(
  * rest of the report rests on the database alone.
  */
 export async function dailyStatus(options: StatusOptions): Promise<StatusReport> {
-  const { db, from, to, timeZone, prices, runs } = options;
+  const { db, from, to, timeZone, prices, runs, now = new Date() } = options;
   const report: StatusReport = { from, to, timeZone, days: [], temporalAsked: runs !== undefined };
   const ask = async <T>(question: () => Promise<T>): Promise<T | undefined> => {
     if (!runs || report.temporalError !== undefined) return undefined;
@@ -444,8 +486,8 @@ export async function dailyStatus(options: StatusOptions): Promise<StatusReport>
 
   for (const date of datesBetween(from, to)) {
     const row = editions.get(date);
-    const run = await ask(() => runs?.editionRun(date) ?? Promise.resolve(undefined));
     const action = actionFor(report.schedule, date, timeZone);
+    const run = await ask(() => runs?.editionRun(date, action?.workflowId) ?? Promise.resolve(undefined));
     const n = clustered.get(date) ?? 0;
 
     let edition: EditionOutcome;
@@ -455,6 +497,7 @@ export async function dailyStatus(options: StatusOptions): Promise<StatusReport>
         stories: row.storyCount,
         clustered: n,
         ...(run?.state === 'completed' && run.result.exportStatus ? { exportStatus: run.result.exportStatus } : {}),
+        ...(run?.state === 'running' ? { exportPending: true as const } : {}),
       };
     } else if (row?.status === 'rejected') {
       edition = { kind: 'rejected', reason: row.rejectionReason, clustered: n };
@@ -488,7 +531,13 @@ export async function dailyStatus(options: StatusOptions): Promise<StatusReport>
     } else {
       edition = {
         kind: 'no-run',
-        why: noRunReason(date, report.schedule, runs !== undefined && report.temporalError === undefined, timeZone),
+        why: noRunReason(
+          date,
+          report.schedule,
+          runs !== undefined && report.temporalError === undefined,
+          timeZone,
+          now,
+        ),
       };
     }
 
