@@ -1,6 +1,7 @@
-// The web player (design Section 6.3): one native <audio> per language, a
+// The web player (design Section 6.3): one native <audio> per Listen card, a
 // sticky mini-player, a panel with chapters and the read-along transcript,
-// lock-screen controls and a remembered position. Same source rules as
+// lock-screen controls and a remembered position. Cards of days the feed
+// appends later are adopted when they arrive. Same source rules as
 // scripts.ts: no backtick, no backslash and no "${" inside.
 
 export const PLAYER_JS_SOURCE = `
@@ -47,27 +48,48 @@ export const PLAYER_JS_SOURCE = `
     return el;
   }
 
+  // One entry per Listen card, keyed by its transcript's address: a feed can
+  // hold several days, each with its own episodes.
   var episodes = {};
-  all('.lc[data-pod]').forEach(function (card) {
-    var language = card.getAttribute('data-pod');
-    var episode = {
-      language: language,
-      card: card,
-      audio: card.querySelector('audio'),
-      meta: null,
-      metaState: 'idle',
-      pending: null,
-      started: false,
-      waiting: false,
-      failed: false,
-      reason: '',
-      saved: 0,
-      chapter: -2,
-      line: -2
-    };
-    episodes[language] = episode;
-    wire(episode);
-  });
+  function adopt(scope) {
+    all('.lc[data-pod]', scope).forEach(function (card) {
+      var key = card.getAttribute('data-json');
+      if (episodes[key]) return;
+      var episode = {
+        language: card.getAttribute('data-pod'),
+        card: card,
+        audio: card.querySelector('audio'),
+        meta: null,
+        metaState: 'idle',
+        pending: null,
+        started: false,
+        waiting: false,
+        failed: false,
+        reason: '',
+        saved: 0,
+        chapter: -2,
+        line: -2
+      };
+      episodes[key] = episode;
+      wire(episode);
+    });
+    // A small play button on every story an episode of its own day talks about.
+    all('.s[data-en],.s[data-zh]', scope).forEach(function (story) {
+      if (story.querySelector('.sp')) return;
+      var day = story.closest('.day') || document;
+      ['en', 'zh'].forEach(function (language) {
+        var at = story.getAttribute('data-' + language);
+        var card = day.querySelector('.lc[data-pod=' + language + ']');
+        if (at === null || !card) return;
+        var wrap = make('span', '', { class: language });
+        var label = language === 'zh' ? '从播客中播放这条' : 'Play this story in the podcast';
+        wrap.appendChild(make('button', '', {
+          type: 'button', class: 'sp', 'data-story': card.getAttribute('data-json'), 'data-t': at, 'aria-label': label, lang: language === 'zh' ? 'zh-Hans' : 'en'
+        }));
+        story.appendChild(wrap);
+      });
+    });
+  }
 
   function position(episode) {
     return episode.pending !== null ? episode.pending : episode.audio.currentTime;
@@ -385,7 +407,7 @@ export const PLAYER_JS_SOURCE = `
     if (!target) return;
     var act = target.getAttribute('data-act');
     var card = target.closest('.lc');
-    var episode = card ? episodes[card.getAttribute('data-pod')] : current;
+    var episode = card ? episodes[card.getAttribute('data-json')] : current;
     if (target.hasAttribute('data-story')) {
       return play(episodes[target.getAttribute('data-story')], Number(target.getAttribute('data-t')));
     }
@@ -423,18 +445,8 @@ export const PLAYER_JS_SOURCE = `
   });
   addEventListener('pagehide', function () { if (current) remember(current); });
 
-  // A small play button on every story an episode talks about.
-  all('.s[data-en],.s[data-zh]').forEach(function (story) {
-    ['en', 'zh'].forEach(function (language) {
-      var at = story.getAttribute('data-' + language);
-      if (at === null || !episodes[language]) return;
-      var wrap = make('span', '', { class: language });
-      var label = language === 'zh' ? '从播客中播放这条' : 'Play this story in the podcast';
-      wrap.appendChild(make('button', '', {
-        type: 'button', class: 'sp', 'data-story': language, 'data-t': at, 'aria-label': label, lang: language === 'zh' ? 'zh-Hans' : 'en'
-      }));
-      story.appendChild(wrap);
-    });
-  });
+  adopt(document);
+  // A day appended to the feed brings its own Listen cards and stories.
+  document.addEventListener('cicada:day', function (event) { adopt(event.detail); });
 })();
 `;

@@ -18,6 +18,7 @@ import {
   type LatestEdition,
   type PublishedEditionInput,
   type PublishedIndexEntry,
+  renderArchivePage,
   renderEditionPage,
   renderIndexPage,
 } from './site/page.ts';
@@ -111,7 +112,12 @@ export function renderPublishedIndexJson(entries: PublishedIndexEntry[]): string
   return `${JSON.stringify({ editions }, null, 2)}\n`;
 }
 
-/** The archive front page: the newest edition's top stories, then every published edition, newest first. */
+/** The front page: the daily feed, opening on the newest edition. */
 export function renderPublishedIndexHtml(entries: PublishedIndexEntry[], latest?: LatestEdition): string {
   return renderIndexPage(entries, latest);
+}
+
+/** The archive page: every published edition by month, newest first. */
+export function renderPublishedArchiveHtml(entries: PublishedIndexEntry[]): string {
+  return renderArchivePage(entries);
 }

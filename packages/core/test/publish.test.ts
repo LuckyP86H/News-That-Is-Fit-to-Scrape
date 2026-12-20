@@ -33,7 +33,7 @@ describe('renderPublishedEditionHtml safety (Step 12)', () => {
     expect(html).not.toContain('<script>alert(1)</script>');
   });
 
-  test('escapes headlines, vocabulary and source names too', () => {
+  test('escapes headlines and source names too, and leaves vocabulary off the page', () => {
     const html = renderPublishedEditionHtml({
       ...edition,
       stories: [
@@ -45,7 +45,8 @@ describe('renderPublishedEditionHtml safety (Step 12)', () => {
       ],
     });
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
-    expect(html).toContain('<dt>&lt;b&gt;term&lt;/b&gt; <i lang="zh-Hans">释义</i></dt><dd>a &amp; b</dd>');
+    // Vocabulary is not on the page at all (it stays in the edition JSON).
+    expect(html).not.toContain('<b>term</b>');
     expect(html).toContain('<a href="https://example.com/story">&lt;i&gt;Feed&lt;/i&gt;</a>');
     expect(html).not.toContain('<img src=x');
   });

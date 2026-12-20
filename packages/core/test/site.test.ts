@@ -5,6 +5,7 @@ import {
   dateLabels,
   type PublishedEditionInput,
   publishedEditionJson,
+  renderPublishedArchiveHtml,
   renderPublishedEditionHtml,
   renderPublishedIndexHtml,
   SITE_ASSETS,
@@ -22,6 +23,7 @@ const edition: PublishedEditionInput = {
   missingSources: ['qbitai'],
   episodes,
   previousDate: '2026-11-26',
+  previousStoryCount: 16,
   nextDate: '2026-11-28',
 };
 const html = renderPublishedEditionHtml(edition);
@@ -46,7 +48,12 @@ describe('edition page', () => {
     expect(count(html, 'class="s feat"')).toBe(2);
     expect(count(html, 'class="s row"')).toBe(17);
     expect(html).not.toMatch(/<details[^>]* open/);
-    expect(html).toContain('<details class="v"><summary data-n="3"></summary>');
+  });
+
+  test('a story gives its facts, not a glossary: terms stay in the JSON for the podcast', () => {
+    expect(html).not.toContain('class="v"');
+    expect(html).not.toContain(`<dt>${stories[0]?.vocabulary[0]?.term}`);
+    expect(publishedEditionJson(edition).stories[0]?.vocabulary.length).toBeGreaterThan(0);
   });
 
   test('both languages are in the page, tagged, with radios for the tabs and no script needed', () => {
@@ -62,7 +69,8 @@ describe('edition page', () => {
   });
 
   test('what happened comes before why it matters, in the teaser and when expanded', () => {
-    expect(count(html, '<span class="dek">')).toBe(3);
+    // Every story with a summary has a teaser: phone rows hide it, wider cards show it.
+    expect(count(html, '<span class="dek">')).toBe(stories.filter((s) => s.basis !== 'headline').length);
     expect(count(html, '<p class="why">')).toBe(2 * stories.filter((s) => s.whyEn).length);
     expect(html.indexOf(`<p>${stories[0]?.summaryEn}</p>`)).toBeLessThan(html.indexOf('<p class="why">'));
     const without = renderPublishedEditionHtml({
@@ -72,11 +80,19 @@ describe('edition page', () => {
     expect(without).not.toContain('class="why"');
   });
 
-  test('headline-only stories are marked, and no others', () => {
+  test('headline-only stories sit in their own module with the note, and no others', () => {
     const n = stories.filter((s) => s.basis === 'headline').length;
     expect(n).toBeGreaterThan(0);
-    expect(count(html, '<i></i>')).toBe(n);
+    const brief = html.slice(html.indexOf('<section class="mod brief">'));
+    expect(count(brief.slice(0, brief.indexOf('</section>')), '<article')).toBe(n);
     expect(count(html, '<p class="note"></p>')).toBe(n);
+  });
+
+  test('each module has a heading under the day heading: h2 day, h3 module, h4 story', () => {
+    expect(count(html, '<h2 id="h-')).toBe(1);
+    expect(html).toMatch(/<section class="mod top"><h3 class="sr">/);
+    expect(html).toMatch(/<section class="mod more"><header class="mh"><h3>.*?<\/h3><span class="ct">14<\/span>/);
+    expect(count(html, '<h4>')).toBe(stories.length);
   });
 
   test('the topic filter appears only when there are two topics to choose between', () => {
@@ -89,15 +105,48 @@ describe('edition page', () => {
     expect(one).not.toContain('class="chips"');
   });
 
-  test('previous and next days link, missing sources are named, dates carry the weekday', () => {
-    expect(html).toContain('rel="prev" href="/editions/2026-11-26/"');
-    expect(html).toContain('rel="next" href="/editions/2026-11-28/"');
-    expect(html).toContain('Unavailable today: 量子位');
-    expect(html).toContain('Friday, November 27');
-    expect(html).toContain('11月27日 星期五');
+  test('the feed: a newer link above, the day, and a control that loads the previous day below', () => {
+    expect(html).toContain('<a href="/editions/2026-11-28/" rel="next"><span class="en">Newer: Sat, Nov 28</span>');
+    expect(html).toContain(
+      '<section class="day" id="d-2026-11-27" data-date="2026-11-27" data-prev="2026-11-26" aria-labelledby="h-2026-11-27">',
+    );
+    expect(html).toContain('<h2 id="h-2026-11-27" tabindex="-1">');
+    // A real link: without the script it opens that day's page.
+    expect(html).toContain('<a class="load" href="/editions/2026-11-26/" data-next="2026-11-26">');
+    expect(html).toContain('Load previous day');
+    expect(html).toContain('Thursday, November 26 · 16 stories');
+    for (const state of ['st idle', 'st busy', 'st fail']) expect(html).toContain(`class="${state}"`);
+    // Outside the control, which is swapped after each load, so it is announced from one place.
+    expect(html).toContain('<p class="sr" id="feed-status" role="status" aria-live="polite"></p>');
+    expect(html.indexOf('class="day"')).toBeLessThan(html.indexOf('class="older"'));
+    expect(html).not.toContain('rel="prev"');
+  });
+
+  test('the newest day says so, and the first edition ends the feed', () => {
+    expect(html).not.toContain('class="new"');
     const alone = renderPublishedEditionHtml({ ...edition, previousDate: undefined, nextDate: undefined });
-    expect(alone).not.toContain('rel="prev"');
-    expect(alone).not.toContain('rel="next"');
+    expect(alone).toContain('<span class="new">');
+    expect(alone).not.toContain('class="newer"');
+    expect(alone).not.toContain('class="load"');
+    expect(alone).toContain('class="older end"');
+    expect(alone).toContain('That&#39;s the first edition.');
+  });
+
+  test('missing sources are named, dates carry the weekday', () => {
+    expect(html).toContain('Unavailable this day: 量子位');
+    expect(html).toContain('<span class="sr">Friday, </span>November 27');
+    expect(html).toContain(
+      '<p class="eyebrow"><span class="en">Friday</span><span class="zh" lang="zh-Hans">星期五</span>',
+    );
+  });
+
+  test('missed weekdays between two editions are said once, quietly; a weekend is not a gap', () => {
+    const page = (previousDate: string) => renderPublishedEditionHtml({ ...edition, previousDate });
+    expect(page('2026-11-26')).not.toContain('class="gap"');
+    expect(page('2026-11-25')).toContain('No edition on Thu, Nov 26');
+    expect(page('2026-11-23')).toContain('No editions from Tue, Nov 24 to Thu, Nov 26');
+    const monday = renderPublishedEditionHtml({ ...edition, date: '2026-11-30', previousDate: '2026-11-27' });
+    expect(monday).not.toContain('class="gap"');
   });
 
   test('a story discussed in an episode records where that chapter starts', () => {
@@ -114,17 +163,17 @@ describe('edition page', () => {
     expect(html).not.toMatch(/\/pub\/(?!static\/)/);
   });
 
-  test('a language with no episode shows no box, and a page with none has no column or player', () => {
+  test('a language with no episode shows no box, and a day with none has no listen card', () => {
     const onlyEn = renderPublishedEditionHtml({ ...edition, episodes: { en: episodes.en } });
     expect(onlyEn).not.toContain('这一期没有中文播客');
-    expect(onlyEn).toContain('<aside');
+    expect(onlyEn).toContain('<section class="listen"');
     expect(onlyEn).toContain(SITE_ASSETS.player.key);
     const none = renderPublishedEditionHtml({ ...edition, episodes: undefined });
-    expect(none).not.toContain('<aside');
-    expect(none).toContain('class="w solo"');
-    expect(none).not.toContain(SITE_ASSETS.player.key);
+    expect(none).not.toContain('class="listen"');
+    expect(none).toContain('<div class="dhead">');
     expect(none).not.toContain('<audio');
-    expect(none).not.toContain('<dialog');
+    // The player stays: an earlier day loaded into the feed may have an episode.
+    expect(none).toContain(SITE_ASSETS.player.key);
   });
 
   test('an episode of another date or with a key outside audio/ is not played', () => {
@@ -170,8 +219,9 @@ describe('edition page', () => {
 
   test('an empty edition renders', () => {
     const empty = renderPublishedEditionHtml({ date: DATE, stories: [], missingSources: [] });
-    expect(empty).toContain('No stories today.');
-    expect(empty).toContain('今天没有新闻。');
+    expect(empty).toContain('No stories this day.');
+    expect(empty).toContain('这一天没有新闻。');
+    expect(empty).not.toContain('class="mod');
   });
 });
 
@@ -187,21 +237,30 @@ describe('front page', () => {
     { date: DATE, storyCount: 20, missingSources: [], leadHeadlineEn: 'x', leadHeadlineZh: 'y' },
   ];
 
-  test('the newest edition comes first with its podcast and top headlines, then past editions', () => {
-    const page = renderPublishedIndexHtml(entries, edition);
-    expect(page).toContain('Latest edition');
+  test('the front page is the feed: the newest day in full, then the control for the day before', () => {
+    const { nextDate: _, ...latest } = edition;
+    const page = renderPublishedIndexHtml(entries, latest);
+    expect(page).toContain('<span class="new">');
     expect(page).toContain('class="lc"');
-    expect(page).toContain(`href="/editions/${DATE}/#s1"`);
-    expect(count(page, '<a class="hit"')).toBe(5);
-    expect(page).toContain('Read all 20 stories');
-    expect(page).toContain('Thu, Nov 26');
-    expect(page).toContain('Older lead');
-    expect(page).toContain('Unavailable: OpenAI News');
-    expect(page.indexOf('Latest edition')).toBeLessThan(page.indexOf('Past editions'));
-    expect(count(page, '<li>')).toBe(1);
+    expect(count(page, 'class="s lead"')).toBe(1);
+    expect(count(page, '<article')).toBe(stories.length);
+    expect(page).toContain('data-next="2026-11-26"');
+    expect(page).not.toContain('class="newer"');
+    expect(page).toContain('href="/archive.html"');
   });
 
-  test('a long archive stays small: older editions are listed by date', () => {
+  test('all editions: grouped by month, newest first, with each lead and what was missing', () => {
+    const page = renderPublishedArchiveHtml(entries);
+    expect(page).toContain('November 2026');
+    expect(page).toContain('2026年11月');
+    expect(page.indexOf(`href="/editions/${DATE}/"`)).toBeLessThan(page.indexOf('href="/editions/2026-11-26/"'));
+    expect(page).toContain('Older lead');
+    expect(page).toContain('Unavailable: OpenAI News');
+    expect(count(page, '<li>')).toBe(2);
+    expectStrictCsp(page);
+  });
+
+  test('a long archive stays small: past the first 40, editions are listed by day number', () => {
     const many = Array.from({ length: 200 }, (_, i) => ({
       date: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10),
       storyCount: 20,
@@ -209,8 +268,9 @@ describe('front page', () => {
       leadHeadlineEn: 'A headline of ordinary length about a model release',
       leadHeadlineZh: '一条普通长度的模型发布标题',
     }));
-    const page = renderPublishedIndexHtml(many);
-    expect(count(page, '<li>')).toBe(30);
+    const page = renderPublishedArchiveHtml(many);
+    expect(count(page, '<li>')).toBe(40);
+    expect(page).toContain('<a href="/editions/2026-01-01/"><time datetime="2026-01-01">1</time></a>');
     expect(page).toContain('href="/editions/2026-01-01/"');
     expect(bytes(page)).toBeLessThan(40_000);
   });
@@ -256,7 +316,10 @@ describe('assets and static files', () => {
       expect(() => new Function(String(file.body))).not.toThrow();
       expect(String(file.body)).not.toMatch(/https?:\/\//);
     }
-    expect(String(SITE_ASSETS.css.body)).not.toMatch(/https?:\/\/|@import|url\(/);
+    // Glyphs are inline SVG masks: data URIs are the only url() allowed, and they spell no URL.
+    const css = String(SITE_ASSETS.css.body);
+    expect(css).not.toMatch(/https?:\/\/|@import/);
+    expect(css.replace(/url\("data:image\/svg\+xml,[^"]*"\)/g, '')).not.toMatch(/url\(/);
   });
 
   test('minifying keeps quoted labels as written', () => {
@@ -289,21 +352,34 @@ describe('assets and static files', () => {
 // Design Section 6.5 asks for at most 60 KB of HTML, CSS and JavaScript a page.
 // A twenty-story bilingual edition with both podcasts does not fit that: its
 // visible text alone is about 20 KB, and the rest is the markup, one stylesheet
-// and the player. These ceilings keep it from growing further. The fixture's
-// text differs from story to story, so the compressed figure is close to a real
-// edition's (about 25 KB). Whether to accept this or split the languages into
-// separate pages is the owner's decision, still open (docs/plan-archive.md Section 0.7).
+// and the player. The fixture's text differs from story to story, so the
+// compressed figures are close to a real edition's.
+//
+// The ceilings were 90 KB / 27 KB for everything together, with the old page at
+// 89,984 B. The 2026-12 redesign (topic glyphs, card layouts, the daily feed and
+// its loader) took the first visit to about 109 KB / 28.9 KB: the stylesheet and
+// scripts grew by about 19 KB (3.4 KB gzipped) and are hashed, immutable and
+// downloaded once. What every further day costs is the page alone, which stayed
+// about the same size (49.5 KB) and got smaller gzipped (14.0 to 12.7 KB), as the
+// per-story vocabulary left the page. So there are two ceilings now, each a
+// little above what was measured, to keep both from growing. Splitting the languages into separate pages is still
+// the owner's open decision (docs/plan-archive.md Section 0.7).
 describe('page weight: a 20-story bilingual edition with both episodes', () => {
   const assets = Object.values(SITE_ASSETS).map((f) => String(f.body));
   const parts = [html, ...assets];
 
-  test('stays under 90 KB uncompressed and 27 KB gzipped', () => {
+  test('a first visit stays under 112 KB uncompressed and 29.5 KB gzipped', () => {
     const raw = parts.reduce((sum, part) => sum + bytes(part), 0);
     const zipped = parts.reduce((sum, part) => sum + gzipSync(part).length, 0);
     console.log(
       `page weight: ${raw} B raw (HTML ${bytes(html)}, CSS ${bytes(String(SITE_ASSETS.css.body))}, JS ${raw - bytes(html) - bytes(String(SITE_ASSETS.css.body))}), ${zipped} B gzipped`,
     );
-    expect(raw).toBeLessThan(90_000);
-    expect(zipped).toBeLessThan(27_000);
+    expect(raw).toBeLessThan(112_000);
+    expect(zipped).toBeLessThan(29_500);
+  });
+
+  test('each further day in the feed (the page alone) stays under 52 KB and 13.5 KB gzipped', () => {
+    expect(bytes(html)).toBeLessThan(52_000);
+    expect(gzipSync(html).length).toBeLessThan(13_500);
   });
 });

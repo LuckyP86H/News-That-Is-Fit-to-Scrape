@@ -129,7 +129,7 @@ describe('web player', () => {
   test('a story button plays from that chapter', () => {
     const { click, audios } = boot();
 
-    click('.sp[data-story=en][data-t="16"]');
+    click(`.sp[data-story="/episodes/${DATE}-en.json"][data-t="16"]`);
 
     expect(audios[0]?.currentTime).toBe(16);
     expect(audios[0]?.paused).toBe(false);

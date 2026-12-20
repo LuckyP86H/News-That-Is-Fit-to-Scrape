@@ -20,7 +20,7 @@ import { NOW, testDeps } from './helpers.ts';
 
 const STATIC_KEYS = [...siteStaticFiles(), ...Object.values(SITE_ASSETS)].map((f) => f.key);
 const editionKeys = (date: string) => [`editions/${date}/index.html`, `editions/${date}.json`];
-const ARCHIVE_KEYS = ['feeds/reading.xml', 'index.html', 'index.json'];
+const ARCHIVE_KEYS = ['archive.html', 'feeds/reading.xml', 'index.html', 'index.json'];
 
 const body = (puts: { key: string; body: string }[], key: string): string => {
   const put = puts.find((p) => p.key === key);
@@ -101,15 +101,17 @@ describe('exportEdition (Step 12)', () => {
       'feeds/reading.xml': 'application/rss+xml; charset=utf-8',
       'index.html': 'text/html; charset=utf-8',
       'index.json': 'application/json',
+      'archive.html': 'text/html; charset=utf-8',
     });
     expect(body(puts, 'pub/static/robots.txt')).toBe('User-agent: *\nDisallow: /\n');
     const page = body(puts, 'editions/2026-11-22/index.html');
     expect(page).toContain('Headline');
     expect(page).toContain('摘要。');
     expect(page).toContain(`href="/${SITE_ASSETS.css.key}"`);
-    expect(page).toContain('Unavailable today: 量子位');
+    expect(page).toContain('Unavailable this day: 量子位');
     expect(JSON.parse(body(puts, 'editions/2026-11-22.json'))).toMatchObject({ date: '2026-11-22', storyCount: 1 });
-    expect(body(puts, 'index.html')).toContain('/editions/2026-11-22/');
+    expect(body(puts, 'index.html')).toContain('data-date="2026-11-22"');
+    expect(body(puts, 'archive.html')).toContain('href="/editions/2026-11-22/"');
     const indexJson = JSON.parse(body(puts, 'index.json')) as { editions: { date: string }[] };
     expect(indexJson.editions.map((e) => e.date)).toEqual(['2026-11-22']);
   });
@@ -121,7 +123,7 @@ describe('exportEdition (Step 12)', () => {
     seedEdition(deps, 'published');
     const before: RecordedPut[] = [];
     await acts.exportEdition({ editionDate: '2026-11-22', uploader: fakeUploader(before) });
-    expect(body(before, 'editions/2026-11-22/index.html')).not.toContain('<aside');
+    expect(body(before, 'editions/2026-11-22/index.html')).not.toContain('class="listen"');
 
     // The podcast workflow stores its episode, then runs the same export again.
     const meta = fixtureEpisode('2026-11-22', 'en', fixtureStories(1));
@@ -142,7 +144,7 @@ describe('exportEdition (Step 12)', () => {
     );
   });
 
-  test('neighbouring editions are re-rendered so previous and next links reach the new one', async () => {
+  test('neighbouring editions are re-rendered so the newer link and the feed load control reach the new one', async () => {
     const deps = testDeps();
     const acts = createActivities(deps);
     await acts.listSources();
@@ -157,14 +159,15 @@ describe('exportEdition (Step 12)', () => {
       ...editionKeys('2026-11-22'),
       ...editionKeys('2026-11-21'),
       ...editionKeys('2026-11-23'),
-      // Two on, because its row of days reaches back to the exported date.
-      ...editionKeys('2026-11-25'),
+      // Only the two neighbours: nothing on a page reaches further than one day.
       ...ARCHIVE_KEYS,
     ]);
-    expect(body(puts, 'editions/2026-11-25/index.html')).toContain('href="/editions/2026-11-22/"');
-    expect(body(puts, 'editions/2026-11-21/index.html')).toContain('rel="next" href="/editions/2026-11-22/"');
-    expect(body(puts, 'editions/2026-11-23/index.html')).toContain('rel="prev" href="/editions/2026-11-22/"');
-    expect(body(puts, 'editions/2026-11-22/index.html')).toContain('rel="next" href="/editions/2026-11-23/"');
+    expect(body(puts, 'editions/2026-11-21/index.html')).toContain('href="/editions/2026-11-22/" rel="next"');
+    expect(body(puts, 'editions/2026-11-23/index.html')).toContain(
+      'class="load" href="/editions/2026-11-22/" data-next="2026-11-22"',
+    );
+    expect(body(puts, 'editions/2026-11-22/index.html')).toContain('href="/editions/2026-11-23/" rel="next"');
+    expect(body(puts, 'editions/2026-11-22/index.html')).toContain('data-next="2026-11-21"');
   });
 
   test('the reading feed: one item per published edition, stable GUIDs, placeholder links, no clock', async () => {

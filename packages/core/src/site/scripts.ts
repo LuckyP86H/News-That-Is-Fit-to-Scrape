@@ -28,12 +28,12 @@ export const BOOT_JS_SOURCE = `
   root.className = 'js';
   if (theme !== 'auto') {
     var metas = document.querySelectorAll('meta[name=theme-color]');
-    for (var i = 0; i < metas.length; i++) metas[i].content = theme === 'dark' ? '#0d1224' : theme === 'paper' ? '#f2e8d3' : '#f4f6fb';
+    for (var i = 0; i < metas.length; i++) metas[i].content = theme === 'dark' ? '#0a0f1d' : theme === 'paper' ? '#f1e8d5' : '#f3f5f9';
   }
 })();
 `;
 
-/** Every page: remembers the tab and theme, marks stories as read, opens a linked story. */
+/** Every page: remembers the tab and theme, marks stories as read, loads earlier days, opens a linked story. */
 export const APP_JS_SOURCE = `
 (function () {
   var root = document.documentElement;
@@ -76,7 +76,7 @@ export const APP_JS_SOURCE = `
       var metas = document.querySelectorAll('meta[name=theme-color]');
       for (var i = 0; i < metas.length; i++) {
         var shown = theme !== 'auto' ? theme : /dark/.test(metas[i].media) ? 'dark' : 'light';
-        metas[i].content = shown === 'dark' ? '#0d1224' : shown === 'paper' ? '#f2e8d3' : '#f4f6fb';
+        metas[i].content = shown === 'dark' ? '#0a0f1d' : shown === 'paper' ? '#f1e8d5' : '#f3f5f9';
       }
     }
   });
@@ -92,42 +92,151 @@ export const APP_JS_SOURCE = `
     }
   });
 
-  var date = document.body.getAttribute('data-date');
-  if (date) {
-    var key = 'read:' + date;
-    var read = [];
-    try { read = JSON.parse(localStorage.getItem(key)) || []; } catch (e) {}
-    if (!Array.isArray(read)) read = [];
-    var count = function () {
-      var n = document.querySelectorAll('.s.read').length;
-      var spans = document.querySelectorAll('[data-read] span');
-      if (spans.length < 2) return;
-      spans[0].textContent = n ? ' · ' + n + ' read' : '';
-      spans[1].textContent = n ? ' · 已读 ' + n : '';
-    };
-    read.forEach(function (id) {
-      var story = document.getElementById(id);
-      if (story) story.classList.add('read');
-    });
-    count();
-    // "toggle" does not bubble, so listen on the way down. A story counts as
-    // read once it has been opened and closed again, or another one opened.
-    var last = null;
-    var mark = function (story) {
-      if (!story || story.classList.contains('read')) return;
-      story.classList.add('read');
-      read.push(story.id);
-      store(key, JSON.stringify(read));
-      count();
-    };
-    document.addEventListener('toggle', function (event) {
-      var story = event.target.parentNode;
-      if (!story || !story.classList || !story.classList.contains('s')) return;
-      if (!event.target.open) return mark(story);
-      if (last && last !== story) mark(last);
-      last = story;
-    }, true);
+  // Read marks, kept per day: a story counts as read once it has been opened
+  // and closed again, or another one opened.
+  function readKey(day) { return 'read:' + day.getAttribute('data-date'); }
+  function readList(day) {
+    var list = [];
+    try { list = JSON.parse(localStorage.getItem(readKey(day))) || []; } catch (e) {}
+    return Array.isArray(list) ? list : [];
   }
+  function countRead(day) {
+    var box = day.querySelector('[data-read]');
+    if (!box) return;
+    var n = day.querySelectorAll('.s.read').length;
+    var spans = box.querySelectorAll('span');
+    box.classList.toggle('on', n > 0);
+    if (spans.length < 2) return;
+    spans[0].textContent = n + ' read';
+    spans[1].textContent = '已读 ' + n;
+  }
+  function restoreRead(day) {
+    readList(day).forEach(function (id) {
+      var story = document.getElementById(id);
+      if (story && day.contains(story)) story.classList.add('read');
+    });
+    countRead(day);
+  }
+  [].forEach.call(document.querySelectorAll('.day[data-date]'), restoreRead);
+  var last = null;
+  function mark(story) {
+    var day = story && story.closest('.day[data-date]');
+    if (!day || story.classList.contains('read')) return;
+    story.classList.add('read');
+    var list = readList(day);
+    list.push(story.id);
+    store(readKey(day), JSON.stringify(list));
+    countRead(day);
+  }
+  // "toggle" does not bubble, so listen on the way down.
+  document.addEventListener('toggle', function (event) {
+    var story = event.target.parentNode;
+    if (!story || !story.classList || !story.classList.contains('s')) return;
+    if (!event.target.open) return mark(story);
+    if (last && last !== story) mark(last);
+    last = story;
+  }, true);
+
+  // The feed: "Load previous day" appends the day before, taken from that
+  // day's own page. One request at a time, and a day already shown is never
+  // added twice. After two failures in a row the control is followed as a
+  // plain link, so a lapsed sign-in goes through the login page.
+  var feed = document.querySelector('.feed');
+  var status = document.getElementById('feed-status');
+  var busy = false;
+  var failures = 0;
+  function zh() { return root.getAttribute('data-lang') === 'zh'; }
+  function visible(el) {
+    if (!el) return '';
+    var part = el.querySelector(zh() ? '.zh' : '.en');
+    return (part || el).textContent;
+  }
+  function say(text) {
+    if (status) status.textContent = text;
+  }
+  function loadDay(link) {
+    var date = link.getAttribute('data-next');
+    var nav = link.closest('.older');
+    if (busy || !date || !nav) return;
+    busy = true;
+    var label = visible(link.querySelector('small'));
+    link.setAttribute('data-state', 'busy');
+    link.setAttribute('aria-disabled', 'true');
+    nav.setAttribute('aria-busy', 'true');
+    say((zh() ? '正在加载：' : 'Loading ') + label);
+    fetch('/editions/' + date + '/', { credentials: 'same-origin', headers: { Accept: 'text/html' } })
+      .then(function (response) {
+        if (!response.ok) throw new Error('http ' + response.status);
+        return response.text();
+      })
+      .then(function (html) {
+        var page = new DOMParser().parseFromString(html, 'text/html');
+        var day = page.querySelector('.day[data-date="' + date + '"]');
+        if (!day) throw new Error('not a day page');
+        var after = page.querySelector('.older');
+        var shownDay = document.getElementById(day.id);
+        if (!shownDay) {
+          shownDay = document.importNode(day, true);
+          shownDay.classList.add('fresh');
+          feed.insertBefore(shownDay, nav);
+          restoreRead(shownDay);
+          document.dispatchEvent(new CustomEvent('cicada:day', { detail: shownDay }));
+        }
+        if (after) nav.replaceWith(document.importNode(after, true));
+        else nav.remove();
+        busy = false;
+        failures = 0;
+        var heading = shownDay.querySelector('h2');
+        if (heading) heading.focus({ preventScroll: true });
+        say((zh() ? '已加载：' : 'Loaded ') + label);
+      })
+      .catch(function () {
+        busy = false;
+        failures++;
+        link.setAttribute('data-state', 'fail');
+        link.removeAttribute('aria-disabled');
+        nav.removeAttribute('aria-busy');
+        say((zh() ? '没能加载：' : 'Could not load ') + label);
+      });
+  }
+  document.addEventListener('click', function (event) {
+    var link = event.target.closest ? event.target.closest('.load') : null;
+    if (!link || !feed || !window.DOMParser || !window.fetch) return;
+    // A new tab, or a third try after two failures, follows the link itself.
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button > 0 || failures >= 2) return;
+    event.preventDefault();
+    loadDay(link);
+  });
+
+  // The day bar: once the reader is past a day's heading, the bar under the
+  // masthead names that day. Its "back up" link scrolls to the newer day when
+  // that day is already on the page.
+  var below = window.IntersectionObserver
+    ? new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          var top = entry.rootBounds ? entry.rootBounds.top : 0;
+          var past = !entry.isIntersecting && entry.boundingClientRect.top < top;
+          entry.target.closest('.day').classList.toggle('past', past);
+        });
+      }, { rootMargin: '-110px 0px 0px 0px' })
+    : null;
+  function watchDays(scope) {
+    if (!below) return;
+    scope.querySelectorAll('.day .dhead').forEach(function (head) { below.observe(head); });
+  }
+  watchDays(document);
+  document.addEventListener('cicada:day', function (event) { watchDays(event.detail); });
+  document.addEventListener('click', function (event) {
+    var up = event.target.closest ? event.target.closest('.up') : null;
+    if (!up || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    var newer = document.getElementById('d-' + up.getAttribute('data-up'));
+    if (!newer) return;
+    event.preventDefault();
+    var still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    newer.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' });
+    var heading = newer.querySelector('h2');
+    if (heading) heading.focus({ preventScroll: true });
+  });
 
   function openLinked() {
     var target = location.hash.length > 1 && document.getElementById(location.hash.slice(1));

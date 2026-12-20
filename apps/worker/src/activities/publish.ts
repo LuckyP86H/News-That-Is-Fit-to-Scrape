@@ -16,6 +16,7 @@ import {
   type PublishedIndexEntry,
   parseEditionDate,
   readerStories,
+  renderPublishedArchiveHtml,
   renderPublishedEditionHtml,
   renderPublishedEditionJson,
   renderPublishedIndexHtml,
@@ -210,8 +211,8 @@ export function publishActivities(deps: Pick<ActivityDeps, 'db' | 'exportUploade
           missingSources: row.missingSources,
           episodes,
           previousDate: published[index - 1]?.date,
+          previousStoryCount: published[index - 1]?.storyCount,
           nextDate: published[index + 1]?.date,
-          days: published.slice(Math.max(0, index - 2), index + 2).map((e) => e.date),
         };
         const episodeFiles = PODCAST_LANGUAGES.flatMap((language) => {
           const meta = episodes[language];
@@ -249,7 +250,12 @@ export function publishActivities(deps: Pick<ActivityDeps, 'db' | 'exportUploade
       }));
       const newest = published.at(-1);
       const latest = newest
-        ? { ...newest, episodes: getReadyEpisodes(db, newest.date), days: published.slice(-4).map((e) => e.date) }
+        ? {
+            ...newest,
+            episodes: getReadyEpisodes(db, newest.date),
+            previousDate: published.at(-2)?.date,
+            previousStoryCount: published.at(-2)?.storyCount,
+          }
         : undefined;
 
       const objects: SiteFile[] = [
@@ -258,11 +264,16 @@ export function publishActivities(deps: Pick<ActivityDeps, 'db' | 'exportUploade
         ...siteStaticFiles(),
         ...Object.values(SITE_ASSETS),
         ...editionObjects(position),
-        // The neighbours, so their previous / next links reach this edition.
+        // The neighbours: the one before links up to this edition ("Newer",
+        // and no longer "Latest"), the one after loads it next in the feed.
         ...editionObjects(position - 1),
         ...editionObjects(position + 1),
-        // Two on: its row of days reaches back to this one.
-        ...editionObjects(position + 2),
+        // Before the index, which links to it from the masthead.
+        {
+          key: 'archive.html',
+          body: renderPublishedArchiveHtml(indexEntries),
+          contentType: 'text/html; charset=utf-8',
+        },
         {
           key: READING_FEED_KEY,
           body: renderReadingFeed(published),

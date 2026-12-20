@@ -24,13 +24,23 @@ const paper = {
   ...light,
   ...Object.fromEntries([...paperBlock.matchAll(/--([\w-]+):(#\w+)/g)].map((m) => [m[1], m[2] as string])),
 };
+/** The listen card and mini player: their own palette, the same in light and dark, warmer in reading. */
+function deckOf(block: string) {
+  const token = (name: string) => new RegExp(`--deck-${name}:(#\\w+)`).exec(block)?.[1] ?? '';
+  const gradient = /--deck:linear-gradient\(([^;]*)\);/.exec(block)?.[1] ?? '';
+  return {
+    ink: token('ink'),
+    muted: token('muted'),
+    surfaces: [token('solid'), ...[...gradient.matchAll(/#\w{6}/g)].map((m) => m[0])],
+  };
+}
 const topics = [...SITE_CSS_SOURCE.matchAll(/\[data-c=\w+\]\{--cat:light-dark\((#\w+),(#\w+)\)\}/g)];
 
 describe.each([
-  ['light', light, 1],
-  ['reading', paper, 1],
-  ['dark', dark, 2],
-] as const)('%s theme contrast', (_name, theme, side) => {
+  ['light', light, 1, deckOf(SITE_CSS_SOURCE)],
+  ['reading', paper, 1, deckOf(paperBlock)],
+  ['dark', dark, 2, deckOf(SITE_CSS_SOURCE)],
+] as const)('%s theme contrast', (_name, theme, side, deck) => {
   const colour = (token: string): string => {
     const value = theme[token];
     if (!value) throw new Error(`No colour --${token}`);
@@ -40,7 +50,8 @@ describe.each([
     expect(ratio(text, surface), `${label}: ${text} on ${surface}`).toBeGreaterThanOrEqual(4.5);
 
   test('text, links and warnings on every surface', () => {
-    for (const surface of ['bg', 'surface']) {
+    // raised: cards and the selected tab; sunk: count badges, chips, inactive tabs.
+    for (const surface of ['bg', 'surface', 'raised', 'sunk']) {
       for (const text of ['ink', 'text', 'muted', 'accent', 'warn']) {
         check(colour(text), colour(surface), `${text}/${surface}`);
       }
@@ -51,6 +62,16 @@ describe.each([
 
   test('topic names', () => {
     expect(topics.length).toBe(7);
-    for (const topic of topics) check(topic[side] as string, colour('bg'), 'topic/bg');
+    for (const topic of topics) {
+      for (const surface of ['bg', 'raised']) check(topic[side] as string, colour(surface), `topic/${surface}`);
+    }
+  });
+
+  test('the listen card and mini player, on every stop of their background', () => {
+    expect(deck.surfaces.length).toBe(4);
+    for (const surface of deck.surfaces) {
+      check(deck.ink, surface, 'deck-ink');
+      check(deck.muted, surface, 'deck-muted');
+    }
   });
 });
