@@ -241,6 +241,31 @@ export function effectiveExcerptChars(text: string): number {
   return Math.round(trimmed.length + han * 1.5);
 }
 
+/**
+ * The distinct excerpts of a group, in order. Two feeds carrying the same wire
+ * teaser give the writer one piece of text, not two: counting it twice would
+ * let an 80-character stub pass the 150-character minimum body gate (and skip
+ * the strict thin-source brief) purely by being syndicated.
+ */
+export function uniqueExcerpts(excerpts: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const excerpt of excerpts) {
+    const trimmed = excerpt.trim();
+    if (!trimmed) continue;
+    const key = trimmed.replace(/\s+/g, ' ').toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(trimmed);
+  }
+  return unique;
+}
+
+/** Effective characters of a group's distinct excerpts combined (see `uniqueExcerpts`). */
+export function combinedExcerptChars(excerpts: readonly string[]): number {
+  return effectiveExcerptChars(uniqueExcerpts(excerpts).join('\n'));
+}
+
 export type GroupSufficiency = { ok: true } | { ok: false; reason: 'empty-or-too-short' | 'off-topic-teaser' };
 
 const TRUNCATED_EXCERPT_END = /(?:\[\u2026\]|\[\.\.\.\]|…|\.\.\.)\s*$/u;
@@ -260,10 +285,7 @@ export function assessGroupSufficiency(
     thinChars = 500,
   }: { minEffectiveChars?: number; thinChars?: number } = {},
 ): GroupSufficiency {
-  const combinedExcerpt = articles
-    .map((a) => a.excerpt.trim())
-    .filter(Boolean)
-    .join('\n');
+  const combinedExcerpt = uniqueExcerpts(articles.map((a) => a.excerpt)).join('\n');
   if (effectiveExcerptChars(combinedExcerpt) < minEffectiveChars) {
     return { ok: false, reason: 'empty-or-too-short' };
   }

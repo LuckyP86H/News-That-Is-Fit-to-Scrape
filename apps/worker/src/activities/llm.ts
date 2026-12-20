@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import {
   type AiRelevanceVerdict,
+  combinedExcerptChars,
   type DroppedVocabulary,
-  effectiveExcerptChars,
   isSameCard,
   MAX_VOCABULARY_CARDS,
   MIN_EFFECTIVE_EXCERPT_CHARS,
@@ -49,7 +49,7 @@ const isTitleOnly = (articles: ArticleExcerpt[]): boolean => articles.every((a) 
  * page fetch failed, a one-sentence feed description. Such stories get the title-only treatment.
  */
 const isThinSource = (articles: ArticleExcerpt[]): boolean =>
-  effectiveExcerptChars(articles.map((a) => a.excerpt).join('\n')) < MIN_EFFECTIVE_EXCERPT_CHARS;
+  combinedExcerptChars(articles.map((a) => a.excerpt)) < MIN_EFFECTIVE_EXCERPT_CHARS;
 
 /**
  * A title supports a one-line restatement and nothing else. The prompt says so;

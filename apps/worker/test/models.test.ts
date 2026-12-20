@@ -341,6 +341,12 @@ describe('tier selection (proposal 2.3)', () => {
     expect(roleSpecs(models, { NEWSROOM_HOSTED_ROLES: 'writers' }, warn)).toEqual(models);
     expect(roleSpecs(models, { NEWSROOM_HOSTED_ROLES: 'writers', NEWSROOM_LOCAL_ONLY: '1' }, warn)).toBeUndefined();
     expect(warnings).toHaveLength(3);
+    // "none" combined with anything else is contradictory: reported, and none wins,
+    // so a half-edited value never turns hosted calls on.
+    expect(roleSpecs(models, { NEWSROOM_HOSTED_ROLES: 'none,writer' }, warn)).toBeUndefined();
+    expect(roleSpecs(models, { NEWSROOM_HOSTED_ROLES: 'all,none' }, warn)).toBeUndefined();
+    expect(warnings).toHaveLength(5);
+    expect(warnings[3]).toContain('"none" cannot be combined with writer');
   });
 
   test('a missing key that leaves the checker on the writer\u2019s own model is reported at startup', () => {

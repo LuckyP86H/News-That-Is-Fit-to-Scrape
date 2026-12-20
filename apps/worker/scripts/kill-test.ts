@@ -3,7 +3,7 @@
 // activity log that finished work was not redone, the edition was published exactly once, and
 // the published edition is complete (storyCount == summaries == published story count).
 //
-// Needs a Temporal dev server on localhost:7233 (in-memory is fine):
+// Needs a Temporal dev server on localhost:7233 (in-memory is fine; TEMPORAL_ADDRESS overrides the address, e.g. to run beside another checkout's server):
 //   temporal server start-dev
 // Then:  pnpm kill-test
 import { type ChildProcess, spawn } from 'node:child_process';
@@ -31,8 +31,9 @@ const dataDir = join(dir, 'data');
 const logFile = join(dir, 'activities.log');
 console.log(`kill test scratch dir: ${dir}`);
 
-const connection = await Connection.connect({ address: 'localhost:7233' }).catch(() => null);
-if (!connection) fail('no Temporal server on localhost:7233 — start one with: temporal server start-dev');
+const address = process.env.TEMPORAL_ADDRESS ?? 'localhost:7233';
+const connection = await Connection.connect({ address }).catch(() => null);
+if (!connection) fail(`no Temporal server on ${address} — start one with: temporal server start-dev`);
 const client = new Client({ connection });
 
 function startWorker(label: string): ChildProcess {

@@ -21,7 +21,9 @@ const ALL_ROLES: readonly ModelRole[] = ['writer', 'checker', 'vocabulary', 'scr
  * selects which roles may use their configured hosted chains, overriding
  * NEWSROOM_LOCAL_ONLY. An unknown name is reported through `warn` and ignored; a
  * value with no known name is reported and then ignored as a whole, so a typo
- * never silently moves every role to the local model. Otherwise
+ * never silently moves every role to the local model. `none` combined with
+ * anything else is contradictory: it is reported and `none` wins, so a
+ * half-edited value can never turn hosted calls on. Otherwise
  * NEWSROOM_LOCAL_ONLY=1 keeps every language model call on this machine, and
  * adding NEWSROOM_HOSTED_PODCAST=1 enables hosted podcast scripts.
  */
@@ -35,8 +37,16 @@ export function roleSpecs(
     .map((r) => r.trim().toLowerCase())
     .filter(Boolean);
   if (tokens.length > 0) {
+    if (tokens.includes('none')) {
+      if (tokens.length > 1) {
+        warn(
+          `NEWSROOM_HOSTED_ROLES: "none" cannot be combined with ${tokens.filter((t) => t !== 'none').join(', ')}; ` +
+            'keeping every role on the local model',
+        );
+      }
+      return undefined;
+    }
     if (tokens.includes('all')) return models;
-    if (tokens.includes('none')) return undefined;
     const picked: Partial<Record<ModelRole, string[]>> = {};
     const unknown: string[] = [];
     for (const token of tokens) {

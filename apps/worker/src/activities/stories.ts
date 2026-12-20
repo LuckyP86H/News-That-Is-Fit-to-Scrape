@@ -2,7 +2,7 @@ import {
   type ArticleGroup,
   assessGroupSufficiency,
   type CandidateSkipReason,
-  effectiveExcerptChars,
+  combinedExcerptChars,
   groupArticles,
   rankGroups,
   type SkippedCandidate,
@@ -259,7 +259,7 @@ export function storyActivities(deps: ActivityDeps) {
         // Off-topic RSS anecdote hooks (e.g. a 1910s shop anecdote on an AI headline) never publish.
         else if (check.reason === 'off-topic-teaser') skipped.push(skippedEntry(group, 'off-topic-teaser'));
         // No text at all after the page fetch: a title-only story has nothing to ground it.
-        else if (effectiveExcerptChars(articles.map((a) => a.excerpt).join('\n')) === 0) {
+        else if (combinedExcerptChars(articles.map((a) => a.excerpt)) === 0) {
           skipped.push(skippedEntry(group, 'empty'));
         } else tierThin.push(group);
       }

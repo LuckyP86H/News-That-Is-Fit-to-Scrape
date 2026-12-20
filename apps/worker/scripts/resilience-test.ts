@@ -11,7 +11,7 @@
 //      fail retryably; the schedule action's own retry policy then re-runs it and publishes
 //      a complete edition once the outage clears. Nothing degraded is ever published.
 //
-// Needs a Temporal dev server on localhost:7233 (in-memory is fine):
+// Needs a Temporal dev server on localhost:7233 (in-memory is fine; TEMPORAL_ADDRESS overrides the address, e.g. to run beside another checkout's server):
 //   temporal server start-dev
 // Then:  pnpm resilience-test
 import { type ChildProcess, spawn } from 'node:child_process';
@@ -37,8 +37,9 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-const connection = await Connection.connect({ address: 'localhost:7233' }).catch(() => null);
-if (!connection) fail('no Temporal server on localhost:7233 — start one with: temporal server start-dev');
+const address = process.env.TEMPORAL_ADDRESS ?? 'localhost:7233';
+const connection = await Connection.connect({ address }).catch(() => null);
+if (!connection) fail(`no Temporal server on ${address} — start one with: temporal server start-dev`);
 const client = new Client({ connection });
 
 interface Scratch {
@@ -135,6 +136,8 @@ function assertCompleteEdition(s: Scratch, result: { stage: string; storiesDone:
     if (ran(s, step).length > 0) fail(`${step} ran while the lid was closed`);
   }
   const waiting = await handle.query(progressQuery);
+  if (waiting.stage !== 'waiting-for-wake' || !waiting.wakeWait)
+    fail(`expected the run to report waiting-for-wake with a wakeWait record, got stage '${waiting.stage}'`);
   console.log(`✓ [A] waiting at the wake gate (stage '${waiting.stage}'); nothing fetched or summarized`);
 
   // The wait is a durable timer: a worker crash during it loses nothing.
@@ -193,6 +196,7 @@ function assertCompleteEdition(s: Scratch, result: { stage: string; storiesDone:
   if (editionRows.length > 0) fail(`rollback left ${editionRows.length} edition row(s) (${editionRows[0]?.status})`);
   if (storyRows.length > 0) fail(`rollback left ${storyRows.length} stories`);
   if (claimed.length > 0) fail(`rollback left ${claimed.length} articles claimed`);
+  if (keptSpend.length === 0) fail('rollback lost the failed model calls: no llm_calls rows kept for spend');
   if (ran(s, 'publishEdition').length > 0 || ran(s, 'exportEdition').length > 0)
     fail('the degraded attempt published or exported');
   if (existsSync(join(s.dataDir, 'published', `${EDITION_DATE}.md`))) fail('a degraded edition file was published');

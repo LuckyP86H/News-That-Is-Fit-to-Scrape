@@ -217,6 +217,27 @@ describe('assessGroupSufficiency', () => {
       ]),
     ).toEqual({ ok: true });
   });
+
+  test('the same wire teaser in two feeds is one piece of text, not two (syndication cannot pass the body gate)', () => {
+    const teaser = 'Northwind released its new reasoning model for research teams on Tuesday morning.';
+    expect(teaser.length).toBeLessThan(150);
+    expect(
+      assessGroupSufficiency([
+        { title: 'Northwind releases a reasoning model', excerpt: teaser },
+        { title: 'Northwind releases a reasoning model', excerpt: `  ${teaser.toUpperCase()} ` },
+      ]),
+    ).toEqual({ ok: false, reason: 'empty-or-too-short' });
+    // Two different short excerpts still combine.
+    expect(
+      assessGroupSufficiency([
+        { title: 'Northwind releases a reasoning model', excerpt: teaser },
+        {
+          title: 'Northwind releases a reasoning model',
+          excerpt: 'The model answers multi-step questions and cites the papers it used for each claim it makes.',
+        },
+      ]),
+    ).toEqual({ ok: true });
+  });
 });
 
 describe('assessGroupSufficiency on Chinese sources (qbitai)', () => {

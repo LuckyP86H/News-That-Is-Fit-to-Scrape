@@ -9,7 +9,8 @@ import { PODCAST_LANGUAGES, type PodcastLanguage, parseEditionDate } from '@news
 import { openDb, schema } from '@newsroom/core/db';
 import { Client, Connection, WorkflowIdReusePolicy } from '@temporalio/client';
 import { loadClientConnectConfig } from '@temporalio/envconfig';
-import { loadSecrets } from './config.ts';
+import { roleSpecs } from './activities/deps.ts';
+import { loadNewsroomConfig, loadSecrets } from './config.ts';
 import { type MissingEpisode, missingEpisodes, runBackfill, speechEstimateUsd } from './podcast/backfill.ts';
 import { loadPodcastConfig } from './podcast/config.ts';
 import { TASK_QUEUE } from './queues.ts';
@@ -83,12 +84,15 @@ console.log(
   `Speech at list price: about $${estimate.toFixed(2)} (a free-tier key is not charged; scripts not included).`,
 );
 // Read only to say which models the worker is set to use; the worker loads its own.
+// The same roleSpecs the worker uses, so NEWSROOM_HOSTED_ROLES tiers (e.g.
+// checker-only, or none) are reported as they will actually run.
 loadSecrets();
-const localScripts = process.env.NEWSROOM_LOCAL_ONLY === '1' && process.env.NEWSROOM_HOSTED_PODCAST !== '1';
+const specs = roleSpecs(loadNewsroomConfig().models, process.env);
+// Without a scriptChecker chain the script check uses the checker role (podcast/script.ts).
+const scriptLine = (hosted: string[] | undefined, label: string) =>
+  hosted ? `${label}: the hosted models in config/newsroom.json, where a key is set` : `${label}: the LOCAL model`;
 console.log(
-  localScripts
-    ? 'Scripts: the LOCAL model (set NEWSROOM_HOSTED_PODCAST=1 for the hosted one). Speech still uses its provider.'
-    : 'Scripts: the hosted models in config/newsroom.json, where a key is set.',
+  `${scriptLine(specs?.script, 'Scripts')}; ${scriptLine(specs?.scriptChecker ?? specs?.checker, 'script check')}. Speech still uses its provider.`,
 );
 if (!make) {
   console.log('Dry run: nothing was started. Add --make to make them.');
