@@ -457,6 +457,9 @@ export function llmActivities(deps: ActivityDeps) {
           .run();
         return { articleId, verdict, isAi };
       } catch (err) {
+        // Cancellation stays a cancellation (as in generateStructured): the
+        // streamed abort error must not replace it with a plain failure.
+        if (ctx.cancellationSignal.aborted) throw err;
         throw streamFailure(err, streamed);
       } finally {
         clearInterval(beat);

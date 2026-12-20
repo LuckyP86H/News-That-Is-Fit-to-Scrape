@@ -34,7 +34,8 @@ export function usd(amount: number): string {
   return `$${amount.toFixed(2)}`;
 }
 
-function clippedRetry(retry: EditionRetry, max: number): EditionRetry {
+/** The retry facts with the last failure's message cut to one line of `max` characters. */
+export function clippedRetry(retry: EditionRetry, max: number): EditionRetry {
   return retry.message ? { ...retry, message: clip(retry.message, max) } : retry;
 }
 

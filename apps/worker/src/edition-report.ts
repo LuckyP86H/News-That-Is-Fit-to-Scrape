@@ -13,6 +13,7 @@ import { Client, Connection } from '@temporalio/client';
 import { loadClientConnectConfig } from '@temporalio/envconfig';
 import { type EditionReportData, formatEditionReport } from './edition-report-format.ts';
 import { describeEditionRun, errorMessage } from './edition-runs.ts';
+import { clippedRetry } from './status-format.ts';
 
 /** The edition's time zone — the same rule the console and start-edition.ts use. */
 const EDITION_TIME_ZONE = process.env.NEWSROOM_TIME_ZONE ?? 'America/Toronto';
@@ -63,7 +64,7 @@ try {
     );
   } else if (run.state === 'running' && run.retry) {
     console.log(
-      `Edition ${editionDate} (${run.source} run ${run.workflowId})\nStatus: ${retryText(run.retry, EDITION_TIME_ZONE)}`,
+      `Edition ${editionDate} (${run.source} run ${run.workflowId})\nStatus: ${retryText(clippedRetry(run.retry, 200), EDITION_TIME_ZONE)}`,
     );
   } else if (!data) {
     console.log(

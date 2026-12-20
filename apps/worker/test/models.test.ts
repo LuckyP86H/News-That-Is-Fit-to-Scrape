@@ -435,4 +435,19 @@ describe('a failed stream keeps its real cause (2026-12-20 sandbox: Ollama stopp
     expect(asked).toBe(1);
     expect(deps.db.select().from(schema.llmCalls).all()).toMatchObject([{ purpose: 'hn-filter', ok: false }]);
   });
+
+  test('cancelling the Hacker News check stays a cancellation, not a stream failure', async () => {
+    const env = new MockActivityEnvironment();
+    const deps = testDeps({ model: hanging(() => env.cancel()) });
+    const acts = createActivities(deps);
+    await acts.listSources();
+    const articleId = deps.db
+      .insert(schema.articles)
+      .values({ sourceId: 'hackernews', canonicalUrl: 'https://example.com/cancelled', title: 'NovaModel ships' })
+      .returning({ id: schema.articles.id })
+      .get().id;
+    const err = await env.run(acts.checkHackerNewsArticle, { articleId }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).name).toBe('CancelledFailure');
+  });
 });
