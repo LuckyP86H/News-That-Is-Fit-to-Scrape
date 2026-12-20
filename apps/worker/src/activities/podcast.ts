@@ -326,10 +326,9 @@ export function podcastActivities(deps: ActivityDeps) {
       // back with the exact lines, without spending the paid check or the
       // workflow's one rewrite on it. Turn-scoped problems are patched in place
       // so the rest of the script stays untouched.
-      const plannedDeep = plan.deep.map((d) => d.storyId);
       for (let round = 0; round < MAX_GUARD_REPAIRS; round++) {
         const problems = [
-          ...guardProblems(context, script, plannedDeep),
+          ...guardProblems(context, script, plan),
           ...(feedback ? repeatedRejections(script, feedback) : []),
         ];
         if (problems.length === 0) break;
@@ -368,13 +367,7 @@ export function podcastActivities(deps: ActivityDeps) {
       const settings = config();
       const context = showContext(db, settings, ref.editionDate, ref.language, ref.fromDate);
       const plan = readPlan(ref);
-      const problems = await checkScript(
-        deps,
-        settings,
-        context,
-        EpisodeScript.parse(row.script),
-        plan?.deep.map((d) => d.storyId) ?? [],
-      );
+      const problems = await checkScript(deps, settings, context, EpisodeScript.parse(row.script), plan);
       db.update(schema.episodeScripts)
         .set({ verdict: problems.length === 0 ? 'passed' : 'failed', problems })
         .where(scriptKey(ref))

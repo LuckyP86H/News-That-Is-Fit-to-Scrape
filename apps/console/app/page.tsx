@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import EditionPanel from '@/app/components/edition-panel';
 import EditionStatusBadge from '@/app/components/status-badge';
-import { listEditionRows, todayEditionDate } from '@/lib/editions';
+import { editionTimeZone, listEditionRows, todayEditionDate } from '@/lib/editions';
 import { getProgress } from '@/lib/temporal';
 
 export const dynamic = 'force-dynamic';
@@ -19,7 +19,8 @@ export default async function Home() {
         Reject leaves it unpublished. Nobody deciding within the approval timeout auto-publishes it.
       </p>
       <div className="mt-6">
-        <EditionPanel date={today} initial={initial} />
+        {/* Keyed by date: after midnight the panel remounts for the new date instead of keeping yesterday's state. */}
+        <EditionPanel key={today} date={today} timeZone={editionTimeZone()} initial={initial} />
       </div>
 
       <h2 className="mt-10 text-lg font-semibold">Recent editions</h2>
@@ -28,19 +29,26 @@ export default async function Home() {
       ) : (
         <ul className="mt-3 divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-white dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900">
           {editions.map((e) => (
-            <li key={e.date} className="flex items-center justify-between gap-4 px-5 py-3">
-              <Link href={`/editions/${e.date}`} className="font-medium text-blue-600 hover:underline">
+            // Wraps on a phone: the date, count and status stay on the first line and a
+            // rejection reason drops to its own line (at 375 px the old single row
+            // pushed the status badge off-screen). From `sm` up it is one row again.
+            <li key={e.date} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3">
+              <Link
+                href={`/editions/${e.date}`}
+                className="mr-auto whitespace-nowrap font-medium text-blue-600 hover:underline dark:text-blue-400"
+              >
                 {e.date}
               </Link>
-              <span className="flex items-center gap-3">
-                {e.status === 'rejected' && e.rejectionReason && (
-                  <span className="max-w-56 truncate text-sm text-red-700 dark:text-red-400" title={e.rejectionReason}>
-                    {e.rejectionReason}
-                  </span>
-                )}
-                <span className="text-sm text-zinc-600 dark:text-zinc-400">{e.storyCount} stories</span>
-                <EditionStatusBadge status={e.status} />
-              </span>
+              {e.status === 'rejected' && e.rejectionReason && (
+                <span
+                  className="order-last min-w-0 basis-full truncate text-sm text-red-700 sm:order-none sm:max-w-56 sm:basis-auto dark:text-red-400"
+                  title={e.rejectionReason}
+                >
+                  {e.rejectionReason}
+                </span>
+              )}
+              <span className="whitespace-nowrap text-sm text-zinc-600 dark:text-zinc-400">{e.storyCount} stories</span>
+              <EditionStatusBadge status={e.status} />
             </li>
           ))}
         </ul>

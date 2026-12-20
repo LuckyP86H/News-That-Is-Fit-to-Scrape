@@ -107,13 +107,14 @@ describe('dailyEditionWorkflow', () => {
     // Step 12: the export success branch, end to end — the result
     // records 'exported', and the recording test uploader (never the
     // real bucket) received the static files and assets, the edition's
-    // objects, the reading feed, and the index last.
+    // objects, the archive, the reading feed, and the index last.
     expect(result.exportStatus).toBe('exported');
     const exportPuts = (deps.exportUploader as RecordingExportUploader).puts;
     expect(exportPuts.map((p) => p.key)).toEqual([
       ...[...siteStaticFiles(), ...Object.values(SITE_ASSETS)].map((f) => f.key),
       'editions/2026-11-22/index.html',
       'editions/2026-11-22.json',
+      'archive.html',
       'feeds/reading.xml',
       'index.html',
       'index.json',

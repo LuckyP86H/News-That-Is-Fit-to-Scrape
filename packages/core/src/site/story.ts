@@ -1,12 +1,15 @@
 // One story, in both languages, as a native <details> element (design Section 6).
 // The DOM holds each text once; the stylesheet decides which language is shown,
 // which one sits underneath, and when. Labels that repeat on every story (topic,
-// "headline only", the toggle, "vocabulary") are written by the stylesheet, in
-// the reader's language, to keep a twenty-story page small. Pure.
+// "headline only", the toggle) and the topic's glyph are written by the
+// stylesheet, in the reader's language, to keep a twenty-story page small.
+// A story gives its facts; terms are explained in the podcast, not as a
+// glossary under every story (the vocabulary stays in the edition JSON).
+// Pure.
 import type { RenderedStory } from '../render.ts';
 import { escapeHtml, isSafeLinkUrl } from './html.ts';
 
-/** Where a story sits on the page: one lead, a couple of featured stories, then the dense list. */
+/** Where a story sits in its day: one lead, a couple of featured stories, then the list. */
 export type Rank = 'lead' | 'feat' | 'row';
 
 export const rankOf = (index: number, story: Pick<RenderedStory, 'basis'>): Rank =>
@@ -19,11 +22,14 @@ export const storyAnchor = (story: RenderedStory, index: number): string =>
 
 const text = (value: string | undefined): string => value?.trim() ?? '';
 
-/** The line above a headline: topic, first source (and how many more), and the headline-only mark. */
+/**
+ * The line above a headline: the topic and the first source (and how many more).
+ * A headline-only story is marked by the group it sits in, not on every row.
+ */
 export function storyKicker(story: RenderedStory): string {
   const parts: string[] = [];
   if (story.category) {
-    // The topic's name comes from the stylesheet, by the article's data-c.
+    // The topic's glyph and name come from the stylesheet, by the article's data-c.
     parts.push('<b></b>');
   }
   const first = story.sources[0];
@@ -31,38 +37,36 @@ export function storyKicker(story: RenderedStory): string {
     const more = new Set(story.sources.map((s) => s.name)).size - 1;
     parts.push(`<span>${escapeHtml(first.name)}${more > 0 ? ` +${more}` : ''}</span>`);
   }
-  if (story.basis === 'headline') parts.push('<i></i>');
   return `<span class="k">${parts.join('')}</span>`;
 }
 
+/** A day is a level-2 heading and its groups level 3, so a story's headline is level 4. */
 export function storyHeadline(story: RenderedStory): string {
-  return `<h3><span class="en">${escapeHtml(story.headlineEn)}</span><span class="zh" lang="zh-Hans">${escapeHtml(story.headlineZh)}</span></h3>`;
+  return `<h4><span class="en">${escapeHtml(story.headlineEn)}</span><span class="zh" lang="zh-Hans">${escapeHtml(story.headlineZh)}</span></h4>`;
 }
 
 /**
- * The teaser under a lead or featured headline while the story is closed: the
- * start of the summary, so a reader learns what happened before why it matters.
- * Kept to two lines on a phone so the first screen still shows several headlines.
+ * The teaser under a headline while the story is closed: the start of the
+ * summary, so a reader learns what happened before why it matters. The
+ * stylesheet cuts it to a few lines, and hides it on list rows on a phone so
+ * the first screens stay a scan of headlines.
  */
 export function storyDek(story: RenderedStory): string {
   return `<span class="dek"><span class="en">${escapeHtml(story.summaryEn)}</span><span class="zh" lang="zh-Hans">${escapeHtml(story.summaryZh)}</span></span>`;
+}
+
+/** The lead's "why it matters" line under its teaser, when the summary has one in each language. */
+function leadWhy(story: RenderedStory): string {
+  const en = text(story.whyEn);
+  const zh = text(story.whyZh);
+  if (en === '' || zh === '') return '';
+  return `<span class="wt"><span class="en">${escapeHtml(en)}</span><span class="zh" lang="zh-Hans">${escapeHtml(zh)}</span></span>`;
 }
 
 function storyText(lang: 'en' | 'zh', why: string, summary: string): string {
   const tag = lang === 'en' ? 'en' : 'zh-Hans';
   const whyBlock = why === '' ? '' : `<p class="why">${escapeHtml(why)}</p>`;
   return `<div class="tx ${lang}" lang="${tag}"><p>${escapeHtml(summary)}</p>${whyBlock}</div>`;
-}
-
-function vocabulary(story: RenderedStory): string {
-  if (story.vocabulary.length === 0) return '';
-  const cards = story.vocabulary
-    .map(
-      (v) =>
-        `<dt>${escapeHtml(v.term)} <i lang="zh-Hans">${escapeHtml(v.glossZh)}</i></dt><dd>${escapeHtml(v.definitionEn)}</dd>`,
-    )
-    .join('');
-  return `<details class="v"><summary data-n="${story.vocabulary.length}"></summary><dl lang="en">${cards}</dl></details>`;
 }
 
 function sources(story: RenderedStory): string {
@@ -92,17 +96,18 @@ export function renderStory(story: RenderedStory, index: number, chapters: Story
     ...(chapters.en === undefined ? [] : [`data-en="${chapters.en}"`]),
     ...(chapters.zh === undefined ? [] : [`data-zh="${chapters.zh}"`]),
   ].join(' ');
-  const number = rank === 'row' ? `<span class="n">${index + 1}</span>` : '';
-  const dek = rank === 'row' ? '' : storyDek(story);
+  // A headline-only summary only restates its headline: no teaser for it.
+  const dek = story.basis === 'headline' ? '' : storyDek(story);
+  // The lead also shows why it matters while closed (the stylesheet shows it on wider screens).
+  const why = rank === 'lead' ? leadWhy(story) : '';
   const headlineOnly = story.basis === 'headline' ? '<p class="note"></p>' : '';
   return [
     `<article ${attributes}><details>`,
-    `<summary>${number}${storyKicker(story)}${storyHeadline(story)}${dek}</summary>`,
+    `<summary>${storyKicker(story)}${storyHeadline(story)}${dek}${why}</summary>`,
     `<div class="b">${headlineOnly}`,
     storyText('en', text(story.whyEn), story.summaryEn),
     storyText('zh', text(story.whyZh), story.summaryZh),
     '<label class="alt"><input type="checkbox"><b></b></label>',
-    vocabulary(story),
     sources(story),
     '</div></details></article>',
   ].join('');

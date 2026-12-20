@@ -2,8 +2,10 @@
 // run in code before the model check. Every problem names its turn and says what
 // to do, because the list is the rewrite's feedback. Pure.
 import type { EpisodeScript, PodcastLanguage, ScriptTurn } from './episode.ts';
+import { flowProblems } from './podcast-flow.ts';
 import { describesItsSources, type EpisodeMaterial, type ShowShape, storyDepth } from './podcast-material.ts';
 import { numberMentions, unsupportedNumbers } from './podcast-numbers.ts';
+import type { PlanConnection } from './podcast-plan.ts';
 import { backchannelsIn, scriptMinutes, speechUnits, VOICE_TAGS } from './podcast-text.ts';
 
 export interface GuardContext {
@@ -14,6 +16,12 @@ export interface GuardContext {
   shape: ShowShape;
   /** Story IDs the producer chose to discuss in depth; each needs its own segment. */
   plannedDeep?: readonly number[];
+  /** Connections the plan kept after `checkConnections`; links outside them are flagged. */
+  connections?: readonly Pick<PlanConnection, 'storyIds'>[];
+  /** The show bible's example lines, which a script must not copy. */
+  bibleExamples?: readonly string[];
+  /** Outlet names as the show says them. */
+  outlets?: readonly string[];
 }
 
 interface Banned {
@@ -24,6 +32,17 @@ interface Banned {
 const COMMON_BANNED: readonly Banned[] = [
   { pattern: /\bexcerpts?\b|\bbody text\b|\btitle[- ]only\b|摘录|正文/i, why: 'talks about the source material' },
 ];
+
+/**
+ * A host given a job, a team or a past (the bibles: "they never invent a life").
+ * Matched outside quotation marks, and not after "if": "if my team ran this"
+ * is an opinion. 2026-12-20 audit: "As someone who's run these clusters" and
+ * "我们公司也在试" passed every check.
+ */
+const INVENTED_LIFE: Record<PodcastLanguage, RegExp> = {
+  en: /\bas someone who(?:'s| has| had)? (?:run|built|worked|managed|shipped|been)\b|\bin my experience\b|\bI(?:'ve| have) seen (?:this|that|it) (?:before|a lot|many times|so many times)\b|\b(?<!\bif )(?:my|our) (?:team|company|startup|employer|boss|colleagues?|coworkers?|producer|old job|day job)\b|\bback when I\b|\bI used to (?:work|build|run|manage|ship)\b|\bwhen I (?:worked|was working) (?:at|on)\b/i,
+  zh: /(?<!(?:如果|要是|假如|换成|假设)\s*)(?:我们(?:公司|团队|组里)|我(?:的)?同事|我老板)|以我(?:的)?经验|我见过(?:太多|很多|不少)|作为(?:一个)?(?:工程师|开发者|程序员|产品经理)|我(?:平时|一直|天天)(?:都)?(?:在)?用|我以前(?:在|做)/,
+};
 
 const BANNED: Record<PodcastLanguage, readonly Banned[]> = {
   en: [
@@ -157,15 +176,22 @@ export function allowedNumbers(context: Pick<GuardContext, 'material' | 'shape' 
 const sentences = (text: string, language: PodcastLanguage): number =>
   text.split(/[.!?。！？]+(?:\s|$|(?=\p{Script=Han}))/u).filter((s) => speechUnits(s, language) >= 6).length;
 
-/** The first word (or two Chinese characters) of a turn, to catch repeated openers. */
-function opener(text: string, language: PodcastLanguage): string {
+/**
+ * The first word of a turn, to catch repeated openers. In Mandarin: a
+ * one-character opener set off by punctuation ("对，", "嗯，", "那，"), else the
+ * first two characters. 2026-12-20 audit: taking two characters always made
+ * "对，" invisible, though the bible names it as the opener not to overuse.
+ */
+export function opener(text: string, language: PodcastLanguage): string {
   const clean = text.replace(/<[^<>]*>|\|[^|]*\|/g, ' ').trim();
   if (language === 'en') return /^[A-Za-z']+/.exec(clean)?.[0].toLowerCase() ?? '';
+  const single = /^([对嗯那哦诶好])[，,。！!、…—\s]/u.exec(clean);
+  if (single?.[1]) return single[1];
   return /^\p{Script=Han}{2}/u.exec(clean)?.[0] ?? '';
 }
 
 /** Openers so ordinary that only heavy repetition is a problem. */
-const PLAIN_OPENERS = new Set(['the', 'a', 'and', 'it', 'i', 'this', '我们', '这个', '一个']);
+const PLAIN_OPENERS = new Set(['the', 'a', 'and', 'it', 'i', 'this', '我们', '这个', '一个', '对', '嗯']);
 
 /**
  * Whether spoken text names a vocabulary term. Terms often carry a gloss or an
@@ -205,15 +231,15 @@ export function scriptProblems(script: EpisodeScript, context: GuardContext): st
   // ---- Structure ------------------------------------------------------------
   const kinds = script.segments.map((s) => s.kind);
   if (kinds[0] !== 'open' || kinds.filter((k) => k === 'open').length !== 1) {
-    problems.push('The show must start with exactly one "open" segment.');
+    problems.push('The show must start with exactly one open segment.');
   }
   if (kinds.at(-1) !== 'close' || kinds.filter((k) => k === 'close').length !== 1) {
-    problems.push('The show must end with exactly one "close" segment.');
+    problems.push('The show must end with exactly one close segment.');
   }
   const deepSegments = script.segments.filter((s) => s.kind === 'story');
   for (const segment of deepSegments) {
     if (segment.storyId === undefined || !eligible.has(segment.storyId)) {
-      problems.push(`Story segment "${segment.title}" needs the storyId of one of today's usable stories.`);
+      problems.push(`Story segment '${segment.title}' needs the storyId of one of today's usable stories.`);
     }
   }
   const ids = deepSegments.map((s) => s.storyId);
@@ -223,18 +249,17 @@ export function scriptProblems(script: EpisodeScript, context: GuardContext): st
   }
   const closing = script.segments.find((s) => s.kind === 'close');
   if (closing && !closing.turns.some((t) => t.kind === 'reflect')) {
-    problems.push('The "close" segment needs a "reflect" turn: the one-breath recap and the closing thought.');
+    problems.push('The close segment needs a reflect turn: the one-breath recap and the closing thought.');
   }
   if (flat.at(-1)?.turn.kind !== 'signoff') problems.push('The last turn must be the sign-off.');
 
   const wordTurns = flat.filter(({ segment, turn }) => segment.kind === 'word' || turn.kind === 'word');
-  if (material.words.length === 0 && wordTurns.length > 0) {
-    problems.push('No vocabulary card passed the check today: remove the word of the day entirely.');
-  } else if (wordTurns.length > 0) {
-    const said = wordTurns.map(({ turn }) => turn.text).join(' ');
-    if (!material.words.some((w) => saysTerm(said, w.term))) {
-      problems.push(`The word of the day must be one of: ${material.words.map((w) => w.term).join(', ')}.`);
-    }
+  // The show explains a term inside its story, when a host asks; a separate
+  // word segment turns the episode into a glossary (owner, 2026-12-20).
+  if (wordTurns.length > 0) {
+    problems.push(
+      'Remove the word segment: explain a term inside its own story, when a host asks about it, never as a separate glossary item.',
+    );
   }
 
   // ---- Turn by turn ---------------------------------------------------------
@@ -285,6 +310,12 @@ export function scriptProblems(script: EpisodeScript, context: GuardContext): st
       const hit = pattern.exec(plain);
       if (hit) problems.push(`${at}: "${hit[0].trim()}" is banned (${why}).`);
     }
+    const life = INVENTED_LIFE[language].exec(plain.replace(/"[^"]*"|“[^”]*”|「[^」]*」/g, ' '));
+    if (life) {
+      problems.push(
+        `${at}: "${life[0].trim()}" gives a host a job, team or past; the hosts have no life outside the show. Say it as an opinion or a question.`,
+      );
+    }
 
     for (const tag of turn.text.match(/<[^<>]*>/g) ?? []) {
       if (!(VOICE_TAGS as readonly string[]).includes(tag)) {
@@ -326,26 +357,35 @@ export function scriptProblems(script: EpisodeScript, context: GuardContext): st
       `${backchannels} backchannels in ${flat.length} turns is too many; keep about one every three turns.`,
     );
   }
+  // These two name the turns to change, so the surgical repair can fix them in
+  // place, and put the words in single quotes: a double-quoted "okay" or "this"
+  // would be banned from every later draft by repeatedRejections (2026-12-20).
   if (language === 'en') {
-    const formal = flat.flatMap(({ turn }) => turn.text.replaceAll('\u2019', "'").match(UNCONTRACTED) ?? []);
-    if (formal.length > MAX_UNCONTRACTED) {
-      problems.push(
-        `${formal.length} uncontracted phrases ("${[...new Set(formal.map((f) => f.toLowerCase()))].slice(0, 4).join('", "')}") sound read aloud; contract them (it's, that's, I'm, don't).`,
-      );
+    const formal = flat.map(({ turn }) => turn.text.replaceAll('\u2019', "'").match(UNCONTRACTED) ?? []);
+    if (formal.flat().length > MAX_UNCONTRACTED) {
+      formal.forEach((found, i) => {
+        const turn = flat[i]?.turn;
+        if (found.length === 0 || !turn) return;
+        const phrases = [...new Set(found.map((f) => f.toLowerCase()))].map((f) => `'${f}'`).join(', ');
+        problems.push(`${label(i, turn)}: ${phrases} sounds read aloud; contract it (it's, that's, I'm, don't).`);
+      });
     }
-  }
-  const openers = new Map<string, number>();
-  for (const { turn } of flat) {
-    if (turn.kind === 'greeting' || turn.kind === 'signoff') continue;
-    const first = opener(turn.text, language);
-    if (first) openers.set(first, (openers.get(first) ?? 0) + 1);
   }
   const limit = Math.max(3, Math.ceil(flat.length * 0.13));
-  for (const [first, count] of openers) {
-    if (count > (PLAIN_OPENERS.has(first) ? limit * 2 : limit)) {
-      problems.push(`${count} turns open with "${first}" (limit ${limit}); vary how turns begin.`);
+  const openers = new Map<string, number>();
+  flat.forEach(({ turn }, i) => {
+    if (turn.kind === 'greeting' || turn.kind === 'signoff') return;
+    const first = opener(turn.text, language);
+    if (!first) return;
+    const count = (openers.get(first) ?? 0) + 1;
+    openers.set(first, count);
+    const max = PLAIN_OPENERS.has(first) ? limit * 2 : limit;
+    if (count > max) {
+      problems.push(
+        `${label(i, turn)}: ${count} turns so far open with '${first}' (limit ${max}); start this one another way.`,
+      );
     }
-  }
+  });
   const lengths = flat.map(({ turn }) => speechUnits(turn.text, language));
   if (lengths.length >= 12) {
     const short = lengths.filter((n) => n <= SHORT_TURN_UNITS[language]).length;
@@ -368,6 +408,16 @@ export function scriptProblems(script: EpisodeScript, context: GuardContext): st
       `The show runs about ${minutes.toFixed(1)} minutes (${have} ${language === 'en' ? 'words' : '字'}); aim for ${shape.targetMinutes} minutes (about ${wanted}).`,
     );
   }
+  problems.push(
+    ...flowProblems(script, {
+      language,
+      hosts,
+      material,
+      ...(context.connections ? { connections: context.connections } : {}),
+      ...(context.bibleExamples ? { bibleExamples: context.bibleExamples } : {}),
+      ...(context.outlets ? { outlets: context.outlets } : {}),
+    }),
+  );
   return problems;
 }
 

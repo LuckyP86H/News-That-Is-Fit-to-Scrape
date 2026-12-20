@@ -1,18 +1,28 @@
 'use client';
 
 // Live panel for one date's edition: polls progressQuery (through a server action)
-// every 3 seconds, draws the story progress bar, and sends the approve/reject
-// updates. Validator refusals from the workflow are shown verbatim as errors.
+// 3 seconds after the previous poll finished, draws the story progress bar, and
+// sends the approve/reject updates. Validator refusals from the workflow are
+// shown verbatim as errors. When what it sees can have changed the stored
+// edition row, it re-renders the page so Recent editions follows (row 12 of
+// docs/recurring-errors.md); after midnight in the edition time zone it does
+// the same, and the page remounts it for the new date.
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import { approveAction, getProgressAction, rejectAction, runNowAction } from '@/app/actions';
 import {
   canRunNow,
+  editionDateAt,
   failedRunText,
   formatDroppedStories,
   formatDroppedVocabulary,
   formatPageExcerpts,
   formatWakeWait,
+  noWorkerText,
+  refreshKey,
+  sentence,
+  shouldPoll,
 } from '@/lib/progress';
 import type { ActionOutcome, ProgressState } from '@/lib/temporal';
 
@@ -23,11 +33,22 @@ function stageLabel(state: ProgressState): string {
   if (state.kind === 'finished') return state.result.stage;
   if (state.kind === 'failed') return 'failed';
   if (state.kind === 'retrying') return 'retrying';
+  if (state.kind === 'no-worker') return 'no worker';
   if (state.kind === 'not-running') return state.editionStatus ?? 'not started';
   return 'unreachable';
 }
 
-export default function EditionPanel({ date, initial }: { date: string; initial: ProgressState }) {
+export default function EditionPanel({
+  date,
+  timeZone,
+  initial,
+}: {
+  date: string;
+  /** The edition time zone, from the server's environment (a client component cannot read it). */
+  timeZone: string;
+  initial: ProgressState;
+}) {
+  const router = useRouter();
   const [state, setState] = useState<ProgressState>(initial);
   const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -42,19 +63,61 @@ export default function EditionPanel({ date, initial }: { date: string; initial:
     }
   }, [date]);
 
+  // Recent editions is server-rendered: re-render the page when the state
+  // shows the stored row can have changed (draft written, published,
+  // rejected, rolled back). The panel keeps its own state across the refresh.
+  const lastKey = useRef(refreshKey(initial));
   useEffect(() => {
-    const timer = setInterval(() => {
-      if (
-        stateRef.current.kind === 'running' ||
-        stateRef.current.kind === 'retrying' ||
-        stateRef.current.kind === 'failed' ||
-        stateRef.current.kind === 'not-running' ||
-        stateRef.current.kind === 'unreachable'
-      )
-        void refresh();
-    }, POLL_MS);
-    return () => clearInterval(timer);
-  }, [refresh]);
+    const key = refreshKey(state);
+    if (key === null || key === lastKey.current) return;
+    lastKey.current = key;
+    router.refresh();
+  }, [state, router]);
+
+  // Past midnight in the edition time zone this panel's date is yesterday:
+  // re-render the page once for the new date (page.tsx keys the panel by date,
+  // so it remounts). Once per date, so a server whose clock disagrees cannot loop.
+  const rolledOverFrom = useRef<{ date: string; at: number } | null>(null);
+  const checkRollover = useCallback(() => {
+    if (editionDateAt(new Date(), timeZone) === date) return;
+    // A client clock ahead of the server refreshes before the server's
+    // midnight and would spend a once-ever guard; retry at most every
+    // 5 minutes instead, so skew self-heals without a refresh loop.
+    const last = rolledOverFrom.current;
+    if (last?.date === date && Date.now() - last.at < 5 * 60_000) return;
+    rolledOverFrom.current = { date, at: Date.now() };
+    router.refresh();
+  }, [date, timeZone, router]);
+
+  // One poll in flight at a time: the next one is scheduled only after the
+  // previous one settled. Server actions run one at a time per client, so a
+  // fixed interval whose polls outlast it (5–20 s while Temporal or the worker
+  // is down) queued them without bound ahead of Approve, Reject and refreshes.
+  useEffect(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      try {
+        checkRollover();
+        if (shouldPoll(stateRef.current)) await refresh();
+      } finally {
+        // Reschedule even if the rollover check throws: polling must not die
+        // for the life of the tab over one bad date computation.
+        if (!stopped) timer = setTimeout(tick, POLL_MS);
+      }
+    };
+    timer = setTimeout(tick, POLL_MS);
+    // A Mac waking from sleep shows the tab again: check the date at once.
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') checkRollover();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [refresh, checkRollover]);
 
   const act = async (name: string, action: (d: string) => Promise<ActionOutcome>) => {
     setBusy(name);
@@ -93,7 +156,10 @@ export default function EditionPanel({ date, initial }: { date: string; initial:
             {stage}
           </span>
         </h2>
-        <Link href={`/editions/${date}`} className="text-sm font-medium text-blue-600 hover:underline">
+        <Link
+          href={`/editions/${date}`}
+          className="text-sm font-medium text-blue-600 hover:underline dark:text-blue-400"
+        >
           View edition →
         </Link>
       </div>
@@ -109,9 +175,19 @@ export default function EditionPanel({ date, initial }: { date: string; initial:
         </p>
       )}
       {state.kind === 'retrying' && (
-        <p className="mt-4 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
-          The last attempt failed; Temporal retries the run
-          {state.startsAt ? ` at ${state.startsAt.slice(11, 16)} UTC` : ' after its backoff'}.
+        <p
+          data-testid="retry-line"
+          className="mt-4 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+        >
+          {sentence(state.text)}
+        </p>
+      )}
+      {state.kind === 'no-worker' && (
+        <p
+          data-testid="no-worker"
+          className="mt-4 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+        >
+          {noWorkerText(state.error)}
         </p>
       )}
 
@@ -132,7 +208,7 @@ export default function EditionPanel({ date, initial }: { date: string; initial:
           </div>
           {progress.stage === 'waiting-for-wake' && progress.wakeWait && (
             <p data-testid="wake-wait" className="mt-3 text-sm text-amber-700 dark:text-amber-400">
-              {formatWakeWait(progress.wakeWait)}
+              {formatWakeWait(progress.wakeWait, timeZone)}
             </p>
           )}
           {progress.missingSources.length > 0 && (
@@ -198,7 +274,7 @@ export default function EditionPanel({ date, initial }: { date: string; initial:
               type="button"
               disabled={busy !== null || !awaitingApproval}
               onClick={() => startTransition(() => void act('approve', approveAction))}
-              className="rounded-full bg-green-600 px-5 py-2 text-sm font-medium text-white disabled:opacity-50"
+              className="rounded-full bg-green-700 px-5 py-2 text-sm font-medium text-white disabled:opacity-50"
             >
               {busy === 'approve' ? 'Approving…' : 'Approve'}
             </button>

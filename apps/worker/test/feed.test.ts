@@ -1,0 +1,192 @@
+// The daily feed's "Load previous day" control, run against rendered pages in a
+// small fake browser: what the reader sees on success, on a double tap, on a
+// failed or wrong response, and at the first edition. All data is invented.
+// Gates the feed requirements: one day per tap, never twice, errors recoverable.
+import { type PublishedEditionInput, renderPublishedEditionHtml, SITE_ASSETS } from '@newsroom/core';
+import { DOMParser, parseHTML } from 'linkedom';
+import { describe, expect, test } from 'vitest';
+import { fixtureStories } from '../../../packages/core/test/site-fixture.ts';
+
+const day = (date: string, previousDate?: string, n = 4): PublishedEditionInput => ({
+  date,
+  stories: fixtureStories(n),
+  missingSources: [],
+  previousDate,
+  previousStoryCount: previousDate ? 3 : undefined,
+});
+const PAGES: Record<string, string> = {
+  '/editions/2026-11-27/': renderPublishedEditionHtml(day('2026-11-27', '2026-11-26')),
+  '/editions/2026-11-26/': renderPublishedEditionHtml({
+    ...day('2026-11-26', '2026-11-25', 3),
+    nextDate: '2026-11-27',
+  }),
+  '/editions/2026-11-25/': renderPublishedEditionHtml({ ...day('2026-11-25', undefined, 3), nextDate: '2026-11-26' }),
+};
+
+type Reply = { ok: boolean; status: number; text: () => Promise<string> };
+type Responder = (url: string) => Promise<Reply>;
+const page = (url: string): Promise<Reply> =>
+  Promise.resolve({ ok: true, status: 200, text: async () => PAGES[url] ?? '<p>missing</p>' });
+
+function boot(respond: Responder = page) {
+  const { document, window } = parseHTML(PAGES['/editions/2026-11-27/'] as string);
+  document.documentElement.classList.add('js');
+  document.documentElement.setAttribute('data-lang', 'en');
+  const requests: string[] = [];
+  const focused: string[] = [];
+  const shown: string[] = [];
+  // linkedom has no focus; record which heading the script moves to.
+  (window.HTMLElement.prototype as unknown as { focus: () => void }).focus = function (this: HTMLElement) {
+    focused.push(this.id);
+  };
+  document.addEventListener('cicada:day', (e: Event) => {
+    shown.push(((e as CustomEvent).detail as HTMLElement).getAttribute('data-date') ?? '');
+  });
+  Object.assign(window, { DOMParser, fetch: () => undefined });
+  const store = new Map<string, string>();
+  new Function(
+    'document',
+    'window',
+    'location',
+    'localStorage',
+    'fetch',
+    'DOMParser',
+    'CustomEvent',
+    'matchMedia',
+    'addEventListener',
+    String(SITE_ASSETS.app.body),
+  )(
+    document,
+    window,
+    { hash: '', search: '' },
+    {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    },
+    (url: string) => {
+      requests.push(url);
+      return respond(url);
+    },
+    DOMParser,
+    window.CustomEvent,
+    () => ({ matches: false, addEventListener() {} }),
+    () => {},
+  );
+  const $ = (selector: string) => document.querySelector(selector) as unknown as HTMLElement | null;
+  /** Clicks the control; returns whether the script took over (prevented the link). */
+  const tap = (modifier?: 'metaKey') => {
+    const link = $('.load');
+    if (!link) throw new Error('no load control');
+    const event = new window.Event('click', { bubbles: true, cancelable: true });
+    if (modifier) Object.defineProperty(event, modifier, { value: true });
+    link.dispatchEvent(event as unknown as Event);
+    return event.defaultPrevented;
+  };
+  const days = () => [...document.querySelectorAll('.feed > .day')].map((d) => d.getAttribute('data-date'));
+  const status = () => $('#feed-status')?.textContent ?? '';
+  return { $, tap, days, status, requests, focused, shown };
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe('daily feed: load previous day', () => {
+  test('one tap appends the day before under today, then offers the day before that', async () => {
+    const { $, tap, days, status, requests, focused, shown } = boot();
+    expect(days()).toEqual(['2026-11-27']);
+
+    expect(tap()).toBe(true);
+    expect($('.load')?.getAttribute('data-state')).toBe('busy');
+    expect($('.older')?.getAttribute('aria-busy')).toBe('true');
+    expect(status()).toBe('Loading Thursday, November 26 · 3 stories');
+    await settle();
+
+    expect(requests).toEqual(['/editions/2026-11-26/']);
+    expect(days()).toEqual(['2026-11-27', '2026-11-26']);
+    expect($('.load')?.getAttribute('data-next')).toBe('2026-11-25');
+    expect($('.load')?.getAttribute('data-state')).toBeNull();
+    expect(focused).toEqual(['h-2026-11-26']);
+    expect(shown).toEqual(['2026-11-26']);
+    expect(status()).toBe('Loaded Thursday, November 26 · 3 stories');
+    // The control stays below the newest-loaded day.
+    expect($('.feed > .day:last-of-type + .older')).not.toBeNull();
+  });
+
+  test('a double tap while loading sends one request and adds the day once', async () => {
+    const { tap, days, requests } = boot();
+    tap();
+    tap();
+    tap();
+    await settle();
+    expect(requests).toEqual(['/editions/2026-11-26/']);
+    expect(days()).toEqual(['2026-11-27', '2026-11-26']);
+  });
+
+  test('at the first edition the control gives way to an end note', async () => {
+    const { $, tap, days } = boot();
+    tap();
+    await settle();
+    tap();
+    await settle();
+    expect(days()).toEqual(['2026-11-27', '2026-11-26', '2026-11-25']);
+    expect($('.load')).toBeNull();
+    expect($('.older.end')).not.toBeNull();
+  });
+
+  test('a failed request shows the retry state; the next tap recovers', async () => {
+    let fail = true;
+    const { $, tap, days, status } = boot((url) =>
+      fail ? Promise.resolve({ ok: false, status: 500, text: async () => '' }) : page(url),
+    );
+    tap();
+    await settle();
+    expect($('.load')?.getAttribute('data-state')).toBe('fail');
+    expect($('.load')?.hasAttribute('aria-disabled')).toBe(false);
+    expect($('.older')?.hasAttribute('aria-busy')).toBe(false);
+    expect(status()).toBe('Could not load Thursday, November 26 · 3 stories');
+    expect(days()).toEqual(['2026-11-27']);
+
+    fail = false;
+    expect(tap()).toBe(true);
+    await settle();
+    expect(days()).toEqual(['2026-11-27', '2026-11-26']);
+  });
+
+  test('a page that is not that day (a sign-in page, a network error) fails without adding anything', async () => {
+    const signIn = boot(() => Promise.resolve({ ok: true, status: 200, text: async () => '<h1>Sign in</h1>' }));
+    signIn.tap();
+    await settle();
+    expect(signIn.$('.load')?.getAttribute('data-state')).toBe('fail');
+    expect(signIn.days()).toEqual(['2026-11-27']);
+
+    const offline = boot(() => Promise.reject(new Error('offline')));
+    offline.tap();
+    await settle();
+    expect(offline.$('.load')?.getAttribute('data-state')).toBe('fail');
+  });
+
+  test('after two failures the control is followed as a plain link, so a lapsed sign-in can renew', async () => {
+    const { tap, requests } = boot(() => Promise.resolve({ ok: false, status: 302, text: async () => '' }));
+    expect(tap()).toBe(true);
+    await settle();
+    expect(tap()).toBe(true);
+    await settle();
+    expect(tap()).toBe(false);
+    expect(requests).toHaveLength(2);
+  });
+
+  test('a modified click opens the day in a new tab instead', () => {
+    const { tap, requests } = boot();
+    expect(tap('metaKey')).toBe(false);
+    expect(requests).toEqual([]);
+  });
+
+  test('a day already in the feed is not added twice', async () => {
+    // A stale control that points at a day already shown (say, after a back navigation).
+    const { $, tap, days } = boot((url) => page(url === '/editions/2026-11-26/' ? '/editions/2026-11-27/' : url));
+    $('.load')?.setAttribute('data-next', '2026-11-27');
+    tap();
+    await settle();
+    expect(days()).toEqual(['2026-11-27']);
+  });
+});

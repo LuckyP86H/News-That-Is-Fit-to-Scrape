@@ -18,7 +18,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             <Link href="/" className="font-bold tracking-tight">
               Newsroom Console
             </Link>
-            <span className="text-sm text-zinc-500">{BRAND}</span>
+            <span className="text-sm text-zinc-500 dark:text-zinc-400">{BRAND}</span>
           </div>
         </header>
         {children}

@@ -9,6 +9,7 @@ import {
   siteStaticFiles,
 } from '@newsroom/core';
 import { schema } from '@newsroom/core/db';
+import { eq } from 'drizzle-orm';
 import { parseRssFeed } from 'feedsmith';
 import { describe, expect, test } from 'vitest';
 import { fixtureEpisode, fixtureStories } from '../../../packages/core/test/site-fixture.ts';
@@ -20,7 +21,7 @@ import { NOW, testDeps } from './helpers.ts';
 
 const STATIC_KEYS = [...siteStaticFiles(), ...Object.values(SITE_ASSETS)].map((f) => f.key);
 const editionKeys = (date: string) => [`editions/${date}/index.html`, `editions/${date}.json`];
-const ARCHIVE_KEYS = ['feeds/reading.xml', 'index.html', 'index.json'];
+const ARCHIVE_KEYS = ['archive.html', 'feeds/reading.xml', 'index.html', 'index.json'];
 
 const body = (puts: { key: string; body: string }[], key: string): string => {
   const put = puts.find((p) => p.key === key);
@@ -101,15 +102,17 @@ describe('exportEdition (Step 12)', () => {
       'feeds/reading.xml': 'application/rss+xml; charset=utf-8',
       'index.html': 'text/html; charset=utf-8',
       'index.json': 'application/json',
+      'archive.html': 'text/html; charset=utf-8',
     });
     expect(body(puts, 'pub/static/robots.txt')).toBe('User-agent: *\nDisallow: /\n');
     const page = body(puts, 'editions/2026-11-22/index.html');
     expect(page).toContain('Headline');
     expect(page).toContain('摘要。');
     expect(page).toContain(`href="/${SITE_ASSETS.css.key}"`);
-    expect(page).toContain('Unavailable today: 量子位');
+    expect(page).toContain('Unavailable this day: 量子位');
     expect(JSON.parse(body(puts, 'editions/2026-11-22.json'))).toMatchObject({ date: '2026-11-22', storyCount: 1 });
-    expect(body(puts, 'index.html')).toContain('/editions/2026-11-22/');
+    expect(body(puts, 'index.html')).toContain('data-date="2026-11-22"');
+    expect(body(puts, 'archive.html')).toContain('href="/editions/2026-11-22/"');
     const indexJson = JSON.parse(body(puts, 'index.json')) as { editions: { date: string }[] };
     expect(indexJson.editions.map((e) => e.date)).toEqual(['2026-11-22']);
   });
@@ -121,7 +124,7 @@ describe('exportEdition (Step 12)', () => {
     seedEdition(deps, 'published');
     const before: RecordedPut[] = [];
     await acts.exportEdition({ editionDate: '2026-11-22', uploader: fakeUploader(before) });
-    expect(body(before, 'editions/2026-11-22/index.html')).not.toContain('<aside');
+    expect(body(before, 'editions/2026-11-22/index.html')).not.toContain('class="listen"');
 
     // The podcast workflow stores its episode, then runs the same export again.
     const meta = fixtureEpisode('2026-11-22', 'en', fixtureStories(1));
@@ -142,14 +145,18 @@ describe('exportEdition (Step 12)', () => {
     );
   });
 
-  test('neighbouring editions are re-rendered so previous and next links reach the new one', async () => {
+  test('neighbouring editions are re-rendered so the newer link and the feed load control reach the new one', async () => {
     const deps = testDeps();
     const acts = createActivities(deps);
     await acts.listSources();
     seedEdition(deps, 'published');
-    for (const date of ['2026-11-21', '2026-11-23', '2026-11-25']) {
-      deps.db.insert(schema.editions).values({ date, status: 'published', missingSources: [], storyCount: 0 }).run();
-    }
+    seedEdition(deps, 'published', '2026-11-21');
+    seedEdition(deps, 'published', '2026-11-23');
+    // An empty published row further out is not a neighbour and not listed.
+    deps.db
+      .insert(schema.editions)
+      .values({ date: '2026-11-25', status: 'published', missingSources: [], storyCount: 0 })
+      .run();
     const puts: RecordedPut[] = [];
     await acts.exportEdition({ editionDate: '2026-11-22', uploader: fakeUploader(puts) });
     expect(puts.map((p) => p.key)).toEqual([
@@ -157,14 +164,38 @@ describe('exportEdition (Step 12)', () => {
       ...editionKeys('2026-11-22'),
       ...editionKeys('2026-11-21'),
       ...editionKeys('2026-11-23'),
-      // Two on, because its row of days reaches back to the exported date.
-      ...editionKeys('2026-11-25'),
+      // Only the two neighbours: nothing on a page reaches further than one day.
       ...ARCHIVE_KEYS,
     ]);
-    expect(body(puts, 'editions/2026-11-25/index.html')).toContain('href="/editions/2026-11-22/"');
-    expect(body(puts, 'editions/2026-11-21/index.html')).toContain('rel="next" href="/editions/2026-11-22/"');
-    expect(body(puts, 'editions/2026-11-23/index.html')).toContain('rel="prev" href="/editions/2026-11-22/"');
-    expect(body(puts, 'editions/2026-11-22/index.html')).toContain('rel="next" href="/editions/2026-11-23/"');
+    expect(body(puts, 'editions/2026-11-21/index.html')).toContain('href="/editions/2026-11-22/" rel="next"');
+    expect(body(puts, 'editions/2026-11-23/index.html')).toContain(
+      'class="load" href="/editions/2026-11-22/" data-next="2026-11-22"',
+    );
+    expect(body(puts, 'editions/2026-11-22/index.html')).toContain('href="/editions/2026-11-23/" rel="next"');
+    expect(body(puts, 'editions/2026-11-22/index.html')).toContain('data-next="2026-11-21"');
+  });
+
+  test('an empty published edition between real ones never reaches the feed, archive or front page', async () => {
+    const deps = testDeps();
+    const acts = createActivities(deps);
+    await acts.listSources();
+    seedEdition(deps, 'published', '2026-11-20');
+    // The Dec 15/17/18 shape: published, but nothing for a reader.
+    deps.db
+      .insert(schema.editions)
+      .values({ date: '2026-11-21', status: 'published', missingSources: [], storyCount: 0 })
+      .run();
+    seedEdition(deps, 'published', '2026-11-22');
+    const puts: RecordedPut[] = [];
+    await acts.exportEdition({ editionDate: '2026-11-22', uploader: fakeUploader(puts) });
+    const keys = puts.map((p) => p.key);
+    expect(keys).not.toContain('editions/2026-11-21/index.html');
+    expect(body(puts, 'archive.html')).not.toContain('/editions/2026-11-21/');
+    expect(body(puts, 'index.html')).toContain('data-date="2026-11-22"');
+    // The feed load control jumps the empty day, naming the gap.
+    expect(body(puts, 'editions/2026-11-22/index.html')).toContain('data-next="2026-11-20"');
+    const feed = parseRssFeed(body(puts, 'feeds/reading.xml'));
+    expect(feed.items?.map((i) => i.guid?.value)).toEqual(['ai-news-edition-2026-11-22', 'ai-news-edition-2026-11-20']);
   });
 
   test('the reading feed: one item per published edition, stable GUIDs, placeholder links, no clock', async () => {
@@ -172,9 +203,11 @@ describe('exportEdition (Step 12)', () => {
     const acts = createActivities(deps);
     await acts.listSources();
     seedEdition(deps, 'published');
+    seedEdition(deps, 'published', '2026-11-23');
     deps.db
-      .insert(schema.editions)
-      .values({ date: '2026-11-23', status: 'published', publishedAt: '2026-11-23T11:41:00.000Z' })
+      .update(schema.editions)
+      .set({ publishedAt: '2026-11-23T11:41:00.000Z' })
+      .where(eq(schema.editions.date, '2026-11-23'))
       .run();
     deps.db.insert(schema.editions).values({ date: '2026-11-24', status: 'rejected' }).run();
     const puts: RecordedPut[] = [];

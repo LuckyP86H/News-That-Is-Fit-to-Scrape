@@ -21,7 +21,7 @@ export default async function EditionPage({ params }: { params: Promise<{ date: 
         <h1 className="text-2xl font-bold tracking-tight">Edition {date}</h1>
         <p className="mt-4 text-zinc-600 dark:text-zinc-400">
           No edition stored for this date yet.{' '}
-          <Link href="/" className="text-blue-600 hover:underline">
+          <Link href="/" className="text-blue-600 hover:underline dark:text-blue-400">
             Back to today →
           </Link>
         </p>
@@ -34,7 +34,7 @@ export default async function EditionPage({ params }: { params: Promise<{ date: 
   return (
     <main className="mx-auto w-full max-w-3xl flex-1 px-6 py-10">
       <p className="text-sm">
-        <Link href="/" className="text-blue-600 hover:underline">
+        <Link href="/" className="text-blue-600 hover:underline dark:text-blue-400">
           ← Today
         </Link>
       </p>
@@ -87,12 +87,17 @@ export default async function EditionPage({ params }: { params: Promise<{ date: 
                 </ul>
               </div>
             )}
-            <p className="mt-4 text-sm text-zinc-500">
+            <p className="mt-4 text-sm text-zinc-500 dark:text-zinc-400">
               Sources:{' '}
               {s.sources.map((src, j) => (
                 <span key={src.url}>
                   {j > 0 && ' · '}
-                  <a href={src.url} className="text-blue-600 hover:underline" target="_blank" rel="noreferrer">
+                  <a
+                    href={src.url}
+                    className="text-blue-600 hover:underline dark:text-blue-400"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
                     {src.name}
                   </a>
                 </span>

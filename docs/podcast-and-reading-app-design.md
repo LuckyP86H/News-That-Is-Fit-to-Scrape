@@ -35,7 +35,7 @@ Evidence labels, as in the rest of the plan:
 | Podcasts | Separate English and Mandarin podcasts, under their own tabs, with no combined bilingual episode |
 | Hosts | Two distinct voices per show, one male and one female. Warm, natural, conversational and suited to a podcast; never formal or announcer-like |
 | Quality bar | Natural pauses and intonation. **If that can't be achieved, don't make the podcast.** The prototype's macOS voices are "uncomfortable to listen to" |
-| Content | Make the daily news easier to follow, not read it out like announcements. Hosts may briefly explain complicated topics and add a short observation. Fixed transitions and pauses are welcome. End each episode with a brief, uplifting thought based on that day's news |
+| Content | Make the daily news easier to follow, not read it out like announcements. Hosts may briefly explain complicated topics and add a short observation. Fixed transitions and pauses are welcome. _(Superseded 2026-12-20: fixed transitions and the phrase library are gone. The owner's goals now ask for brief, natural transitions shaped by the week's content, with no item-by-item announcements; see the show bibles.)_ End each episode with a brief, uplifting thought based on that day's news |
 | Budget | About $15 a month is acceptable for a couple of months, then reduce. Cheaper options with comparable quality are preferred |
 | Integration | As generic as possible: switching provider changes the implementation, not the interface |
 | App | The news app is a product you use: read headlines in quiet time and listen on the commute. A web app for you and a few close friends now; maybe iOS later |
@@ -160,6 +160,7 @@ The number of deep stories and the target length are config (`PODCAST_DEEP_STORI
 - Pauses use the provider's markup (`<short pause>` in Gemini). Fixed transitions come from a phrase library of templates, with slots for the date, the story count and the source name. For example:
   - English: "Next up, from {source}…", "Switching gears…", "A quick one…";
   - Mandarin: "接下来看一条来自{source}的消息", "换个话题", "再快速过两条".
+- _Superseded 2026-12-20: there is no transition library. Transitions are a short line of conversation, never the same twice, and announcing each item is a guard finding (`podcast-flow.ts`)._
 - Banned:
   - an announcer register ("Breaking news", "据报道" as an opener);
   - lists read aloud;
@@ -175,7 +176,7 @@ This replaces the phase plan's rule that the script invents nothing. Every turn 
 | `news` | Only facts in that story's stored summary or excerpt | The deterministic guards below, plus a model check against the sources |
 | `explain` | A general definition or background for a term or concept, at most two sentences (the code guard allows three counted sentences). No claims about the specific event: no new numbers, dates, names, quotes or outcomes | Guards, plus a model check that it says nothing new about the event |
 | `observe` | An opinion framed as one ("What I like here is…"), with no new facts | Guards, plus the model check |
-| `react` / `transition` | Reactions, and phrases from the fixed library | The library and the guards |
+| `react` / `transition` | Reactions, and a short connecting line (superseded 2026-12-20: no fixed library; links between stories only through a checked plan connection) | The guards |
 | `reflect` (closing) | A one-breath recap, then whichever the day supports: a thread two stories really share, a sharp open question, or one thing a builder could check. No new facts, no adoption advice, no prediction stated as fact, no motivational line (revised 2026-11-29 at the owner's request; replaces the "uplifting thought") | Guards, plus the model check |
 
 **Rules for every turn:**

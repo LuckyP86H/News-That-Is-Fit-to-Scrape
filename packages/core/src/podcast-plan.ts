@@ -6,6 +6,33 @@ import { type EpisodeScript, type PodcastLanguage, SEGMENT_KINDS, TURN_KINDS } f
 export const CLOSING_STRATEGIES = ['thread', 'question', 'takeaway'] as const;
 export type ClosingStrategy = (typeof CLOSING_STRATEGIES)[number];
 
+/**
+ * How two or more stories relate: they share something, they pull in opposite
+ * directions, or one continues another (a weekly story told on two days).
+ */
+export const CONNECTION_KINDS = ['shared', 'contrast', 'continues'] as const;
+export type ConnectionKind = (typeof CONNECTION_KINDS)[number];
+
+/**
+ * A link between stories the producer claims, with the words from each story's
+ * material that show it. Code keeps it only when every quote is really there
+ * (`checkConnections`), so the writer never builds on an invented relationship.
+ */
+export const PlanConnection = z.object({
+  kind: z.enum(CONNECTION_KINDS),
+  storyIds: z.array(z.number().int()).describe('Two or more story IDs from the plan'),
+  label: z.string().describe('What links them, in a few plain words, e.g. "price cuts"'),
+  evidence: z
+    .array(
+      z.object({
+        storyId: z.number().int(),
+        quote: z.string().describe("A short phrase copied word for word from that story's material"),
+      }),
+    )
+    .describe('At least one quote per listed story'),
+});
+export type PlanConnection = z.infer<typeof PlanConnection>;
+
 export const EpisodePlan = z.object({
   coldOpen: z.string().describe('The one concrete detail the show opens on, and why it hooks a software engineer'),
   deep: z
@@ -26,12 +53,21 @@ export const EpisodePlan = z.object({
   brief: z
     .array(z.object({ storyId: z.number().int(), point: z.string().describe('The one thing worth saying') }))
     .describe('Stories mentioned in a line or two, in running order'),
-  thread: z.string().describe('A thread that really connects two or more of the stories, or empty if none does'),
+  connections: z
+    .array(PlanConnection)
+    .nullish()
+    .describe('Links between stories the reporting itself shows, each with quotes; empty when there are none'),
+  /** Superseded by `connections`; kept so older stored plans still parse. Code empties it. */
+  thread: z.string().nullish().describe('Leave empty; use connections'),
   callbacks: z.string().describe('A later moment that can refer back to something said earlier, or empty'),
   closing: z.object({
     strategy: z.enum(CLOSING_STRATEGIES),
     recap: z.string().describe('The one-breath recap of what mattered today'),
-    idea: z.string().describe('The synthesis, open question or takeaway to end on'),
+    idea: z
+      .string()
+      .describe(
+        'For thread: what a kept connection shows; for question: one tension inside a story or connection; for takeaway: one concrete thing to check',
+      ),
   }),
 });
 export type EpisodePlan = z.infer<typeof EpisodePlan>;
