@@ -7,7 +7,7 @@ import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { HOSTED_MODEL_TIMEOUT_MS } from '@newsroom/core';
 import { type Db, schema } from '@newsroom/core/db';
 import { Context } from '@temporalio/activity';
-import { type LanguageModel, Output, streamText } from 'ai';
+import { type LanguageModel, NoOutputGeneratedError, Output, streamText } from 'ai';
 import { sql } from 'drizzle-orm';
 import { ollama } from 'ollama-ai-provider-v2';
 import type { z } from 'zod';
@@ -119,6 +119,17 @@ export function modelChain(specs: readonly string[], env: NodeJS.ProcessEnv = pr
   return chain;
 }
 
+/**
+ * The error a failed stream really hit. `streamText` hands it to `onError` and
+ * then rejects its result with a bare NoOutputGeneratedError ("No output
+ * generated. Check the stream for errors."), which on 2026-12-20 hid "Cannot
+ * connect to API: connect ECONNREFUSED 127.0.0.1:11434" from the activity
+ * failure, the worker log and the edition's failure message alike.
+ */
+export function streamFailure(thrown: unknown, streamed: unknown): unknown {
+  return streamed !== undefined && NoOutputGeneratedError.isInstance(thrown) ? streamed : thrown;
+}
+
 export interface GeneratedObject<T> {
   object: T;
   modelName: string;
@@ -156,6 +167,7 @@ export async function generateStructured<S extends z.ZodType>(options: {
       throw err;
     }
     const started = Date.now();
+    let streamed: unknown;
     try {
       const signals = [ctx.cancellationSignal];
       if (choice.timeoutMs) signals.push(AbortSignal.timeout(choice.timeoutMs));
@@ -168,7 +180,10 @@ export async function generateStructured<S extends z.ZodType>(options: {
         // A rate limit should move on to the next model, not wait it out here.
         maxRetries: 0,
         ...(temperature === undefined ? {} : { temperature }),
-        onError: () => {}, // the error also rejects `result.output`, which is handled below
+        // The error also rejects `result.output`, but as a bare "No output generated".
+        onError: ({ error }) => {
+          streamed = error;
+        },
       });
       for await (const _partial of result.partialOutputStream) {
         partials++;
@@ -186,7 +201,7 @@ export async function generateStructured<S extends z.ZodType>(options: {
       return { object, modelName: choice.name };
     } catch (err) {
       if (ctx.cancellationSignal.aborted) throw err;
-      lastError = err;
+      lastError = streamFailure(err, streamed);
     } finally {
       clearInterval(beat);
       release?.();

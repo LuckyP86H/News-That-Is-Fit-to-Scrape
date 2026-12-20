@@ -105,8 +105,8 @@ try {
     const day = report.days[0];
     if (!day) throw new Error(`no status for ${date}`);
     const temporalError = connectError ?? report.temporalError;
-    if (temporalError) return { day, temporalError };
-    return { day, schedule: report.schedule ?? null };
+    if (temporalError) return { day, temporalError, timeZone: EDITION_TIME_ZONE };
+    return { day, schedule: report.schedule ?? null, timeZone: EDITION_TIME_ZONE };
   };
   await checkMorning(
     {

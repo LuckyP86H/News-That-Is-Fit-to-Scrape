@@ -9,7 +9,7 @@
 // without an edition, the schedule) through a `RunLookup` the caller passes
 // in. Read-only: nothing here writes, starts or signals anything.
 import { and, asc, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
-import type { DailyEditionResult, EditionProgress, StoryDropReason, WakeWait } from '../contracts.ts';
+import type { DailyEditionResult, EditionProgress, EditionRetry, StoryDropReason, WakeWait } from '../contracts.ts';
 import {
   DAILY_EDITION_SCHEDULE_ID,
   type EditionDate,
@@ -27,8 +27,11 @@ export type RunSource = 'manual' | 'scheduled';
 
 /** What Temporal still knows about the run that owns one date's edition. */
 export type EditionRunFacts =
-  /** `progress` is absent when no worker answered the progress query in time. */
-  | { state: 'running'; workflowId: string; source: RunSource; progress?: EditionProgress }
+  /**
+   * `progress` is absent when no worker answered the progress query in time;
+   * `retry` is set instead when the run is waiting out a workflow retry's backoff.
+   */
+  | { state: 'running'; workflowId: string; source: RunSource; progress?: EditionProgress; retry?: EditionRetry }
   | { state: 'completed'; workflowId: string; source: RunSource; result: DailyEditionResult }
   /** Failed, terminated, timed out or cancelled. `status` is Temporal's name, e.g. 'FAILED'. */
   | { state: 'ended'; workflowId: string; source: RunSource; status: string; message?: string };
@@ -112,10 +115,14 @@ export type EditionOutcome =
   | { kind: 'rejected'; reason: string | null; clustered: number }
   /** Rendered but never published, and no run is going any more. */
   | { kind: 'draft'; clustered: number }
-  /** `progress` is absent when no worker answered: the run cannot move until one polls again. */
+  /**
+   * `progress` is absent when no worker answered: the run cannot move until one polls again.
+   * `retry` is set when the last attempt failed and Temporal starts the next one later.
+   */
   | {
       kind: 'running';
       progress?: { stage: EditionStage; storiesDone: number; storiesTotal: number; wakeWait?: WakeWait };
+      retry?: EditionRetry;
     }
   /**
    * The run ended without publishing. `status` is Temporal's close status; it
@@ -502,18 +509,20 @@ export async function dailyStatus(options: StatusOptions): Promise<StatusReport>
     } else if (row?.status === 'rejected') {
       edition = { kind: 'rejected', reason: row.rejectionReason, clustered: n };
     } else if (run?.state === 'running') {
-      const { progress } = run;
-      edition = progress
-        ? {
-            kind: 'running',
-            progress: {
-              stage: progress.stage,
-              storiesDone: progress.storiesDone,
-              storiesTotal: progress.storiesTotal,
-              ...(progress.wakeWait ? { wakeWait: progress.wakeWait } : {}),
-            },
-          }
-        : { kind: 'running' };
+      const { progress, retry } = run;
+      edition = retry
+        ? { kind: 'running', retry }
+        : progress
+          ? {
+              kind: 'running',
+              progress: {
+                stage: progress.stage,
+                storiesDone: progress.storiesDone,
+                storiesTotal: progress.storiesTotal,
+                ...(progress.wakeWait ? { wakeWait: progress.wakeWait } : {}),
+              },
+            }
+          : { kind: 'running' };
     } else if (run?.state === 'ended') {
       edition = { kind: 'failed', status: run.status, ...(run.message ? { message: run.message } : {}) };
     } else if (row?.status === 'draft') {

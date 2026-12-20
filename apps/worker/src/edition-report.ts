@@ -7,7 +7,7 @@
 // queries, and reads results; it never starts or signals anything.
 // Temporal keeps a finished run only for its namespace retention (24 hours
 // on the local dev server); `pnpm status` covers older days from the database.
-import { type EditionDate, parseEditionDate } from '@newsroom/core';
+import { type EditionDate, parseEditionDate, retryText } from '@newsroom/core';
 import type { EditionRunFacts } from '@newsroom/core/db';
 import { Client, Connection } from '@temporalio/client';
 import { loadClientConnectConfig } from '@temporalio/envconfig';
@@ -60,6 +60,10 @@ try {
   if (!run) {
     console.log(
       `Edition ${editionDate}: no workflow run found (no edition-${editionDate} run and no daily-edition scheduled run for that date).`,
+    );
+  } else if (run.state === 'running' && run.retry) {
+    console.log(
+      `Edition ${editionDate} (${run.source} run ${run.workflowId})\nStatus: ${retryText(run.retry, EDITION_TIME_ZONE)}`,
     );
   } else if (!data) {
     console.log(

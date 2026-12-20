@@ -13,6 +13,8 @@ export interface MorningLook {
   temporalError?: string;
   /** The daily schedule: null when Temporal answered and has none, undefined when unknown. */
   schedule?: ScheduleFacts | null;
+  /** The edition time zone, for clock times in the verdict. */
+  timeZone?: string;
 }
 
 export interface MorningNotification {
