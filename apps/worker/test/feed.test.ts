@@ -4,7 +4,7 @@
 // Gates the feed requirements: one day per tap, never twice, errors recoverable.
 import { type PublishedEditionInput, renderPublishedEditionHtml, SITE_ASSETS } from '@newsroom/core';
 import { DOMParser, parseHTML } from 'linkedom';
-import { describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { fixtureStories } from '../../../packages/core/test/site-fixture.ts';
 
 const day = (date: string, previousDate?: string, n = 4): PublishedEditionInput => ({
@@ -35,6 +35,7 @@ function boot(respond: Responder = page) {
   const requests: string[] = [];
   const focused: string[] = [];
   const shown: string[] = [];
+  const opened: string[] = [];
   // linkedom has no focus; record which heading the script moves to.
   (window.HTMLElement.prototype as unknown as { focus: () => void }).focus = function (this: HTMLElement) {
     focused.push(this.id);
@@ -58,7 +59,7 @@ function boot(respond: Responder = page) {
   )(
     document,
     window,
-    { hash: '', search: '' },
+    { hash: '', search: '', assign: (url: string) => void opened.push(url) },
     {
       getItem: (k: string) => store.get(k) ?? null,
       setItem: (k: string, v: string) => void store.set(k, v),
@@ -85,10 +86,13 @@ function boot(respond: Responder = page) {
   };
   const days = () => [...document.querySelectorAll('.feed > .day')].map((d) => d.getAttribute('data-date'));
   const status = () => $('#feed-status')?.textContent ?? '';
-  return { $, tap, days, status, requests, focused, shown };
+  return { $, tap, days, status, requests, focused, shown, opened };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('daily feed: load previous day', () => {
   test('one tap appends the day before under today, then offers the day before that', async () => {
@@ -152,17 +156,58 @@ describe('daily feed: load previous day', () => {
     expect(days()).toEqual(['2026-11-27', '2026-11-26']);
   });
 
-  test('a page that is not that day (a sign-in page, a network error) fails without adding anything', async () => {
+  test('a page that answers but is not a feed day (a sign-in page) opens as that day instead', async () => {
     const signIn = boot(() => Promise.resolve({ ok: true, status: 200, text: async () => '<h1>Sign in</h1>' }));
     signIn.tap();
     await settle();
-    expect(signIn.$('.load')?.getAttribute('data-state')).toBe('fail');
+    expect(signIn.opened).toEqual(['/editions/2026-11-26/']);
     expect(signIn.days()).toEqual(['2026-11-27']);
+    expect(signIn.status()).toBe('Opening Thursday, November 26 · 3 stories');
+  });
 
+  test('(2026-12-20 rollout) a day exported before the feed existed opens as its own page, not a dead end', async () => {
+    const oldFormat = '<main><h1>Thursday, November 26</h1><article class="s">An older edition page</article></main>';
+    const { tap, days, opened, requests } = boot(() =>
+      Promise.resolve({ ok: true, status: 200, text: async () => oldFormat }),
+    );
+    expect(tap()).toBe(true);
+    await settle();
+    expect(requests).toEqual(['/editions/2026-11-26/']);
+    expect(opened).toEqual(['/editions/2026-11-26/']);
+    expect(days()).toEqual(['2026-11-27']);
+  });
+
+  test('a network error fails without adding anything', async () => {
     const offline = boot(() => Promise.reject(new Error('offline')));
     offline.tap();
     await settle();
     expect(offline.$('.load')?.getAttribute('data-state')).toBe('fail');
+  });
+
+  test('a request that hangs fails after 15 seconds, so the control never stays busy', async () => {
+    vi.useFakeTimers();
+    let answer: ((reply: Reply) => void) | undefined;
+    const { $, tap, days, status, requests } = boot(
+      (url) =>
+        new Promise<Reply>((resolve) => {
+          answer = url === '/editions/2026-11-26/' && !answer ? resolve : undefined;
+          if (!answer) void page(url).then(resolve);
+        }),
+    );
+    tap();
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect($('.load')?.getAttribute('data-state')).toBe('busy');
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect($('.load')?.getAttribute('data-state')).toBe('fail');
+    expect(status()).toBe('Could not load Thursday, November 26 · 3 stories');
+    // The late answer to the first request is ignored; the retry adds the day once.
+    answer?.({ ok: true, status: 200, text: async () => PAGES['/editions/2026-11-26/'] as string });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(days()).toEqual(['2026-11-27']);
+    tap();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(requests).toEqual(['/editions/2026-11-26/', '/editions/2026-11-26/']);
+    expect(days()).toEqual(['2026-11-27', '2026-11-26']);
   });
 
   test('after two failures the control is followed as a plain link, so a lapsed sign-in can renew', async () => {

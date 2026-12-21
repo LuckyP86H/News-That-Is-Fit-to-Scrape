@@ -2,7 +2,7 @@
 // does on clicks and media events, beyond parsing. All data is invented.
 import { renderPublishedEditionHtml, SITE_ASSETS } from '@newsroom/core';
 import { parseHTML } from 'linkedom';
-import { describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { fixtureEpisode, fixtureStories } from '../../../packages/core/test/site-fixture.ts';
 
 const DATE = '2026-11-27';
@@ -24,7 +24,10 @@ interface FakeAudio {
   dispatchEvent(event: unknown): boolean;
 }
 
-function boot({ dialog = true, saved = {} as Record<string, string> } = {}) {
+type Fetch = (url: string) => Promise<{ ok: boolean; json: () => Promise<unknown> }>;
+const episodeFile: Fetch = async () => ({ ok: true, json: async () => episodes.en });
+
+function boot({ dialog = true, saved = {} as Record<string, string>, fetch = episodeFile } = {}) {
   const { document, window } = parseHTML(page);
   const store = new Map(Object.entries(saved));
   document.documentElement.classList.add('js');
@@ -88,7 +91,7 @@ function boot({ dialog = true, saved = {} as Record<string, string> } = {}) {
       setItem: (k: string, v: string) => void store.set(k, v),
       removeItem: (k: string) => void store.delete(k),
     },
-    async () => ({ ok: true, json: async () => episodes.en }),
+    fetch,
     () => {},
     () => ({ matches: true }),
   );
@@ -103,6 +106,9 @@ function boot({ dialog = true, saved = {} as Record<string, string> } = {}) {
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+afterEach(() => {
+  vi.useRealTimers();
+});
 const EN_PLAY = '.lc[data-pod=en] [data-act=toggle]';
 
 describe('web player', () => {
@@ -176,6 +182,23 @@ describe('web player', () => {
     emit(audios[0] as FakeAudio, 'error');
 
     expect(($('#mini .fail') as unknown as { hidden: boolean }).hidden).toBe(false);
+  });
+
+  test('(2026-12-21 deadlines) an episode file that never answers ends in the transcript error and its Retry', async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const { click, $ } = boot({
+      fetch: (url) => (++calls === 1 ? new Promise(() => {}) : episodeFile(url)),
+    });
+    click('.lc[data-pod=en] [data-act=open]');
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect($('#panel [data-ui=list]').textContent).toContain('Loading');
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect($('#panel [data-ui=list]').textContent).toContain('The transcript did not load.');
+    click('#panel [data-act=reload]');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(2);
+    expect($('#panel [data-ui=list]').textContent).toContain(episodes.en.transcript[0]?.text);
   });
 
   test('the transcript panel opens with the lines from the episode file', async () => {

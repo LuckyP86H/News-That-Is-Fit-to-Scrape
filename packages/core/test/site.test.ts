@@ -12,6 +12,8 @@ import {
   siteStaticFiles,
 } from '../src/index.ts';
 import { contentHash, minifyCss } from '../src/site/assets.ts';
+import { PLAYER_JS_SOURCE } from '../src/site/player.ts';
+import { APP_JS_SOURCE, BOOT_JS_SOURCE } from '../src/site/scripts.ts';
 import { fixtureEpisode, fixtureStories } from './site-fixture.ts';
 
 const DATE = '2026-11-27';
@@ -309,6 +311,20 @@ describe('assets and static files', () => {
       expect(file.key).toContain(contentHash(String(file.body)));
     }
     expect(contentHash('a')).not.toBe(contentHash('b'));
+  });
+
+  test('(recurring error 16) every request a page script makes has a deadline', () => {
+    // A request that never answers left the feed control busy and the
+    // transcript on "Loading" for good. Each fetch goes through inTime.
+    for (const [name, source] of [
+      ['boot', BOOT_JS_SOURCE],
+      ['app', APP_JS_SOURCE],
+      ['player', PLAYER_JS_SOURCE],
+    ] as const) {
+      const requests = source.match(/\bfetch\(/g)?.length ?? 0;
+      const bounded = source.match(/\binTime\(\s*fetch\(/g)?.length ?? 0;
+      expect(`${name}: ${bounded} of ${requests}`).toBe(`${name}: ${requests} of ${requests}`);
+    }
   });
 
   test('the scripts parse, and no script or stylesheet reaches another host', () => {

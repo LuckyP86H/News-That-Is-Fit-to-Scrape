@@ -193,12 +193,27 @@ export const PLAYER_JS_SOURCE = `
     else play(episode);
   }
 
+  // Every request has a deadline: one that never answers must end in the
+  // error state (with its Retry), not leave "Loading" up for good.
+  var META_TIMEOUT_MS = 15000;
+  var PROBE_TIMEOUT_MS = 8000;
+  function inTime(promise, ms) {
+    var timer;
+    var late = new Promise(function (resolve, reject) {
+      timer = setTimeout(function () { reject(new Error('timeout')); }, ms);
+    });
+    return Promise.race([promise, late]).then(
+      function (value) { clearTimeout(timer); return value; },
+      function (error) { clearTimeout(timer); throw error; }
+    );
+  }
+
   // Why the audio failed. A media error never says what the server answered,
   // so ask it; Cloudflare Access answers a lapsed sign-in with a redirect.
   function diagnose(episode) {
     var code = episode.audio.error ? episode.audio.error.code : 0;
     episode.reason = '';
-    fetch(episode.audio.src, { method: 'HEAD', redirect: 'manual', cache: 'no-store' })
+    inTime(fetch(episode.audio.src, { method: 'HEAD', redirect: 'manual', cache: 'no-store' }), PROBE_TIMEOUT_MS)
       .then(function (r) {
         if (r.type === 'opaqueredirect' || r.status === 403) return 'signin';
         return r.status === 200 ? 'media ' + code : 'http ' + r.status;
@@ -220,11 +235,13 @@ export const PLAYER_JS_SOURCE = `
   function load(episode) {
     if (episode.metaState === 'loading' || episode.metaState === 'ready') return;
     episode.metaState = 'loading';
-    fetch(episode.card.getAttribute('data-json'))
-      .then(function (response) {
+    inTime(
+      fetch(episode.card.getAttribute('data-json')).then(function (response) {
         if (!response.ok) throw new Error(response.status);
         return response.json();
-      })
+      }),
+      META_TIMEOUT_MS
+    )
       .then(function (meta) {
         if (!meta || !Array.isArray(meta.chapters) || !Array.isArray(meta.transcript)) throw new Error('shape');
         episode.meta = meta;
