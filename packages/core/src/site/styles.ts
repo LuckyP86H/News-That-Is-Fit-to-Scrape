@@ -440,7 +440,6 @@ ${BOTH}{
 /* each language's sentence has its own safety cut: one shared cut would drop the Chinese */
 & .dek{-webkit-line-clamp:none}
 & .dek>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden}
-& .lead .dek>span{-webkit-line-clamp:8}
 & .wt>span{display:block}
 & .wt>.zh{margin-top:3px;font-size:.9em;font-weight:400;color:var(--text)}
 & .tx.zh{font-size:.97em}
@@ -482,6 +481,7 @@ ${topicNames('zh').replace(/^/gm, '& ')}
   .lead summary{padding:28px 30px 30px}
   .lead .b{padding:0 30px 30px}
   .lead .dek{-webkit-line-clamp:8}
+  ${BOTH} .lead .dek>span{-webkit-line-clamp:8}
   .lead .dek .rest{display:inline}
   .feat summary{padding:20px 22px 22px}
   .feat .b{padding:0 22px 22px}

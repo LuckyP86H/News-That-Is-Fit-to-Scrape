@@ -38,7 +38,9 @@ test('every file and function a gate names still exists', () => {
     for (const [, quoted] of gate.matchAll(/`([^`]+)`/g)) {
       const name = (quoted as string).split(/[ (]/)[0] as string;
       if (/\.(ts|tsx|json|cjs|md)$/.test(name)) {
-        if (!names.has(basename(name))) missing.push(`row ${cells[1]}: file ${name}`);
+        // A path must be where the row says; a bare file name may be anywhere.
+        const found = name.includes('/') ? files.some((f) => f === name || f.endsWith(`/${name}`)) : names.has(name);
+        if (!found) missing.push(`row ${cells[1]}: file ${name}`);
       } else if (/^[A-Za-z_]\w{3,}$/.test(name) && !new RegExp(`\\b${name}\\b`).test(source)) {
         missing.push(`row ${cells[1]}: ${name}`);
       }

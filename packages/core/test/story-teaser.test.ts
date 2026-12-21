@@ -148,5 +148,9 @@ describe('(recurring error 18) every story states its fact without a tap, in a w
       (m[1] as string).trim(),
     );
     expect(hidden).toEqual(['details[open]>summary .dek', '.dek .rest']);
+    // On a phone every teaser, the lead's included, has the same safety cut in every mode:
+    // the longer cut is for the lead's whole summary, which only wider screens show.
+    const cuts = [...phone.matchAll(/([^{}\n]*\.dek[^{}\n]*)\{[^}]*-webkit-line-clamp:(\w+)/g)].map((m) => m[2]);
+    expect(new Set(cuts)).toEqual(new Set(['5', 'none']));
   });
 });
