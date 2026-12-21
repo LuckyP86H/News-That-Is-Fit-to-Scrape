@@ -1,11 +1,11 @@
-## What and why
+## Purpose
 
-<!-- What changes, and the problem it solves. Link the issue or incident if there is one. -->
+<!-- Why this change is needed: the problem, incident or request behind it. -->
 
-## How it was checked
+## Summary
 
-<!-- What you ran and what it showed: `pnpm check`, browser checks, a real edition or episode. Say what you could not run. -->
+<!-- What changed, in a few lines. -->
 
-## Risks and follow-ups
+## Tests
 
-<!-- Anything a reviewer should look at closely, anything left undone, and any deploy step (e.g. `pnpm schedule:upsert`, re-export). Write "None" if there are none. -->
+<!-- What you ran and what it showed (e.g. `pnpm check`, a browser check, a real edition). Say what you could not run. -->
