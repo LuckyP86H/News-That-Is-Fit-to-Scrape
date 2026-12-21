@@ -13,23 +13,47 @@ export type ClosingStrategy = (typeof CLOSING_STRATEGIES)[number];
 export const CONNECTION_KINDS = ['shared', 'contrast', 'continues'] as const;
 export type ConnectionKind = (typeof CONNECTION_KINDS)[number];
 
+/** One sentence of a story's material, cited by the number code gave it (`materialSentences`). */
+export const CitedSentence = z.object({
+  storyId: z.number().int(),
+  sentence: z.number().int().describe("The number in brackets before one sentence of that story's material"),
+});
+export type CitedSentence = z.infer<typeof CitedSentence>;
+
 /**
- * A link between stories the producer claims, with the words from each story's
- * material that show it. Code keeps it only when every quote is really there
- * (`checkConnections`), so the writer never builds on an invented relationship.
+ * A link between stories as the producer proposes it, in a step of its own after
+ * the plan: the evidence is a sentence number per story, never free text, so code
+ * checks it by lookup (`checkConnections`) and a link's own prose (its idea) is
+ * dropped with it. Nothing about a link is written anywhere else.
  */
-export const PlanConnection = z.object({
+export const ConnectionProposal = z.object({
   kind: z.enum(CONNECTION_KINDS),
   storyIds: z.array(z.number().int()).describe('Two or more story IDs from the plan'),
   label: z.string().describe('What links them, in a few plain words, e.g. "price cuts"'),
   evidence: z
-    .array(
-      z.object({
-        storyId: z.number().int(),
-        quote: z.string().describe("A short phrase copied word for word from that story's material"),
-      }),
-    )
-    .describe('At least one quote per listed story'),
+    .array(CitedSentence)
+    .describe("For each listed story, the one sentence of that story's own material that shows the link"),
+  idea: z.string().describe('What the link shows a listener and where the comparison stops, in one or two sentences'),
+  close: z.boolean().describe('True for the one connection the show should close on; false for the rest'),
+});
+export type ConnectionProposal = z.infer<typeof ConnectionProposal>;
+
+export const ConnectionProposals = z.object({
+  connections: z.array(ConnectionProposal).describe('At most two; an empty list is a normal answer'),
+});
+export type ConnectionProposals = z.infer<typeof ConnectionProposals>;
+
+/**
+ * A link code has checked: every story's evidence is a sentence of its own
+ * material, with the text filled in by code from the cited number. `sentence`
+ * and `idea` are absent in plans stored before links were proposed separately.
+ */
+export const PlanConnection = z.object({
+  kind: z.enum(CONNECTION_KINDS),
+  storyIds: z.array(z.number().int()),
+  label: z.string(),
+  evidence: z.array(z.object({ storyId: z.number().int(), sentence: z.number().int().nullish(), quote: z.string() })),
+  idea: z.string().nullish(),
 });
 export type PlanConnection = z.infer<typeof PlanConnection>;
 
@@ -56,7 +80,7 @@ export const EpisodePlan = z.object({
   connections: z
     .array(PlanConnection)
     .nullish()
-    .describe('Links between stories the reporting itself shows, each with quotes; empty when there are none'),
+    .describe('Links between stories, as code checked them; empty when there are none'),
   /** Superseded by `connections`; kept so older stored plans still parse. Code empties it. */
   thread: z.string().nullish().describe('Leave empty; use connections'),
   callbacks: z.string().describe('A later moment that can refer back to something said earlier, or empty'),
@@ -71,6 +95,23 @@ export const EpisodePlan = z.object({
   }),
 });
 export type EpisodePlan = z.infer<typeof EpisodePlan>;
+
+/**
+ * What the producer writes first: the plan with no links between stories. Every
+ * note is about its own story, and the closing can only be a question or a
+ * takeaway; a closing on a link comes from a kept connection (`close`), so prose
+ * about a link the check drops is never written into the plan (2026-12-21).
+ */
+export const ProducerPlan = EpisodePlan.omit({ connections: true, thread: true }).extend({
+  closing: z.object({
+    strategy: z.enum(['question', 'takeaway']),
+    recap: z.string().describe('The one-breath recap of what mattered, story by story'),
+    idea: z
+      .string()
+      .describe('For question: one real tension inside one story; for takeaway: one concrete thing to check'),
+  }),
+});
+export type ProducerPlan = z.infer<typeof ProducerPlan>;
 
 /** The dialogue as the model writes it. Optional fields arrive as null from some models. */
 export const ScriptDraft = z.object({

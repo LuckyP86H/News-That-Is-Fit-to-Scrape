@@ -10,23 +10,29 @@ import {
   type EpisodeMaterial,
   type EpisodePlan,
   type EpisodeScript,
+  type EpisodeStory,
   flowProblems,
-  normalizeQuote,
+  materialSentences,
+  ProducerPlan,
   parseTargetedProblems,
-  quoteInStory,
-  quoteSaysSomething,
   repeatedRejections,
   scriptMinutes,
   scrubUnkeptLinks,
+  sentencesOf,
   showShape,
   speechUnits,
 } from '@newsroom/core';
+import { MockActivityEnvironment } from '@temporalio/testing';
+import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, test } from 'vitest';
 import { loadPodcastConfig, loadShowBible } from '../src/podcast/config.ts';
 import {
   checkerPrompt,
   connectionLines,
+  LINKS_MARKER,
+  linksPrompt,
   PODCAST_PROMPT_VERSION,
+  PRODUCER_MARKER,
   producerPrompt,
   repairPrompt,
   type ShowContext,
@@ -34,7 +40,7 @@ import {
   storyBlock,
   writerPrompt,
 } from '../src/podcast/prompts.ts';
-import { guardProblems, tidyPlan, tidyPlanWithDrops } from '../src/podcast/script.ts';
+import { guardProblems, planEpisode, tidyPlan, tidyPlanWithDrops } from '../src/podcast/script.ts';
 import {
   ACME,
   CONTOSO,
@@ -53,6 +59,7 @@ import {
   weeklyPlan,
   ZH_HOSTS,
 } from './fixtures/podcast-transcripts.ts';
+import { mockModel, testDeps } from './helpers.ts';
 
 type Lang = 'en' | 'zh';
 const config = loadPodcastConfig();
@@ -72,7 +79,7 @@ const goodWeekly = (language: Lang) => (language === 'en' ? goodWeeklyEn() : goo
 
 function weeklyFindings(language: Lang, script: EpisodeScript): string[] {
   const context = contextFor(language);
-  return guardProblems(context, script, tidyPlan(weeklyPlan(hostsOf(language)), context));
+  return guardProblems(context, script, tidyPlan(weeklyPlan(hostsOf(language)), context, [PRICE_CUTS]));
 }
 
 /** A copy of the script with flat turn `n` (1-based) changed. */
@@ -561,188 +568,193 @@ describe('natural lines are not flagged', () => {
 
 describe('connections in the plan', () => {
   const context = contextFor('en');
-  const plan = (patch: Partial<EpisodePlan> = {}): EpisodePlan => ({ ...weeklyPlan(EN_HOSTS), ...patch });
+  const plan = (patch: Partial<ProducerPlan> = {}): ProducerPlan => ({ ...weeklyPlan(EN_HOSTS), ...patch });
+  const sentence = (story: EpisodeStory, n: number) => materialSentences(story).find((s) => s.n === n)?.text;
 
-  test('a grounded "price cuts" connection across two stories is kept', () => {
-    const { plan: tidy, dropped } = tidyPlanWithDrops(plan(), context);
+  test('a link citing a sentence of each story is kept, with the sentences filled in by code', () => {
+    const { plan: tidy, dropped } = tidyPlanWithDrops(plan(), context, [PRICE_CUTS]);
     expect(dropped).toEqual([]);
-    expect(tidy.connections).toEqual([PRICE_CUTS]);
+    expect(tidy.connections).toEqual([
+      {
+        kind: 'shared',
+        storyIds: [101, 102],
+        label: 'price cuts',
+        idea: PRICE_CUTS.idea,
+        evidence: [
+          { storyId: 101, sentence: 8, quote: sentence(CONTOSO, 8) },
+          { storyId: 102, sentence: 5, quote: sentence(NORTHWIND, 5) },
+        ],
+      },
+    ]);
+    expect(sentence(CONTOSO, 8)).toContain('the price cuts follow a move to its own chips');
+    expect(sentence(NORTHWIND, 5)).toContain('the second round of price cuts');
   });
 
-  test('one quote missing from its story drops the connection', () => {
+  test('a sentence number the story does not have drops the link', () => {
     const broken = {
       ...PRICE_CUTS,
       evidence: [
-        PRICE_CUTS.evidence[0] as { storyId: number; quote: string },
-        { storyId: 102, quote: 'a third round of price cuts' },
+        { storyId: 101, sentence: 8 },
+        { storyId: 102, sentence: 99 },
       ],
     };
-    const { plan: tidy, dropped } = tidyPlanWithDrops(plan({ connections: [broken] }), context);
+    const { plan: tidy, dropped } = tidyPlanWithDrops(plan(), context, [broken]);
     expect(tidy.connections).toEqual([]);
-    expect(dropped).toEqual([expect.stringContaining('no quote from the material of story 102')]);
+    expect(dropped).toEqual([expect.stringContaining('no sentence of the material of story 102 is cited')]);
   });
 
-  test('a quote from the other story does not count for this one', () => {
-    const swapped = {
+  test('every listed story needs its own citation', () => {
+    const lopsided = {
       ...PRICE_CUTS,
       evidence: [
-        { storyId: 101, quote: 'the second round of price cuts' },
-        PRICE_CUTS.evidence[1] as { storyId: number; quote: string },
+        { storyId: 102, sentence: 5 },
+        { storyId: 102, sentence: 6 },
       ],
     };
-    expect(tidyPlanWithDrops(plan({ connections: [swapped] }), context).dropped).toEqual([
-      expect.stringContaining('story 101'),
+    expect(tidyPlanWithDrops(plan(), context, [lopsided]).dropped).toEqual([
+      expect.stringContaining('story 101 is cited'),
     ]);
   });
 
   test('deep stories are reordered so connected stories sit together; the rest keep plan order', () => {
-    const tidy = tidyPlan(plan(), context);
-    expect(tidy.deep.map((d) => d.storyId)).toEqual([101, 102, 103]);
-    const unlinked = tidyPlan(plan({ connections: [] }), context);
-    expect(unlinked.deep.map((d) => d.storyId)).toEqual([101, 103, 102]);
+    expect(tidyPlan(plan(), context, [PRICE_CUTS]).deep.map((d) => d.storyId)).toEqual([101, 102, 103]);
+    expect(tidyPlan(plan(), context).deep.map((d) => d.storyId)).toEqual([101, 103, 102]);
   });
 
-  test('a third connection is dropped', () => {
+  test('a third connection is dropped, and so are a link with no label or one story', () => {
     const second = {
+      ...PRICE_CUTS,
       kind: 'contrast' as const,
       storyIds: [103, 104],
       label: 'faster tools, slower licenses',
       evidence: [
-        { storyId: 103, quote: 'rechecks only the changed files' },
-        { storyId: 104, quote: 'non-commercial license' },
+        { storyId: 103, sentence: 1 },
+        { storyId: 104, sentence: 1 },
       ],
     };
     const third = {
-      kind: 'shared' as const,
+      ...PRICE_CUTS,
       storyIds: [104, 105],
       label: 'data that stays put',
       evidence: [
-        { storyId: 104, quote: 'anonymized flight-delay records' },
-        { storyId: 105, quote: 'keeping notes on the device' },
+        { storyId: 104, sentence: 2 },
+        { storyId: 105, sentence: 1 },
       ],
     };
-    const { plan: tidy, dropped } = tidyPlanWithDrops(plan({ connections: [PRICE_CUTS, second, third] }), context);
+    const { plan: tidy, dropped } = tidyPlanWithDrops(plan(), context, [PRICE_CUTS, second, third]);
     expect(tidy.connections?.map((c) => c.label)).toEqual(['price cuts', 'faster tools, slower licenses']);
     expect(dropped).toEqual([expect.stringContaining('more than 2 connections')]);
-  });
-
-  test('an abstract word is not evidence, and a label needs quotes', () => {
-    expect(quoteInStory('AI', CONTOSO)).toBe(false);
-    expect(quoteInStory('GPU', NORTHWIND)).toBe(false);
-    expect(quoteInStory('The Price-Cuts  follow a move!', CONTOSO)).toBe(true);
-    expect(normalizeQuote('Price  cuts, “follow”')).toBe('pricecutsfollow');
-    const vague = {
-      ...PRICE_CUTS,
-      evidence: [
-        { storyId: 101, quote: 'NovaModel' },
-        { storyId: 102, quote: 'GPU' },
-      ],
-    };
-    expect(tidyPlanWithDrops(plan({ connections: [vague] }), context).dropped).toEqual([
-      expect.stringContaining('no quote from the material of story 101, 102'),
-    ]);
-    const unlabeled = { ...PRICE_CUTS, label: ' ' };
-    expect(tidyPlanWithDrops(plan({ connections: [unlabeled] }), context).dropped).toEqual([
+    expect(tidyPlanWithDrops(plan(), context, [{ ...PRICE_CUTS, label: ' ' }]).dropped).toEqual([
       expect.stringContaining('no label'),
     ]);
+    expect(tidyPlanWithDrops(plan(), context, [{ ...PRICE_CUTS, storyIds: [101, 101] }]).dropped).toEqual([
+      expect.stringContaining('fewer than two stories'),
+    ]);
   });
 
-  test('(2026-12-20 review of PR 69) a name alone is not evidence: two stories naming NovaModel are not thereby linked', () => {
-    for (const name of [
-      'NovaModel',
-      'Example Lab',
-      'NovaModel 3',
-      'Contoso Cloud',
-      '降价',
-      // A function word next to a name still says nothing about what happened.
-      'the NovaModel',
-      'for NovaModel',
-      'with Example Lab',
-      'a NovaModel 3',
-      'NovaModel is',
-    ]) {
-      expect(quoteSaysSomething(name)).toBe(false);
-    }
-    for (const clause of [
-      'cut prices for NovaModel inference',
-      'non-commercial license',
-      '第二轮降价',
-      'The Price-Cuts  follow a move!',
-    ]) {
-      expect(quoteSaysSomething(clause)).toBe(true);
-    }
-    expect(quoteInStory('NovaModel', CONTOSO)).toBe(false);
-    expect(quoteInStory('cut prices for NovaModel inference', CONTOSO)).toBe(true);
+  test('(2026-12-21 review of PR 70) evidence is a whole sentence of the story, whatever language its names are in', () => {
+    // A company the Chinese text names in Chinese (the summary prompt's own invented example).
+    const lanshan: EpisodeStory = {
+      ...TAILSPIN,
+      storyId: 106,
+      headlineZh: '蓝山机器人开源导航模型',
+      summaryZh: '蓝山机器人开源了仓库机器人的导航模型。新模型在夜间光线下的定位误差减半。',
+    };
+    const material = { ...weeklyMaterial(), stories: [...weeklyMaterial().stories, lanshan] };
+    const zhSentences = materialSentences(lanshan).filter((s) => s.part === 'summaryZh');
+    expect(zhSentences.map((s) => s.text)).toEqual([
+      '蓝山机器人开源了仓库机器人的导航模型。',
+      '新模型在夜间光线下的定位误差减半。',
+    ]);
+    const cited = zhSentences[1]?.n as number;
+    // Free text the model adds next to a citation ("quote") is never read: only the number is.
+    const proposal = {
+      ...PRICE_CUTS,
+      storyIds: [104, 106],
+      evidence: [
+        { storyId: 104, sentence: 1 },
+        { storyId: 106, sentence: cited, quote: '蓝山机器人' },
+      ],
+    };
+    const { kept } = checkConnections([proposal], material, new Set([104, 106]));
+    expect(kept[0]?.evidence[1]).toEqual({
+      storyId: 106,
+      sentence: cited,
+      quote: '新模型在夜间光线下的定位误差减半。',
+    });
   });
 
-  test('(2026-12-20 review of PR 69) a dropped connection does not reach the writer through the plan prose', () => {
-    const leaky = plan({
+  test('(2026-12-20 review of PR 69) a dropped link takes its own words with it', () => {
+    const invented = {
+      ...PRICE_CUTS,
+      label: 'a shared GPU shortage',
+      idea: 'Both moves come from the same GPU shortage.',
+      close: true,
+      evidence: [{ storyId: 101, sentence: 8 }],
+    };
+    const { plan: tidy, dropped } = tidyPlanWithDrops(plan(), context, [invented]);
+    expect(dropped).toEqual([expect.stringContaining('story 102 is cited')]);
+    const written = JSON.stringify(tidy);
+    expect(written).not.toContain('GPU shortage');
+    expect(tidy.closing).toEqual(plan().closing);
+  });
+
+  test('the show closes on a link only when the link that asked for it is kept', () => {
+    const closing = tidyPlan(plan(), context, [{ ...PRICE_CUTS, close: true }]).closing;
+    expect(closing).toEqual({ strategy: 'thread', recap: plan().closing.recap, idea: PRICE_CUTS.idea });
+    expect(tidyPlan(plan(), context, [PRICE_CUTS]).closing).toEqual(plan().closing);
+    // A stored plan's own "thread" with no kept link becomes a takeaway; "thread" prose never survives.
+    const stored: EpisodePlan = {
+      ...plan(),
       connections: [],
+      thread: 'cost',
+      closing: { strategy: 'thread', recap: 'r', idea: 'everything is about cost' },
+    };
+    expect(tidyPlan(stored, context)).toMatchObject({ thread: '', closing: { strategy: 'takeaway', idea: '' } });
+  });
+
+  test('a plan sentence naming stories by ID that no kept link joins is removed', () => {
+    const leaky = plan({
       coldOpen: 'Two price cuts in one week. Story 103 and story 104 are both about developer speed.',
       deep: weeklyPlan(EN_HOSTS).deep.map((d) =>
         d.storyId === 101
           ? {
               ...d,
-              tension: 'Who benefits. Northwind did the same thing two days later.',
-              listenerQuestions: ['Is Fabrikam cheaper now too?', 'When does the cut start?'],
+              tension: 'Who benefits. Story 102 did the same.',
+              listenerQuestions: ['见第 103、105 条。', 'When?'],
             }
           : d,
       ),
     });
     const { plan: tidy, dropped } = tidyPlanWithDrops(leaky, context);
-    const contoso = tidy.deep.find((d) => d.storyId === 101);
-    expect(contoso?.tension).toBe('Who benefits.');
-    expect(contoso?.listenerQuestions).toEqual(['When does the cut start?']);
     expect(tidy.coldOpen).toBe('Two price cuts in one week.');
+    expect(tidy.deep.find((d) => d.storyId === 101)).toMatchObject({
+      tension: 'Who benefits.',
+      listenerQuestions: ['When?'],
+    });
     expect(dropped).toEqual([
-      'cold open: removed a sentence linking stories 103, 104',
-      'story 101 tension: removed a sentence linking stories 101, 102',
-      'story 101 question: removed a sentence linking stories 101, 103',
+      'cold open: removed a sentence naming stories 103, 104',
+      'story 101 tension: removed a sentence naming stories 101, 102',
+      'story 101 question: removed a sentence naming stories 101, 103, 105',
     ]);
+    // A kept link joins them, so the sentence stays.
+    expect(tidyPlan(leaky, context, [PRICE_CUTS]).deep.find((d) => d.storyId === 101)?.tension).toBe(
+      'Who benefits. Story 102 did the same.',
+    );
+    expect(scrubUnkeptLinks(tidyPlan(plan(), context, [PRICE_CUTS]), []).scrubbed).toEqual([]);
   });
 
-  test('(2026-12-21 review of PR 70) a common word inside a name is not that name: a script change is not Fabrikam Script', () => {
-    const plain = plan({
-      connections: [],
-      deep: weeklyPlan(EN_HOSTS).deep.map((d) =>
-        d.storyId === 101 ? { ...d, tension: 'Batch users may not need a script change.' } : d,
-      ),
-    });
-    const { plan: tidy, dropped } = tidyPlanWithDrops(plain, context);
-    expect(tidy.deep.find((d) => d.storyId === 101)?.tension).toBe('Batch users may not need a script change.');
-    expect(dropped).toEqual([]);
-    // Written as the name, it is still a link the plan does not keep.
+  test('a link written in words, not IDs, is left to the script check: no code guesses which story a name means', () => {
     const named = plan({
-      connections: [],
       deep: weeklyPlan(EN_HOSTS).deep.map((d) =>
-        d.storyId === 101 ? { ...d, tension: 'Who benefits. Fabrikam Script users, maybe.' } : d,
+        d.storyId === 101 ? { ...d, tension: 'Northwind did the same thing two days later.' } : d,
       ),
     });
-    expect(tidyPlanWithDrops(named, context).plan.deep.find((d) => d.storyId === 101)?.tension).toBe('Who benefits.');
-  });
-
-  test('a kept connection, and a story citing its own reporting, keep their sentences', () => {
-    const withLink = plan({
-      deep: weeklyPlan(EN_HOSTS).deep.map((d) =>
-        d.storyId === 101 ? { ...d, tension: 'Who benefits. Northwind did the same thing two days later.' } : d,
-      ),
-    });
-    expect(tidyPlanWithDrops(withLink, context).plan.deep.find((d) => d.storyId === 101)?.tension).toBe(
-      'Who benefits. Northwind did the same thing two days later.',
+    expect(tidyPlanWithDrops(named, context).dropped).toEqual([]);
+    // The script check is told to flag any link no kept connection makes.
+    expect(checkerPrompt(context, goodWeeklyEn())).toContain(
+      'unless it is one of the checked connections listed below',
     );
-    // Northwind's own excerpt says its cut came after Contoso's: that is its reporting, not an invented link.
-    const own = plan({
-      connections: [],
-      deep: weeklyPlan(EN_HOSTS).deep.map((d) =>
-        d.storyId === 102 ? { ...d, why: "It is the second round of price cuts, after Contoso's." } : d,
-      ),
-    });
-    const { plan: tidy, dropped } = tidyPlanWithDrops(own, context);
-    expect(tidy.deep.find((d) => d.storyId === 102)?.why).toBe(
-      "It is the second round of price cuts, after Contoso's.",
-    );
-    expect(dropped).toEqual([]);
-    expect(scrubUnkeptLinks(weeklyPlan(EN_HOSTS), weeklyMaterial(), [PRICE_CUTS]).scrubbed).toEqual([]);
   });
 
   test('(2026-12-20 review of PR 69) a connected story may point back only to a partner already heard', () => {
@@ -754,31 +766,25 @@ describe('connections in the plan', () => {
     expect(weeklyFindings('en', goodWeeklyEn())).toEqual([]);
   });
 
-  test('a story outside the plan drops the connection', () => {
-    const onlyTailspin = plan({ brief: [{ storyId: 104, point: 'license' }] });
+  test('a story outside the plan drops the link', () => {
     const toAcme = {
-      kind: 'continues' as const,
+      ...PRICE_CUTS,
       storyIds: [101, 105],
-      label: 'cheaper runs',
       evidence: [
-        { storyId: 101, quote: 'cut prices for NovaModel inference' },
-        { storyId: 105, quote: 'run its built-in assistant offline' },
+        { storyId: 101, sentence: 7 },
+        { storyId: 105, sentence: 1 },
       ],
     };
-    expect(tidyPlanWithDrops({ ...onlyTailspin, connections: [toAcme] }, context).dropped).toEqual([
-      expect.stringContaining('story 105 is not in the plan'),
-    ]);
+    expect(tidyPlanWithDrops(plan({ brief: [{ storyId: 104, point: 'license' }] }), context, [toAcme]).dropped).toEqual(
+      [expect.stringContaining('story 105 is not in the plan')],
+    );
     expect(checkConnections([toAcme], weeklyMaterial(), new Set([101, 105])).kept).toHaveLength(1);
   });
 
-  test('only validated evidence survives, and the same stories connect once', () => {
+  test('only one cited sentence per listed story survives, and the same stories connect once', () => {
     const padded = {
       ...PRICE_CUTS,
-      evidence: [
-        ...PRICE_CUTS.evidence,
-        { storyId: 999, quote: 'invented words never reported' },
-        { storyId: 101, quote: 'a second invented quote' },
-      ],
+      evidence: [...PRICE_CUTS.evidence, { storyId: 999, sentence: 1 }, { storyId: 101, sentence: 2 }],
     };
     const { kept, dropped } = checkConnections(
       [padded, { ...PRICE_CUTS, kind: 'contrast' as const, label: 'same pair again' }],
@@ -786,7 +792,10 @@ describe('connections in the plan', () => {
       new Set([101, 102, 103, 104, 105]),
     );
     expect(kept).toHaveLength(1);
-    expect(kept[0]?.evidence).toEqual(PRICE_CUTS.evidence);
+    expect(kept[0]?.evidence.map((e) => [e.storyId, e.sentence])).toEqual([
+      [101, 8],
+      [102, 5],
+    ]);
     expect(dropped).toEqual([expect.stringContaining('same stories as a connection already kept')]);
   });
 
@@ -795,28 +804,105 @@ describe('connections in the plan', () => {
     expect(tidyPlan(same, context).deep.map((d) => d.lead)).toEqual(['Mia', 'Leo', 'Mia']);
   });
 
-  test('a thread closing with no kept connection becomes a takeaway', () => {
-    const thread = { strategy: 'thread' as const, recap: 'r', idea: 'everything is about cost' };
-    expect(tidyPlan(plan({ connections: [], closing: thread }), context).closing).toMatchObject({
-      strategy: 'takeaway',
-      idea: '',
+  test('the producer plans with no links; the links step sees the planned stories, every sentence numbered', () => {
+    expect('connections' in ProducerPlan.shape).toBe(false);
+    expect(ProducerPlan.shape.closing.shape.strategy.options).toEqual(['question', 'takeaway']);
+    const producer = producerPrompt(context);
+    expect(producer).toContain('Links between stories are a separate step after this plan');
+    expect(producer).not.toContain('copy a short phrase');
+    const links = linksPrompt(context, { deep: plan().deep, brief: [] });
+    expect(links).toContain(LINKS_MARKER);
+    expect(links).toContain('story 101, story 103, story 102, in that order');
+    expect(links).toContain(`[8] ${sentence(CONTOSO, 8)}`);
+    expect(links).toContain('the same story on another day of the week');
+    expect(links).not.toContain('### story 104');
+  });
+
+  test('sentences are cut at Unicode sentence boundaries, in any language', () => {
+    expect(sentencesOf('NovaModel 3.5 costs $0.40 per million tokens. It ships in January.')).toEqual([
+      'NovaModel 3.5 costs $0.40 per million tokens.',
+      'It ships in January.',
+    ]);
+    expect(sentencesOf('降价从 1 月起生效。真的吗？是的！')).toEqual(['降价从 1 月起生效。', '真的吗？', '是的！']);
+    expect(materialSentences(CONTOSO).map((s) => s.part)).toEqual([
+      'summaryEn',
+      'summaryEn',
+      'summaryZh',
+      'summaryZh',
+      'whyEn',
+      'whyZh',
+      'source0',
+      'source0',
+      'source0',
+      'source0',
+    ]);
+  });
+});
+
+describe('the producer in two steps', () => {
+  /** A model that answers the producer with `plan` and the links step with `links`, recording every prompt. */
+  function producerModel(plan: ProducerPlan, links: unknown) {
+    const prompts: string[] = [];
+    const planReply = mockModel(JSON.stringify(plan));
+    const linksReply = mockModel(JSON.stringify(links));
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) => {
+        const prompt = JSON.stringify(options.prompt);
+        prompts.push(prompt);
+        return prompt.includes(LINKS_MARKER) ? linksReply.doStream(options) : planReply.doStream(options);
+      },
     });
-    expect(tidyPlan(plan({ closing: thread }), context).closing).toMatchObject({ strategy: 'thread' });
-    expect(tidyPlan(plan({ thread: 'cost' }), context).thread).toBe('');
+    return { prompts, deps: testDeps({ model }) };
+  }
+
+  test('(2026-12-21) the plan comes first with no links in view; links come second, cite numbers and are checked by lookup', async () => {
+    const invented = {
+      ...PRICE_CUTS,
+      storyIds: [103, 104],
+      label: 'a shared GPU shortage',
+      idea: 'Both moves come from one GPU shortage.',
+      evidence: [
+        { storyId: 103, sentence: 1 },
+        { storyId: 104, sentence: 99 },
+      ],
+    };
+    const { prompts, deps } = producerModel(weeklyPlan(EN_HOSTS), { connections: [PRICE_CUTS, invented] });
+    const { plan, droppedConnections } = await new MockActivityEnvironment().run(() =>
+      planEpisode(deps, config, contextFor('en')),
+    );
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).toContain(PRODUCER_MARKER);
+    expect(prompts[0]).not.toContain('[8] ');
+    expect(prompts[1]).toContain(LINKS_MARKER);
+    expect(prompts[1]).toContain('[8] The company said the price cuts follow');
+    expect(plan.connections?.map((c) => c.label)).toEqual(['price cuts']);
+    expect(droppedConnections).toEqual([expect.stringContaining('no sentence of the material of story 104 is cited')]);
+    expect(JSON.stringify(plan)).not.toContain('GPU shortage');
+  });
+
+  test('with fewer than two stories planned there is nothing to link, and no links step', async () => {
+    const one = { ...weeklyPlan(EN_HOSTS), deep: weeklyPlan(EN_HOSTS).deep.slice(0, 1), brief: [] };
+    const { prompts, deps } = producerModel(one, { connections: [PRICE_CUTS] });
+    const { plan } = await new MockActivityEnvironment().run(() => planEpisode(deps, config, contextFor('en')));
+    expect(prompts).toHaveLength(1);
+    expect(plan.connections).toEqual([]);
   });
 });
 
 describe('prompt lines written by code', () => {
   const context = contextFor('en');
   const zh = contextFor('zh');
-  const kept = tidyPlan(weeklyPlan(EN_HOSTS), context);
-  const none = tidyPlan({ ...weeklyPlan(EN_HOSTS), connections: [] }, context);
+  const kept = tidyPlan(weeklyPlan(EN_HOSTS), context, [PRICE_CUTS]);
+  const none = tidyPlan(weeklyPlan(EN_HOSTS), context);
 
   test('connections: none, or each kept one with its evidence and its limit', () => {
     expect(connectionLines(none, 'en')).toMatch(/^Connections: none today\. The stories are separate: don't link them/);
     expect(connectionLines(none, 'zh')).toMatch(/^主线：今天没有/);
     expect(connectionLines(kept, 'en')).toContain('shared "price cuts", stories 101 and 102');
-    expect(connectionLines(kept, 'en')).toContain('story 102: "the second round of price cuts"');
+    expect(connectionLines(kept, 'en')).toContain('story 102: "Northwind is cutting the hourly price');
+    expect(connectionLines(kept, 'en')).toContain(`${PRICE_CUTS.idea} Say where the comparison stops.`);
+    expect(connectionLines(kept, 'en')).toContain('claim no more than those sentences show');
     expect(connectionLines(kept, 'en')).toContain('Say where the comparison stops.');
     expect(connectionLines(kept, 'zh')).toContain('要说清这个对比到哪里就不成立了');
   });
@@ -836,9 +922,8 @@ describe('prompt lines written by code', () => {
 
   test('producer and writer', () => {
     const producer = producerPrompt(context);
-    expect(producer).toContain('becomes one "continues" connection');
     expect(producer).not.toContain('can be one deep story');
-    expect(producer).toContain('copy a short phrase word for word');
+    expect(producer).not.toContain('"thread" only');
     const writer = writerPrompt(context, kept);
     expect(writer).toContain(connectionLines(kept, 'en'));
     expect(writer).toContain(signoffLine(context.material, 'en'));
@@ -855,10 +940,11 @@ describe('prompt lines written by code', () => {
     const checker = checkerPrompt(context, goodWeeklyEn());
     expect(checker).toContain('gives a host a name, job, employer, team or past');
     expect(checker).toContain('claims two stories share something, contrast or continue each other');
+    expect(checker).toContain('claiming no more than the sentences it quotes show');
   });
 
   test('versions moved with the meaning', () => {
-    expect(PODCAST_PROMPT_VERSION).toBe('p5');
+    expect(PODCAST_PROMPT_VERSION).toBe('p6');
     expect(loadShowBible('en').version).toBe('10');
     expect(loadShowBible('zh').version).toBe('14');
   });

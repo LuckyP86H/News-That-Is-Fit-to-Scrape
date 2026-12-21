@@ -3,7 +3,14 @@
 // show bibles ask for (a kept connection, a clarifying question with a plain
 // answer, varied transitions, a goodbye that fits the calendar) and pass every
 // deterministic guard; the tests derive one-mutation BAD cases from them.
-import type { EpisodeMaterial, EpisodePlan, EpisodeScript, EpisodeStory, ScriptTurn } from '@newsroom/core';
+import type {
+  ConnectionProposal,
+  EpisodeMaterial,
+  EpisodeScript,
+  EpisodeStory,
+  ProducerPlan,
+  ScriptTurn,
+} from '@newsroom/core';
 
 const story = (s: Omit<EpisodeStory, 'whyEn' | 'whyZh'> & Partial<EpisodeStory>): EpisodeStory => ({
   whyEn: '',
@@ -137,18 +144,25 @@ export function dailyMaterial(date: string): EpisodeMaterial {
   };
 }
 
-/** The grounded connection the producer would claim for the week. */
-export const PRICE_CUTS = {
-  kind: 'shared' as const,
+/**
+ * The grounded link the producer would propose for the week, citing by number
+ * a sentence of each story's material (`materialSentences`): Contoso's article
+ * sentence 8 ("…the price cuts follow a move to its own chips…") and Northwind's
+ * sentence 5 ("…the second round of price cuts…").
+ */
+export const PRICE_CUTS: ConnectionProposal = {
+  kind: 'shared',
   storyIds: [101, 102],
   label: 'price cuts',
   evidence: [
-    { storyId: 101, quote: 'the price cuts follow a move to its own chips' },
-    { storyId: 102, quote: 'the second round of price cuts' },
+    { storyId: 101, sentence: 8 },
+    { storyId: 102, sentence: 5 },
   ],
+  idea: 'Two providers cut prices in one month; only Contoso says why.',
+  close: false,
 };
 
-export function weeklyPlan(hosts: readonly [string, string]): EpisodePlan {
+export function weeklyPlan(hosts: readonly [string, string]): ProducerPlan {
   const [a, b] = hosts;
   return {
     coldOpen: 'Two price cuts in one week',
@@ -185,8 +199,6 @@ export function weeklyPlan(hosts: readonly [string, string]): EpisodePlan {
       { storyId: 104, point: 'non-commercial license' },
       { storyId: 105, point: 'offline assistant' },
     ],
-    connections: [PRICE_CUTS],
-    thread: '',
     callbacks: '',
     closing: { strategy: 'takeaway', recap: 'two cuts, one compiler', idea: 'check the January bill' },
   };

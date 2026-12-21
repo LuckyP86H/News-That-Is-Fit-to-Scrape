@@ -4,11 +4,14 @@ import { createHash } from 'node:crypto';
 import {
   applyScriptPatch,
   bibleExampleLines,
+  ConnectionProposals,
   checkConnections,
-  EpisodePlan,
+  type EpisodePlan,
   type EpisodeScript,
   groupByConnections,
   type PodcastLanguage,
+  ProducerPlan,
+  type ProposedConnection,
   parseTargetedProblems,
   SCRIPT_MODEL_TIMEOUT_MS,
   ScriptDraft,
@@ -30,6 +33,7 @@ import { loadShowBible, type PodcastConfig } from './config.ts';
 import { loadEpisodeMaterial } from './material.ts';
 import {
   checkerPrompt,
+  linksPrompt,
   PODCAST_PROMPT_VERSION,
   producerPrompt,
   repairPrompt,
@@ -103,26 +107,21 @@ function checkChain(deps: ActivityDeps, config: PodcastConfig): ModelChoice[] {
 /**
  * Keeps the plan inside what today's material allows: only usable stories, deep
  * ones only with article text, no repeats, no more than the day's shape. Then
- * what links the stories: a connection stays only if every story in it has a
- * quote from its own material (`checkConnections`), and the stories of a kept
- * connection are put next to each other. Leads alternate between the hosts, and
- * a "thread" closing without a kept connection becomes a takeaway.
+ * the links the producer proposed in its second step: a link stays only if every
+ * story in it is planned and cites a sentence that exists in its own material
+ * (`checkConnections`), and the stories of a kept link are put next to each
+ * other. Leads alternate between the hosts, and the show closes on a link only
+ * when the link that asked for it is kept. A plan sentence naming, by ID,
+ * stories no kept link joins is removed.
  */
-export function tidyPlanWithDrops(plan: EpisodePlan, context: ShowContext): { plan: EpisodePlan; dropped: string[] } {
-  const depth = new Map(context.material.stories.map((s) => [s.storyId, storyDepth(s)] as const));
-  const used = new Set<number>();
-  const take = <T extends { storyId: number }>(items: T[], max: number, ok: (id: number) => boolean): T[] =>
-    items
-      .filter((item) => {
-        if (used.has(item.storyId) || !ok(item.storyId)) return false;
-        used.add(item.storyId);
-        return true;
-      })
-      .slice(0, max);
-  const pickedDeep = take(plan.deep, context.shape.deepStories, (id) => depth.get(id) === 'full');
-  const pickedBrief = take(plan.brief, context.shape.briefStories, (id) => (depth.get(id) ?? 'none') !== 'none');
+export function tidyPlanWithDrops(
+  plan: ProducerPlan | EpisodePlan,
+  context: ShowContext,
+  proposals: readonly ProposedConnection[] = [],
+): { plan: EpisodePlan; dropped: string[] } {
+  const { deep: pickedDeep, brief: pickedBrief } = pickStories(plan, context);
   const planned = new Set([...pickedDeep, ...pickedBrief].map((item) => item.storyId));
-  const { kept, dropped } = checkConnections(plan.connections ?? [], context.material, planned);
+  const { kept, dropped, closeOn } = checkConnections(proposals, context.material, planned);
 
   const hosts = context.show.hosts.map((h) => h.name);
   const deep = groupByConnections(pickedDeep, kept).map((item, i) => {
@@ -136,33 +135,74 @@ export function tidyPlanWithDrops(plan: EpisodePlan, context: ShowContext): { pl
     }
   }
   const brief = groupByConnections(pickedBrief, kept);
-  const closing =
-    plan.closing.strategy === 'thread' && kept.length === 0
-      ? { ...plan.closing, strategy: 'takeaway' as const, idea: '' }
-      : plan.closing;
-  // A dropped connection must not reach the writer through the plan's prose.
+  // The plan's own closing is a question or a takeaway; only a kept link brings its idea to the close.
+  const ownClosing =
+    plan.closing.strategy === 'thread' ? { ...plan.closing, strategy: 'takeaway' as const, idea: '' } : plan.closing;
+  const closing = closeOn
+    ? { strategy: 'thread' as const, recap: plan.closing.recap, idea: closeOn.idea ?? closeOn.label }
+    : ownClosing;
   const { plan: scrubbedPlan, scrubbed } = scrubUnkeptLinks(
     { ...plan, deep, brief, connections: kept, thread: '', closing },
-    context.material,
     kept,
-    spokenOutlets(context.material, context.language),
   );
   return { plan: scrubbedPlan, dropped: [...dropped, ...scrubbed] };
 }
 
-export function tidyPlan(plan: EpisodePlan, context: ShowContext): EpisodePlan {
-  return tidyPlanWithDrops(plan, context).plan;
+/** The deep and brief stories the day's shape and material allow, in the plan's order. */
+function pickStories(plan: Pick<EpisodePlan, 'deep' | 'brief'>, context: ShowContext) {
+  const depth = new Map(context.material.stories.map((s) => [s.storyId, storyDepth(s)] as const));
+  const used = new Set<number>();
+  const take = <T extends { storyId: number }>(items: T[], max: number, ok: (id: number) => boolean): T[] =>
+    items
+      .filter((item) => {
+        if (used.has(item.storyId) || !ok(item.storyId)) return false;
+        used.add(item.storyId);
+        return true;
+      })
+      .slice(0, max);
+  const deep = take(plan.deep, context.shape.deepStories, (id) => depth.get(id) === 'full');
+  const brief = take(plan.brief, context.shape.briefStories, (id) => (depth.get(id) ?? 'none') !== 'none');
+  return { deep, brief };
 }
 
+export function tidyPlan(
+  plan: ProducerPlan | EpisodePlan,
+  context: ShowContext,
+  proposals: readonly ProposedConnection[] = [],
+): EpisodePlan {
+  return tidyPlanWithDrops(plan, context, proposals).plan;
+}
+
+/**
+ * The producer's two steps. First the plan, with no links between stories in
+ * it; then, for the stories the plan kept, the links, each citing a numbered
+ * sentence per story. Code checks the links by lookup before anything is built
+ * on them, and a dropped link takes its own words with it: no plan text was
+ * written around it (2026-12-21: the name and quote heuristics this replaces
+ * missed a Chinese-named company, a common word inside a name and a name
+ * passed off as a clause, one review round after another).
+ */
 export async function planEpisode(deps: ActivityDeps, config: PodcastConfig, context: ShowContext) {
   const { object, modelName } = await generateStructured({
     db: deps.db,
     chain: scriptChain(deps, config),
-    schema: EpisodePlan,
+    schema: ProducerPlan,
     prompt: producerPrompt(context),
     purpose: 'episode-plan',
   });
-  const { plan, dropped } = tidyPlanWithDrops(object, context);
+  const picked = pickStories(object, context);
+  let proposals: ProposedConnection[] = [];
+  if (picked.deep.length + picked.brief.length >= 2) {
+    const links = await generateStructured({
+      db: deps.db,
+      chain: scriptChain(deps, config),
+      schema: ConnectionProposals,
+      prompt: linksPrompt(context, picked),
+      purpose: 'episode-links',
+    });
+    proposals = links.object.connections;
+  }
+  const { plan, dropped } = tidyPlanWithDrops(object, context, proposals);
   if (dropped.length > 0) {
     try {
       Context.current().log.warn('Dropped plan links the material does not support', { dropped });
