@@ -14,8 +14,8 @@ const isSpace = (ch: string): boolean => /\s/u.test(ch);
 /** Marks that end a sentence wherever they stand (a full stop is decided by `endsAt`). */
 const isTerminal = (ch: string): boolean => '。！？!?'.includes(ch);
 /** Closing quotes and brackets that belong to the sentence they follow. */
-const isCloser = (ch: string): boolean => `"'”’）)」』]`.includes(ch);
-const isOpener = (ch: string): boolean => `"'“‘（(「『[`.includes(ch);
+const isCloser = (ch: string): boolean => `"'”’）)」』》〉】〕]`.includes(ch);
+const isOpener = (ch: string): boolean => `"'“‘（(「『《〈【〔[`.includes(ch);
 
 /**
  * True when the full stop at `dot` ends a sentence. The next word must start like a
@@ -23,7 +23,8 @@ const isOpener = (ch: string): boolean => `"'“‘（(「『[`.includes(ch);
  * as in "Sept. 9" or "No. 1"), and the word before must not be shaped like an
  * abbreviation: dotted ("U.S.", "e.g.") or a capitalised word of at most three
  * letters ("Mr.", "Inc.", "Jan.", "B."). A run of capitals ("AI.", "IBM.") is an
- * acronym, and acronyms take no full stop.
+ * acronym, and acronyms take no full stop. A dotted word ending in a digit is a
+ * number or version ("3.5.", "$5.00.", "GPT-4.5."), and the sentence ends there.
  */
 function endsAt(text: string, dot: number): boolean {
   let after = dot + 1;
@@ -39,7 +40,7 @@ function endsAt(text: string, dot: number): boolean {
   let start = dot;
   while (start > 0 && !isSpace(text[start - 1] as string)) start--;
   const word = text.slice(start, dot).replace(/^\p{P}+/u, '');
-  if (word.includes('.')) return false;
+  if (word.includes('.')) return /\d$/.test(word);
   const letters = [...word].filter(isLetter);
   if (letters.length !== [...word].length || letters.length === 0) return true; // "4.", "GPT-4.", "3%."
   const capitalised = isUpper(letters[0] as string) && letters.slice(1).every((ch) => !isUpper(ch));

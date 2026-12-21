@@ -16,6 +16,10 @@ describe('sentences are cut where a sentence ends, read from the shape of the te
     ['Mr. Lin of the U.S. office said Contoso Inc. cut prices by 3.5% on Jan. 4. Rivals waited.', 2],
     ['Contoso is betting on AI. The company hired 40 people.', 2],
     ['Prices rose 4%. Rivals followed.', 2],
+    // A decimal at the end of a sentence is a number, not a dotted abbreviation.
+    ['Sales rose 3.5. It beat estimates.', 2],
+    ['The price is $5.00. It ships Monday.', 2],
+    ['他说《可以。》随后离开。真的。', 3],
     ['Contoso Corp. said it would. Then it did.', 2],
     ['It ships on Sept. 9 in No. 1 form. Rivals wait.', 2],
     ['It shipped version 4. Then it paused.', 2],
@@ -43,6 +47,7 @@ describe('sentences are cut where a sentence ends, read from the shape of the te
     // A closing quote stays with the sentence it closes.
     expect(firstSentence('He said "It works." Then he left.')).toBe('He said "It works."');
     expect(firstSentence('他说：“可以。”随后离开。')).toBe('他说：“可以。”');
+    expect(firstSentence('他说《可以。》随后离开。')).toBe('他说《可以。》');
     expect(splitFirstSentence('  One fact. Two facts.  ')).toEqual({ first: 'One fact.', rest: ' Two facts.' });
     expect(splitFirstSentence('第一句。第二句。')).toEqual({ first: '第一句。', rest: '第二句。' });
     expect(splitFirstSentence('Only one sentence.')).toEqual({ first: 'Only one sentence.', rest: '' });
