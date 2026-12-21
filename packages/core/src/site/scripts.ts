@@ -184,19 +184,20 @@ export const APP_JS_SOURCE = `
     nav.setAttribute('aria-busy', 'true');
     say((zh() ? '正在加载：' : 'Loading ') + label);
     var controller = window.AbortController ? new AbortController() : null;
+    // The deadline covers the body too: headers can arrive and the page
+    // itself stall, which would leave the control busy just the same.
     inTime(
       fetch('/editions/' + date + '/', {
         credentials: 'same-origin',
         headers: { Accept: 'text/html' },
         signal: controller ? controller.signal : undefined,
+      }).then(function (response) {
+        if (!response.ok) throw new Error('http ' + response.status);
+        return response.text();
       }),
       LOAD_TIMEOUT_MS,
       function () { if (controller) controller.abort(); }
     )
-      .then(function (response) {
-        if (!response.ok) throw new Error('http ' + response.status);
-        return response.text();
-      })
       .then(function (html) {
         var page = new DOMParser().parseFromString(html, 'text/html');
         var day = page.querySelector('.day[data-date="' + date + '"]');
@@ -231,6 +232,21 @@ export const APP_JS_SOURCE = `
         say((zh() ? '没能加载：' : 'Could not load ') + label);
       });
   }
+  // Opening a day as its own page leaves this page busy; coming back can
+  // restore it exactly as it was (bfcache), so the control must not stay busy.
+  addEventListener('pageshow', function (event) {
+    if (!event.persisted || !busy) return;
+    busy = false;
+    failures = 0;
+    var link = document.querySelector('.load');
+    if (link) {
+      link.removeAttribute('data-state');
+      link.removeAttribute('aria-disabled');
+      var nav = link.closest('.older');
+      if (nav) nav.removeAttribute('aria-busy');
+    }
+    say('');
+  });
   document.addEventListener('click', function (event) {
     var link = event.target.closest ? event.target.closest('.load') : null;
     if (!link || !feed || !window.DOMParser || !window.fetch) return;

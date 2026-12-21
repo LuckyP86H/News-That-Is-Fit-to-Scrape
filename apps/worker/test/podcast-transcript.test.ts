@@ -648,7 +648,19 @@ describe('connections in the plan', () => {
   });
 
   test('(2026-12-20 review of PR 69) a name alone is not evidence: two stories naming NovaModel are not thereby linked', () => {
-    for (const name of ['NovaModel', 'Example Lab', 'NovaModel 3', 'Contoso Cloud', '降价']) {
+    for (const name of [
+      'NovaModel',
+      'Example Lab',
+      'NovaModel 3',
+      'Contoso Cloud',
+      '降价',
+      // A function word next to a name still says nothing about what happened.
+      'the NovaModel',
+      'for NovaModel',
+      'with Example Lab',
+      'a NovaModel 3',
+      'NovaModel is',
+    ]) {
       expect(quoteSaysSomething(name)).toBe(false);
     }
     for (const clause of [

@@ -36,6 +36,7 @@ function boot(respond: Responder = page) {
   const focused: string[] = [];
   const shown: string[] = [];
   const opened: string[] = [];
+  const windowListeners = new Map<string, (event: { persisted: boolean }) => void>();
   // linkedom has no focus; record which heading the script moves to.
   (window.HTMLElement.prototype as unknown as { focus: () => void }).focus = function (this: HTMLElement) {
     focused.push(this.id);
@@ -72,7 +73,7 @@ function boot(respond: Responder = page) {
     DOMParser,
     window.CustomEvent,
     () => ({ matches: false, addEventListener() {} }),
-    () => {},
+    (type: string, handler: (event: { persisted: boolean }) => void) => void windowListeners.set(type, handler),
   );
   const $ = (selector: string) => document.querySelector(selector) as unknown as HTMLElement | null;
   /** Clicks the control; returns whether the script took over (prevented the link). */
@@ -86,7 +87,9 @@ function boot(respond: Responder = page) {
   };
   const days = () => [...document.querySelectorAll('.feed > .day')].map((d) => d.getAttribute('data-date'));
   const status = () => $('#feed-status')?.textContent ?? '';
-  return { $, tap, days, status, requests, focused, shown, opened };
+  /** The reader went to the opened page and came back: the browser restores this page as it was. */
+  const restore = () => windowListeners.get('pageshow')?.({ persisted: true });
+  return { $, tap, days, status, requests, focused, shown, opened, restore };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -208,6 +211,41 @@ describe('daily feed: load previous day', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(requests).toEqual(['/editions/2026-11-26/', '/editions/2026-11-26/']);
     expect(days()).toEqual(['2026-11-27', '2026-11-26']);
+  });
+
+  test('a body that stalls after the headers fails after 15 seconds, so the control never stays busy', async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const { $, tap, days, status } = boot((url) =>
+      ++calls === 1 ? Promise.resolve({ ok: true, status: 200, text: () => new Promise<string>(() => {}) }) : page(url),
+    );
+    tap();
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect($('.load')?.getAttribute('data-state')).toBe('busy');
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect($('.load')?.getAttribute('data-state')).toBe('fail');
+    expect(status()).toBe('Could not load Thursday, November 26 · 3 stories');
+    tap();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(days()).toEqual(['2026-11-27', '2026-11-26']);
+  });
+
+  test('coming back from an opened old-format day leaves the control usable, not busy for good', async () => {
+    const oldFormat = '<main><h1>Thursday, November 26</h1></main>';
+    const { $, tap, opened, requests, restore } = boot(() =>
+      Promise.resolve({ ok: true, status: 200, text: async () => oldFormat }),
+    );
+    tap();
+    await settle();
+    expect(opened).toEqual(['/editions/2026-11-26/']);
+    restore();
+    expect($('.load')?.getAttribute('data-state')).not.toBe('busy');
+    expect($('.load')?.hasAttribute('aria-disabled')).toBe(false);
+    expect($('.older')?.hasAttribute('aria-busy')).toBe(false);
+    expect(tap()).toBe(true);
+    await settle();
+    expect(requests).toHaveLength(2);
+    expect(opened).toHaveLength(2);
   });
 
   test('after two failures the control is followed as a plain link, so a lapsed sign-in can renew', async () => {

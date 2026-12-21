@@ -67,6 +67,13 @@ export function storyTexts(story: EpisodeStory): string[] {
   ];
 }
 
+/** Function words: one of these next to a name ("the NovaModel") still says nothing. */
+const EVIDENCE_FUNCTION_WORDS = new Set(
+  'the a an and or but of to in on for with by at from as into over after before is are was were be been being has have had will would can could its it this that these those their they them he she we you i not no than then there here'.split(
+    ' ',
+  ),
+);
+
 /**
  * Whether a quote says something rather than names something: at least four
  * Chinese characters, or two Latin words of which one is an ordinary word.
@@ -77,7 +84,10 @@ export function storyTexts(story: EpisodeStory): string[] {
 export function quoteSaysSomething(quote: string): boolean {
   if ((quote.match(/\p{Script=Han}/gu) ?? []).length >= 4) return true;
   const words = quote.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) ?? [];
-  return words.length >= 2 && words.some((w) => /^\p{Ll}/u.test(w));
+  return (
+    words.length >= 2 &&
+    words.some((w) => /^\p{Ll}/u.test(w) && !EVIDENCE_FUNCTION_WORDS.has(w.toLowerCase().replace(/['’].*$/, '')))
+  );
 }
 
 /** Whether a quote is real evidence from this story: specific, a clause rather than a name, and present in its material. */
