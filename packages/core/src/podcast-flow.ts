@@ -3,56 +3,18 @@
 // plan did not keep, announcements before every item, reused transitions,
 // language mixing, invented host identities, copied show-bible examples, a
 // sign-off that ignores the calendar, too many laughs, visual references).
-// Pure. Every finding names its turn, so the surgical repair can take it, and
+// Links are checked by lookup, never by reading names out of text. Pure. Every finding names its turn, so the surgical repair can take it, and
 // double-quotes only a clause of at least two words: `repeatedRejections` bans
 // any double-quoted text of the feedback from later drafts, so a quoted name or
 // common word would ban it everywhere (2026-12-20 audit).
 import type { EpisodeScript, PodcastLanguage, ScriptSegment, ScriptTurn } from './episode.ts';
 import type { EpisodeMaterial, EpisodeStory } from './podcast-material.ts';
-import type { PlanConnection } from './podcast-plan.ts';
+import type { CitedSentence, EpisodePlan, PlanConnection } from './podcast-plan.ts';
 
 // ---- Connections in the plan ------------------------------------------------
 
 /** The most connections one episode is built around; more reads as a forced theme. */
 export const MAX_CONNECTIONS = 2;
-
-/** Words too general to be evidence on their own: two stories "about AI" are not connected. */
-const ABSTRACT_QUOTES = new Set([
-  'ai',
-  'model',
-  'models',
-  'data',
-  'agent',
-  'agents',
-  'efficiency',
-  'control',
-  'cost',
-  'costs',
-  'trust',
-  'safety',
-  'opensource',
-  'llm',
-  'api',
-  'gpu',
-  '模型',
-  '数据',
-  '效率',
-  '成本',
-  '安全',
-  '开源',
-  '智能体',
-  '控制',
-  '信任',
-  '人工智能',
-]);
-
-/** Text compared for quotes: case, width, whitespace and punctuation do not matter. */
-export function normalizeQuote(text: string): string {
-  return text
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[\p{P}\p{S}\s]+/gu, '');
-}
 
 /** Everything a story's material says, in both languages. */
 export function storyTexts(story: EpisodeStory): string[] {
@@ -67,31 +29,76 @@ export function storyTexts(story: EpisodeStory): string[] {
   ];
 }
 
-/** Whether a quote is real evidence from this story: specific, and present in its material. */
-export function quoteInStory(quote: string, story: EpisodeStory): boolean {
-  const wanted = normalizeQuote(quote);
-  if (wanted.length < 4 || ABSTRACT_QUOTES.has(wanted)) return false;
-  return storyTexts(story).some((text) => normalizeQuote(text).includes(wanted));
+// Unicode sentence boundaries (UAX #29): one rule for every language, no list of abbreviations or particles.
+const SENTENCES = new Intl.Segmenter('und', { granularity: 'sentence' });
+
+/** A text cut into its sentences, trimmed. */
+export function sentencesOf(text: string): string[] {
+  return [...SENTENCES.segment(text)].map((s) => s.segment.trim()).filter((s) => s.length > 0);
+}
+
+/** One numbered sentence of a story's material, and the part of the material it comes from. */
+export interface MaterialSentence {
+  n: number;
+  part: 'summaryEn' | 'summaryZh' | 'whyEn' | 'whyZh' | `source${number}`;
+  text: string;
 }
 
 /**
- * Keeps the connections the material proves: a label, two or more distinct
- * stories that are all in the plan, and for every story a quote found in its
- * own material. At most MAX_CONNECTIONS are kept; the reasons for every drop
- * are returned so the caller can log them.
+ * The sentences a link may cite, numbered from 1 in the order the producer reads
+ * them: the summary and why-it-matters in both languages, then each source's
+ * article text. Headlines and titles are labels, not reporting. A link cites
+ * these by number, so evidence is always a whole sentence of the story's own
+ * material, whatever language or names it is written in; there is nothing to
+ * match and nothing to judge about a free-text quote (2026-12-21).
+ */
+export function materialSentences(story: EpisodeStory): MaterialSentence[] {
+  const parts: [MaterialSentence['part'], string][] = [
+    ['summaryEn', story.summaryEn],
+    ['summaryZh', story.summaryZh],
+    ['whyEn', story.whyEn],
+    ['whyZh', story.whyZh],
+    ...story.sources.map((s, i): [MaterialSentence['part'], string] => [`source${i}`, s.excerpt]),
+  ];
+  const out: MaterialSentence[] = [];
+  for (const [part, text] of parts) {
+    for (const sentence of sentencesOf(text)) out.push({ n: out.length + 1, part, text: sentence });
+  }
+  return out;
+}
+
+/** A link as the producer proposes it: what code reads of a `ConnectionProposal`. */
+export interface ProposedConnection {
+  kind: PlanConnection['kind'];
+  storyIds: readonly number[];
+  label: string;
+  evidence: readonly CitedSentence[];
+  idea?: string | null;
+  close?: boolean | null;
+}
+
+/**
+ * Keeps the links the material can carry: a label, two or more distinct stories
+ * that are all in the plan, and for every story a sentence number that exists in
+ * its own material; the sentence text is filled in from the number. Everything
+ * here is a lookup: whether the cited sentences really show the link is for the
+ * script check, which sees them quoted next to every link the script draws. At
+ * most MAX_CONNECTIONS are kept; `closeOn` is the kept link the show closes on,
+ * if one asked to be. The reasons for every drop are returned for the log.
  */
 export function checkConnections(
-  connections: readonly PlanConnection[],
+  proposals: readonly ProposedConnection[],
   material: EpisodeMaterial,
   planned: ReadonlySet<number>,
-): { kept: PlanConnection[]; dropped: string[] } {
-  const stories = new Map(material.stories.map((s) => [s.storyId, s] as const));
+): { kept: PlanConnection[]; dropped: string[]; closeOn?: PlanConnection } {
+  const sentences = new Map(material.stories.map((s) => [s.storyId, materialSentences(s)] as const));
   const kept: PlanConnection[] = [];
   const dropped: string[] = [];
-  for (const connection of connections) {
-    const name = `connection "${connection.label}" (${connection.storyIds.join(', ')})`;
-    const ids = [...new Set(connection.storyIds)];
-    if (connection.label.trim() === '') {
+  let closeOn: PlanConnection | undefined;
+  for (const proposal of proposals) {
+    const name = `connection "${proposal.label}" (${proposal.storyIds.join(', ')})`;
+    const ids = [...new Set(proposal.storyIds)];
+    if (proposal.label.trim() === '') {
       dropped.push(`${name}: no label`);
       continue;
     }
@@ -104,19 +111,19 @@ export function checkConnections(
       dropped.push(`${name}: story ${outside.join(', ')} is not in the plan`);
       continue;
     }
-    // Exactly one validated quote per listed story survives: extra evidence
-    // (for unlisted stories, or a second invented quote) must not reach the
-    // writer labelled as checked material.
+    // One cited sentence per listed story: the first number that exists in that
+    // story's own material. Citations of other stories, or extra ones, go no further.
     const evidence = ids.map((id) => {
-      const story = stories.get(id);
-      const found = story
-        ? connection.evidence.find((e) => e.storyId === id && quoteInStory(e.quote, story))
-        : undefined;
-      return found ? { storyId: id, quote: found.quote.slice(0, 200) } : undefined;
+      for (const cite of proposal.evidence) {
+        if (cite.storyId !== id) continue;
+        const found = sentences.get(id)?.find((s) => s.n === cite.sentence);
+        if (found) return { storyId: id, sentence: found.n, quote: found.text };
+      }
+      return undefined;
     });
-    const unproven = ids.filter((_, i) => !evidence[i]);
-    if (unproven.length > 0) {
-      dropped.push(`${name}: no quote from the material of story ${unproven.join(', ')}`);
+    const uncited = ids.filter((_, i) => !evidence[i]);
+    if (uncited.length > 0) {
+      dropped.push(`${name}: no sentence of the material of story ${uncited.join(', ')} is cited`);
       continue;
     }
     if (kept.some((k) => k.storyIds.length === ids.length && k.storyIds.every((id) => ids.includes(id)))) {
@@ -127,14 +134,18 @@ export function checkConnections(
       dropped.push(`${name}: more than ${MAX_CONNECTIONS} connections`);
       continue;
     }
-    kept.push({
-      ...connection,
-      label: connection.label.trim().slice(0, 120),
+    const idea = proposal.idea?.trim();
+    const connection: PlanConnection = {
+      kind: proposal.kind,
+      label: proposal.label.trim().slice(0, 120),
       storyIds: ids,
       evidence: evidence.filter((e) => e !== undefined),
-    });
+      ...(idea ? { idea: idea.slice(0, 400) } : {}),
+    };
+    kept.push(connection);
+    if (proposal.close && !closeOn) closeOn = connection;
   }
-  return { kept, dropped };
+  return { kept, dropped, ...(closeOn ? { closeOn } : {}) };
 }
 
 /**
@@ -161,6 +172,74 @@ export function groupByConnections<T extends { storyId: number }>(
   };
   for (const item of items) place(item);
   return out;
+}
+
+// ---- Story IDs in the plan's prose ------------------------------------------
+
+/** "story 103", "stories 103 and 104", "第 103 条", "第 103、104 条": the forms the prompts themselves use. */
+const STORY_ID_REF =
+  /\bstor(?:y|ies)\s+#?(\d+(?:\s*(?:,|and|&)\s*#?\d+)*)|第\s*(\d+(?:\s*[、,，和与及]\s*\d+)*)\s*条/gi;
+
+/**
+ * The plan with every sentence of its prose that names, by ID, stories no kept
+ * connection links, removed. The plan is written before links are proposed, so
+ * a dropped link has no prose in it; IDs are the one way prose can refer to a
+ * story without anyone having to guess which story a name belongs to. Links
+ * written in words are the script check's to judge. Returns the plan and one
+ * note per removed sentence.
+ */
+export function scrubUnkeptLinks(
+  plan: EpisodePlan,
+  kept: readonly Pick<PlanConnection, 'storyIds'>[],
+): { plan: EpisodePlan; scrubbed: string[] } {
+  const planned = new Set([...plan.deep, ...plan.brief].map((item) => item.storyId));
+  const refs = (sentence: string, owner?: number): Set<number> => {
+    const found = new Set<number>(owner !== undefined ? [owner] : []);
+    for (const m of sentence.matchAll(STORY_ID_REF)) {
+      for (const digits of (m[1] ?? m[2] ?? '').match(/\d+/g) ?? []) {
+        if (planned.has(Number(digits))) found.add(Number(digits));
+      }
+    }
+    return found;
+  };
+  const allowed = (ids: Set<number>) =>
+    ids.size < 2 || kept.some((c) => [...ids].every((id) => c.storyIds.includes(id)));
+  const scrubbed: string[] = [];
+  const clean = (text: string, where: string, owner?: number): string => {
+    const sentences = sentencesOf(text);
+    const keep = sentences.filter((sentence) => {
+      const ids = refs(sentence, owner);
+      if (allowed(ids)) return true;
+      scrubbed.push(`${where}: removed a sentence naming stories ${[...ids].sort((a, b) => a - b).join(', ')}`);
+      return false;
+    });
+    return keep.length === sentences.length ? text : keep.join(' ').trim();
+  };
+
+  return {
+    plan: {
+      ...plan,
+      coldOpen: clean(plan.coldOpen, 'cold open'),
+      callbacks: clean(plan.callbacks, 'callbacks'),
+      deep: plan.deep.map((d) => ({
+        ...d,
+        why: clean(d.why, `story ${d.storyId} why`, d.storyId),
+        tension: clean(d.tension, `story ${d.storyId} tension`, d.storyId),
+        explain: clean(d.explain, `story ${d.storyId} explain`, d.storyId),
+        disagreement: clean(d.disagreement, `story ${d.storyId} disagreement`, d.storyId),
+        listenerQuestions: d.listenerQuestions
+          .map((q) => clean(q, `story ${d.storyId} question`, d.storyId))
+          .filter((q) => q.length > 0),
+      })),
+      brief: plan.brief.map((b) => ({ ...b, point: clean(b.point, `story ${b.storyId} point`, b.storyId) })),
+      closing: {
+        ...plan.closing,
+        recap: clean(plan.closing.recap, 'closing recap'),
+        idea: clean(plan.closing.idea, 'closing idea'),
+      },
+    },
+    scrubbed,
+  };
 }
 
 // ---- Guards on flow and voice -----------------------------------------------
@@ -212,36 +291,6 @@ const LINK_ZH =
 /** A bridge at the start of an item; inside a story it is ordinary talk. */
 const BRIDGE_EN = /^speaking of\b/i;
 const BRIDGE_ZH = /^(?:说到这个|说起(?:这个|刚才))/;
-
-/** Latin names in a story's Chinese text (Contoso, NovaModel 3): two stories naming one are related. */
-const GENERIC_NAMES = new Set([
-  'ai',
-  'api',
-  'gpu',
-  'cpu',
-  'llm',
-  'ml',
-  'sdk',
-  'ceo',
-  'app',
-  'apps',
-  'agent',
-  'agents',
-  'ok',
-  'us',
-  'eu',
-  'uk',
-]);
-
-function subjectTokens(story: EpisodeStory, outlets: ReadonlySet<string>): Set<string> {
-  const tokens = `${story.headlineZh} ${story.summaryZh}`.match(/[A-Za-z][A-Za-z0-9.+-]*/g) ?? [];
-  return new Set(
-    tokens
-      .filter((t) => /[A-Z0-9]/.test(t))
-      .map((t) => t.toLowerCase().replace(/[.+-]+$/, ''))
-      .filter((t) => t.length >= 2 && !GENERIC_NAMES.has(t) && !outlets.has(t)),
-  );
-}
 
 // ---- Item starts and announcements -----------------------------------------
 
@@ -398,7 +447,6 @@ export function flowProblems(script: EpisodeScript, context: FlowContext): strin
   });
 
   // ---- Links the plan did not keep ----
-  const outletsLower = new Set(outletNames.map((n) => n.toLowerCase()));
   const discussed = [
     ...new Set(
       flat
@@ -406,20 +454,19 @@ export function flowProblems(script: EpisodeScript, context: FlowContext): strin
         .flatMap((t) => (t.storyId !== undefined ? [t.storyId] : [])),
     ),
   ];
-  const stories = new Map(material.stories.map((s) => [s.storyId, s] as const));
-  const tokens = new Map(
-    discussed.map((id) => [
-      id,
-      stories.get(id) ? subjectTokens(stories.get(id) as EpisodeStory, outletsLower) : new Set<string>(),
-    ]),
-  );
+  // Only a kept connection licenses linking talk: two stories that name the
+  // same company are not thereby connected (the checked quotes decide).
   const groups: number[][] = (context.connections ?? []).map((c) => [...c.storyIds]);
-  for (const a of discussed) {
-    for (const b of discussed) {
-      if (a < b && [...(tokens.get(a) ?? [])].some((t) => tokens.get(b)?.has(t))) groups.push([a, b]);
-    }
-  }
   const linked = new Set(groups.flat());
+  const firstAt = new Map<number, number>();
+  flat.forEach((t, i) => {
+    if (t.storyId !== undefined && !firstAt.has(t.storyId)) firstAt.set(t.storyId, i);
+  });
+  /** A story's link is licensed only toward a partner the listener has already heard. */
+  const licensed = (storyId: number, at: number) =>
+    groups.some(
+      (g) => g.includes(storyId) && g.some((other) => other !== storyId && (firstAt.get(other) ?? Infinity) < at),
+    );
   const coversAll = discussed.length > 0 && groups.some((g) => discussed.every((id) => g.includes(id)));
   const allStories = language === 'en' ? ALL_STORIES_EN : ALL_STORIES_ZH;
   const link = language === 'en' ? LINK_EN : LINK_ZH;
@@ -431,19 +478,27 @@ export function flowProblems(script: EpisodeScript, context: FlowContext): strin
   }
   const unkept =
     'but the plan keeps no connection for it; let each story stand on its own, or link only stories the plan connects.';
-  const linkFinding = (text: string, storyId: number | undefined, startsItem: boolean): string | undefined => {
+  const linkFinding = (
+    text: string,
+    storyId: number | undefined,
+    startsItem: boolean,
+    at = Infinity,
+  ): string | undefined => {
     const clean = plainText(text);
     const all = allStories.exec(clean);
     if (all && !coversAll) return `"${all[0]}" claims every story is connected, ${unkept}`;
     const hit = link.exec(clean) ?? (startsItem ? bridge.exec(stripLead(text)) : null);
     if (!hit) return undefined;
-    const covered = storyId !== undefined ? linked.has(storyId) : linked.size > 0;
-    return covered ? undefined : `"${hit[0]}" links stories, ${unkept}`;
+    const covered = storyId !== undefined ? licensed(storyId, at) : linked.size > 0;
+    if (covered) return undefined;
+    return storyId !== undefined && linked.has(storyId)
+      ? `"${hit[0]}" links back before the connected story has come up; make the link once both stories have been heard.`
+      : `"${hit[0]}" links stories, ${unkept}`;
   };
   flat.forEach((t, i) => {
     const startsItem = itemOf.has(i) || t.turn.kind === 'transition';
     const storyId = itemOf.has(i) ? itemOf.get(i) : t.storyId;
-    const finding = linkFinding(t.turn.text, storyId, startsItem);
+    const finding = linkFinding(t.turn.text, storyId, startsItem, i);
     if (finding) problems.push(`${t.at}: ${finding}`);
   });
   for (const [field, text] of [

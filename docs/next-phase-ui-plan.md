@@ -69,7 +69,10 @@ a synthetic script breaking twelve of them passed every guard.
   up to two (shared, contrast, continues), each with a short quote from every
   story it links; code keeps a connection only when each quote is in that
   story's material, and puts those stories next to each other. With none kept,
-  the writer is told the stories are separate.
+  the writer is told the stories are separate. A quote must say what happened,
+  not just name a product both stories mention; a link may point back only to a
+  connected story the listener has already heard; and plan prose cannot carry a
+  link the check dropped (follow-up to the PR 69 review).
 - One genuine clarifying question per deep story at most, answered in plain
   words from the material (including its vocabulary definitions): what is new,
   why it matters, what it changes. Interpretation is marked as such.
@@ -91,8 +94,10 @@ flight, fit a phone, and meet AA contrast. No new buttons.
 
 Export re-renders only the exported day and its neighbours, so after this
 merges, re-export every past published date once (`pnpm export:edition
-<date>` per date) or the feed stops at T−2 on old-format pages. Empty
-published dates refuse and are skipped by the feed and archive.
+<date>` per date). Until a day is re-exported, "Load previous day" opens it
+as its own page instead of appending it to the feed (a day page without the
+feed markup is opened, not treated as a failure). Empty published dates
+refuse and are skipped by the feed and archive.
 
 ## Not in this round
 

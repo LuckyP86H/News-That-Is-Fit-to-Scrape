@@ -139,12 +139,31 @@ export const APP_JS_SOURCE = `
 
   // The feed: "Load previous day" appends the day before, taken from that
   // day's own page. One request at a time, and a day already shown is never
-  // added twice. After two failures in a row the control is followed as a
-  // plain link, so a lapsed sign-in goes through the login page.
+  // added twice. A request that hangs fails after LOAD_TIMEOUT_MS, so the
+  // control never stays busy. After two failures in a row the control is
+  // followed as a plain link, so a lapsed sign-in goes through the login page;
+  // a page that answers but is not a feed day (a sign-in page, or a day
+  // exported before the feed existed) is opened as that day's own page.
   var feed = document.querySelector('.feed');
   var status = document.getElementById('feed-status');
   var busy = false;
   var failures = 0;
+  var LOAD_TIMEOUT_MS = 15000;
+  // Every request has a deadline (the player has the same helper): one that
+  // never answers ends in the fail state instead of leaving the control busy.
+  function inTime(promise, ms, onLate) {
+    var timer;
+    var late = new Promise(function (resolve, reject) {
+      timer = setTimeout(function () {
+        if (onLate) onLate();
+        reject(new Error('timeout'));
+      }, ms);
+    });
+    return Promise.race([promise, late]).then(
+      function (value) { clearTimeout(timer); return value; },
+      function (error) { clearTimeout(timer); throw error; }
+    );
+  }
   function zh() { return root.getAttribute('data-lang') === 'zh'; }
   function visible(el) {
     if (!el) return '';
@@ -164,15 +183,29 @@ export const APP_JS_SOURCE = `
     link.setAttribute('aria-disabled', 'true');
     nav.setAttribute('aria-busy', 'true');
     say((zh() ? '正在加载：' : 'Loading ') + label);
-    fetch('/editions/' + date + '/', { credentials: 'same-origin', headers: { Accept: 'text/html' } })
-      .then(function (response) {
+    var controller = window.AbortController ? new AbortController() : null;
+    // The deadline covers the body too: headers can arrive and the page
+    // itself stall, which would leave the control busy just the same.
+    inTime(
+      fetch('/editions/' + date + '/', {
+        credentials: 'same-origin',
+        headers: { Accept: 'text/html' },
+        signal: controller ? controller.signal : undefined,
+      }).then(function (response) {
         if (!response.ok) throw new Error('http ' + response.status);
         return response.text();
-      })
+      }),
+      LOAD_TIMEOUT_MS,
+      function () { if (controller) controller.abort(); }
+    )
       .then(function (html) {
         var page = new DOMParser().parseFromString(html, 'text/html');
         var day = page.querySelector('.day[data-date="' + date + '"]');
-        if (!day) throw new Error('not a day page');
+        if (!day) {
+          say((zh() ? '正在打开：' : 'Opening ') + label);
+          location.assign(link.href);
+          return;
+        }
         var after = page.querySelector('.older');
         var shownDay = document.getElementById(day.id);
         if (!shownDay) {
@@ -199,6 +232,21 @@ export const APP_JS_SOURCE = `
         say((zh() ? '没能加载：' : 'Could not load ') + label);
       });
   }
+  // Opening a day as its own page leaves this page busy; coming back can
+  // restore it exactly as it was (bfcache), so the control must not stay busy.
+  addEventListener('pageshow', function (event) {
+    if (!event.persisted || !busy) return;
+    busy = false;
+    failures = 0;
+    var link = document.querySelector('.load');
+    if (link) {
+      link.removeAttribute('data-state');
+      link.removeAttribute('aria-disabled');
+      var nav = link.closest('.older');
+      if (nav) nav.removeAttribute('aria-busy');
+    }
+    say('');
+  });
   document.addEventListener('click', function (event) {
     var link = event.target.closest ? event.target.closest('.load') : null;
     if (!link || !feed || !window.DOMParser || !window.fetch) return;

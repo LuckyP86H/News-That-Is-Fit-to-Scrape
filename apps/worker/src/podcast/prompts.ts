@@ -7,8 +7,10 @@ import {
   type EpisodeScript,
   type EpisodeStory,
   type EpisodeWord,
+  materialSentences,
   numberContextLines,
   type PodcastLanguage,
+  type ProducerPlan,
   type ScriptRepairTarget,
   type ShowShape,
   storyDepth,
@@ -17,9 +19,10 @@ import {
 import type { LanguageConfig } from './config.ts';
 
 /** Bump when a prompt here changes: scripts are keyed on it and the show bible's version. */
-export const PODCAST_PROMPT_VERSION = 'p4';
+export const PODCAST_PROMPT_VERSION = 'p6';
 
 export const PRODUCER_MARKER = 'podcast producer';
+export const LINKS_MARKER = 'podcast link finder';
 export const WRITER_MARKER = 'podcast scriptwriter';
 export const REPAIR_MARKER = 'podcast script editor';
 export const CHECKER_MARKER = 'podcast script checker';
@@ -70,32 +73,45 @@ export function spokenOutlets(material: EpisodeMaterial, language: PodcastLangua
  * One story as the models see it: everything that may be said about it. The
  * checked vocabulary cards of the story come with it as concepts a listener may
  * not know, the only explanations a host may give beyond textbook knowledge.
+ * With `cite`, every sentence of the summaries, why-it-matters lines and article
+ * text carries its number (`materialSentences`), which a link cites as evidence.
  */
 export function storyBlock(
   story: EpisodeStory,
   language: PodcastLanguage,
   withText = true,
   concepts: readonly EpisodeWord[] = [],
+  cite = false,
 ): string {
   const depth = storyDepth(story);
   const spoken = (name: string) => (language === 'en' ? (SPOKEN_OUTLETS[name] ?? name) : name);
+  const numbered = cite ? materialSentences(story) : [];
+  const text = (part: string, plain: string) =>
+    cite
+      ? numbered
+          .filter((s) => s.part === part)
+          .map((s) => `[${s.n}] ${s.text}`)
+          .join(' ')
+      : plain;
   const lines = [
     `### story ${story.storyId} [${depth === 'full' ? 'enough material to discuss' : 'thin: a short mention at most'}${story.category ? `; ${story.category}` : ''}${story.importance ? `; importance ${story.importance}/5` : ''}]`,
     ...(story.editionDate ? [`edition: ${story.editionDate} (${spokenDate(story.editionDate, language)})`] : []),
     `outlet: ${[...new Set(story.sources.map((s) => spoken(s.name)))].join(', ')}`,
     `headline (en): ${story.headlineEn}`,
-    `summary (en): ${story.summaryEn}`,
+    `summary (en): ${text('summaryEn', story.summaryEn)}`,
     `headline (zh): ${story.headlineZh}`,
-    `summary (zh): ${story.summaryZh}`,
+    `summary (zh): ${text('summaryZh', story.summaryZh)}`,
   ];
-  if (story.whyEn) lines.push(`why it matters (en): ${story.whyEn}`);
-  if (story.whyZh) lines.push(`why it matters (zh): ${story.whyZh}`);
+  if (story.whyEn) lines.push(`why it matters (en): ${text('whyEn', story.whyEn)}`);
+  if (story.whyZh) lines.push(`why it matters (zh): ${text('whyZh', story.whyZh)}`);
   for (const c of concepts) lines.push(`concept a listener may not know: ${c.term}: ${c.definitionEn} / ${c.glossZh}`);
   if (withText) {
-    for (const source of story.sources) {
+    story.sources.forEach((source, i) => {
       lines.push(`original title (${spoken(source.name)}): ${source.title}`);
-      if (source.excerpt.trim()) lines.push(`article text (${spoken(source.name)}): ${source.excerpt.trim()}`);
-    }
+      if (source.excerpt.trim()) {
+        lines.push(`article text (${spoken(source.name)}): ${text(`source${i}`, source.excerpt.trim())}`);
+      }
+    });
   }
   return lines.join('\n');
 }
@@ -113,8 +129,9 @@ const conceptsFor = (material: EpisodeMaterial, storyId: number) => material.wor
 
 /**
  * The links the writer may draw, as code checked them: each kept connection
- * with its evidence, or a plain statement that there are none. Written by code
- * so a link the producer could not quote never reaches the script.
+ * with the sentence of each story's material it cites, or a plain statement
+ * that there are none. Written by code, so a link that was not checked never
+ * reaches the script, and every link arrives with the words that carry it.
  */
 export function connectionLines(plan: Pick<EpisodePlan, 'connections'>, language: PodcastLanguage): string {
   const kept = plan.connections ?? [];
@@ -125,17 +142,18 @@ export function connectionLines(plan: Pick<EpisodePlan, 'connections'>, language
   }
   const lines = kept.map((c) => {
     const evidence = c.evidence.map((e) => `story ${e.storyId}: "${e.quote}"`).join('; ');
+    const idea = c.idea ? ` ${c.idea}` : '';
     return language === 'en'
-      ? `- ${c.kind} "${c.label}", stories ${c.storyIds.join(' and ')} (the material says: ${evidence}). Say where the comparison stops.`
-      : `- ${c.kind}「${c.label}」，第 ${c.storyIds.join('、')} 条（材料原话：${evidence}）。要说清这个对比到哪里就不成立了。`;
+      ? `- ${c.kind} "${c.label}", stories ${c.storyIds.join(' and ')} (the material says: ${evidence}).${idea} Say where the comparison stops.`
+      : `- ${c.kind}「${c.label}」，第 ${c.storyIds.join('、')} 条（材料原话：${evidence}）。${idea}要说清这个对比到哪里就不成立了。`;
   });
   return language === 'en'
     ? [
-        "Connections (checked: each story's material says it). Link only these stories, only in these ways; let one story lead into the other with a short line of conversation, not an announcement:",
+        "Connections (each cites a sentence of every story's own material, quoted below; claim no more than those sentences show). Link only these stories, only in these ways; let one story lead into the other with a short line of conversation, not an announcement:",
         ...lines,
       ].join('\n')
     : [
-        '主线（已核对，每条消息的材料里都有原话）。只能按下面的方式把这些消息连起来，用一句对话自然带过去，不要报幕：',
+        '主线（每条都引了各条消息材料里的一句原话，见下；说的不能超出这几句话）。只能按下面的方式把这些消息连起来，用一句对话自然带过去，不要报幕：',
         ...lines,
       ].join('\n');
 }
@@ -190,9 +208,7 @@ export function producerPrompt(context: ShowContext): string {
     `Role: ${PRODUCER_MARKER} for a ${when.show} two-host AI-news podcast in ${language === 'en' ? 'English' : 'Mandarin Chinese'}. Hosts: ${a.name} and ${b.name}.`,
     `Plan ${when.periods} show before anyone writes a line. Think like a producer who has to keep one tired, sharp engineer listening for the whole commute.`,
     ...(material.fromDate
-      ? [
-          'This is the weekly show: the week’s stories that still matter on Saturday, not a day-by-day recap. A story continued on another day becomes one "continues" connection, its stories covered one after the other, unless you plan it otherwise.',
-        ]
+      ? ['This is the weekly show: the week’s stories that still matter on Saturday, not a day-by-day recap.']
       : []),
     '',
     'The show bible:',
@@ -202,8 +218,8 @@ export function producerPrompt(context: ShowContext): string {
     `1. Exactly ${shape.deepStories} deep stories, in running order, chosen only from stories marked "enough material to discuss". Pick for what two engineers could actually talk about: a real tension, a surprising mechanism, a decision someone now has to make. A press release with nothing in it is a poor choice even if its importance score is high.`,
     `2. Up to ${shape.briefStories} brief mentions from the other usable stories. Leave out anything with nothing worth saying, and anything duplicated.`,
     '3. For each deep story: the surprising way in, the questions a senior engineer would ask (say honestly which the material cannot answer), and where the second host doubts or pushes back. If the story turns on an idea a listener may not know (often one of its "concept a listener may not know" lines), name that one concept in "explain": the other host will ask about it once and get a plain answer built from the material, about what is new, why it matters and what it changes in practice. At most one per story, never a glossary; leave it empty when nothing needs explaining.',
-    '4. Connections: read the stories side by side and list what the reporting itself shows links them: the same thing happening twice (shared), two moves pulling in opposite directions (contrast), or one story continuing another (continues). For every story in a connection, copy a short phrase word for word from that story\'s material as evidence. A label may be general ("price cuts") when the quotes show it; a link you cannot quote from each story is not a connection. At most two; none is a normal answer. Order the stories so a listener can follow, with connected ones next to each other. Leave "thread" empty.',
-    `5. The closing strategy that ${when.periods} material actually supports, with its recap and idea: "thread" only to land a connection you listed; "question" only from a real tension inside one story or one connection; otherwise "takeaway". No motivational lines, no predictions stated as fact.`,
+    '4. Write every note about its own story. Links between stories are a separate step after this plan, where each link is checked against the material: do not relate stories to each other anywhere in this plan (not in a "why", a tension, the cold open, the callbacks or the closing).',
+    `5. The closing strategy that ${when.periods} material actually supports, with its recap and idea: "question" only from a real tension inside one story; otherwise "takeaway". (A close on a link between stories is chosen in the links step.) No motivational lines, no predictions stated as fact.`,
     '',
     'Use only what the material states. Do not add facts from your own knowledge about these events, companies or products.',
     language === 'zh' ? '用中文填写计划里的文字内容。' : '',
@@ -213,6 +229,33 @@ export function producerPrompt(context: ShowContext): string {
     '',
     `${when.periods.charAt(0).toUpperCase()}${when.periods.slice(1)} material:`,
     ...usable(material).map((s) => storyBlock(s, language, true, conceptsFor(material, s.storyId))),
+  ].join('\n');
+}
+
+/**
+ * The second producer step: links between the stories the plan kept, each
+ * citing one numbered sentence of every story's material. It comes after the
+ * plan so that nothing in the plan is written around a link the check then
+ * drops; a link's own words (its label and idea) travel inside it.
+ */
+export function linksPrompt(context: ShowContext, plan: Pick<ProducerPlan, 'deep' | 'brief'>): string {
+  const { show, material, language } = context;
+  const [a, b] = show.hosts;
+  const when = span(material);
+  const order = [...plan.deep, ...plan.brief].map((item) => item.storyId);
+  const stories = order.flatMap((id) => material.stories.filter((s) => s.storyId === id));
+  return [
+    `Role: ${LINKS_MARKER} for a ${when.show} two-host AI-news podcast in ${language === 'en' ? 'English' : 'Mandarin Chinese'}. Hosts: ${a.name} and ${b.name}.`,
+    `The producer has planned ${when.periods} show: ${order.map((id) => `story ${id}`).join(', ')}, in that order. Read these stories side by side and list what the reporting itself shows links them:`,
+    '- shared: the same kind of thing happening in both;',
+    '- contrast: two moves pulling in opposite directions;',
+    `- continues: one story continuing another${material.fromDate ? ' (in this weekly show, the same story on another day of the week)' : ''}.`,
+    "For every story in a link, give the number in brackets of the one sentence of that story's own material that shows it. The sentences must show the link themselves: two stories that mention the same company, product or topic are not thereby linked.",
+    `label: a few plain words ("price cuts"). idea: ${language === 'zh' ? 'in Chinese, ' : ''}what the link shows a listener and where the comparison stops, in one or two sentences. close: true for at most one link the show should end on.`,
+    'At most two links; none is a normal answer, and a forced link is worse than none. Use only what the material states.',
+    '',
+    `${when.periods.charAt(0).toUpperCase()}${when.periods.slice(1)} planned stories, every sentence numbered:`,
+    ...stories.map((s) => storyBlock(s, language, true, [], true)),
   ].join('\n');
 }
 
@@ -470,7 +513,7 @@ export function checkerPrompt(
     '- claims that someone, or the report, did not say, did not include, did not answer or declined something;',
     '- adds precision the material lacks ("on a single query", "today", "overnight", "directly") or widens it ("one benchmark" becoming "every workload");',
     '- invents a personal experience for a host, or gives a host a name, job, employer, team or past, in any turn including greetings;',
-    '- claims two stories share something, contrast or continue each other, or that the day or week has a theme, unless it is one of the checked connections listed below, stated only in that way (in any turn, including transitions, the open and the close);',
+    '- claims two stories share something, contrast or continue each other, or that the day or week has a theme, unless it is one of the checked connections listed below, stated only in that way and claiming no more than the sentences it quotes show (in any turn, including transitions, the open and the close);',
     '- in the closing "reflect" turn, adds a fact, tells the listener to buy or adopt something, or states a prediction as fact;',
     '- talks about "the source", "the summary" or missing text.',
     'The episode title, description and chapter titles are checked by the same standard: report them as turn 0.',
