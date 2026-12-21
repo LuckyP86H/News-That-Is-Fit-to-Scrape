@@ -17,6 +17,7 @@ import {
   ScriptVerdict,
   scriptFromDraft,
   scriptProblems,
+  scrubUnkeptLinks,
   showShape,
   storyDepth,
   verdictProblems,
@@ -139,7 +140,14 @@ export function tidyPlanWithDrops(plan: EpisodePlan, context: ShowContext): { pl
     plan.closing.strategy === 'thread' && kept.length === 0
       ? { ...plan.closing, strategy: 'takeaway' as const, idea: '' }
       : plan.closing;
-  return { plan: { ...plan, deep, brief, connections: kept, thread: '', closing }, dropped };
+  // A dropped connection must not reach the writer through the plan's prose.
+  const { plan: scrubbedPlan, scrubbed } = scrubUnkeptLinks(
+    { ...plan, deep, brief, connections: kept, thread: '', closing },
+    context.material,
+    kept,
+    spokenOutlets(context.material, context.language),
+  );
+  return { plan: scrubbedPlan, dropped: [...dropped, ...scrubbed] };
 }
 
 export function tidyPlan(plan: EpisodePlan, context: ShowContext): EpisodePlan {
@@ -157,7 +165,7 @@ export async function planEpisode(deps: ActivityDeps, config: PodcastConfig, con
   const { plan, dropped } = tidyPlanWithDrops(object, context);
   if (dropped.length > 0) {
     try {
-      Context.current().log.warn('Dropped plan connections the material does not support', { dropped });
+      Context.current().log.warn('Dropped plan links the material does not support', { dropped });
     } catch {
       // Outside an activity (a script or a test) there is no activity logger.
     }

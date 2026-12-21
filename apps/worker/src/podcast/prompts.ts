@@ -17,7 +17,7 @@ import {
 import type { LanguageConfig } from './config.ts';
 
 /** Bump when a prompt here changes: scripts are keyed on it and the show bible's version. */
-export const PODCAST_PROMPT_VERSION = 'p4';
+export const PODCAST_PROMPT_VERSION = 'p5';
 
 export const PRODUCER_MARKER = 'podcast producer';
 export const WRITER_MARKER = 'podcast scriptwriter';
@@ -202,7 +202,7 @@ export function producerPrompt(context: ShowContext): string {
     `1. Exactly ${shape.deepStories} deep stories, in running order, chosen only from stories marked "enough material to discuss". Pick for what two engineers could actually talk about: a real tension, a surprising mechanism, a decision someone now has to make. A press release with nothing in it is a poor choice even if its importance score is high.`,
     `2. Up to ${shape.briefStories} brief mentions from the other usable stories. Leave out anything with nothing worth saying, and anything duplicated.`,
     '3. For each deep story: the surprising way in, the questions a senior engineer would ask (say honestly which the material cannot answer), and where the second host doubts or pushes back. If the story turns on an idea a listener may not know (often one of its "concept a listener may not know" lines), name that one concept in "explain": the other host will ask about it once and get a plain answer built from the material, about what is new, why it matters and what it changes in practice. At most one per story, never a glossary; leave it empty when nothing needs explaining.',
-    '4. Connections: read the stories side by side and list what the reporting itself shows links them: the same thing happening twice (shared), two moves pulling in opposite directions (contrast), or one story continuing another (continues). For every story in a connection, copy a short phrase word for word from that story\'s material as evidence. A label may be general ("price cuts") when the quotes show it; a link you cannot quote from each story is not a connection. At most two; none is a normal answer. Order the stories so a listener can follow, with connected ones next to each other. Leave "thread" empty.',
+    '4. Connections: read the stories side by side and list what the reporting itself shows links them: the same thing happening twice (shared), two moves pulling in opposite directions (contrast), or one story continuing another (continues). For every story in a connection, copy a short phrase word for word from that story\'s material as evidence: a phrase that says what happened ("cut prices for NovaModel inference"), never a name alone ("NovaModel"), since two stories naming one product are not thereby connected. A label may be general ("price cuts") when the quotes show it; a link you cannot quote from each story is not a connection. At most two; none is a normal answer. Order the stories so a listener can follow, with connected ones next to each other. Leave "thread" empty.',
     `5. The closing strategy that ${when.periods} material actually supports, with its recap and idea: "thread" only to land a connection you listed; "question" only from a real tension inside one story or one connection; otherwise "takeaway". No motivational lines, no predictions stated as fact.`,
     '',
     'Use only what the material states. Do not add facts from your own knowledge about these events, companies or products.',

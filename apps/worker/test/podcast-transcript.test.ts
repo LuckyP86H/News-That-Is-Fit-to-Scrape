@@ -14,8 +14,10 @@ import {
   normalizeQuote,
   parseTargetedProblems,
   quoteInStory,
+  quoteSaysSomething,
   repeatedRejections,
   scriptMinutes,
+  scrubUnkeptLinks,
   showShape,
   speechUnits,
 } from '@newsroom/core';
@@ -637,12 +639,87 @@ describe('connections in the plan', () => {
       ],
     };
     expect(tidyPlanWithDrops(plan({ connections: [vague] }), context).dropped).toEqual([
-      expect.stringContaining('no quote from the material of story 102'),
+      expect.stringContaining('no quote from the material of story 101, 102'),
     ]);
     const unlabeled = { ...PRICE_CUTS, label: ' ' };
     expect(tidyPlanWithDrops(plan({ connections: [unlabeled] }), context).dropped).toEqual([
       expect.stringContaining('no label'),
     ]);
+  });
+
+  test('(2026-12-20 review of PR 69) a name alone is not evidence: two stories naming NovaModel are not thereby linked', () => {
+    for (const name of ['NovaModel', 'Example Lab', 'NovaModel 3', 'Contoso Cloud', '降价']) {
+      expect(quoteSaysSomething(name)).toBe(false);
+    }
+    for (const clause of [
+      'cut prices for NovaModel inference',
+      'non-commercial license',
+      '第二轮降价',
+      'The Price-Cuts  follow a move!',
+    ]) {
+      expect(quoteSaysSomething(clause)).toBe(true);
+    }
+    expect(quoteInStory('NovaModel', CONTOSO)).toBe(false);
+    expect(quoteInStory('cut prices for NovaModel inference', CONTOSO)).toBe(true);
+  });
+
+  test('(2026-12-20 review of PR 69) a dropped connection does not reach the writer through the plan prose', () => {
+    const leaky = plan({
+      connections: [],
+      coldOpen: 'Two price cuts in one week. Story 103 and story 104 are both about developer speed.',
+      deep: weeklyPlan(EN_HOSTS).deep.map((d) =>
+        d.storyId === 101
+          ? {
+              ...d,
+              tension: 'Who benefits. Northwind did the same thing two days later.',
+              listenerQuestions: ['Is Fabrikam cheaper now too?', 'When does the cut start?'],
+            }
+          : d,
+      ),
+    });
+    const { plan: tidy, dropped } = tidyPlanWithDrops(leaky, context);
+    const contoso = tidy.deep.find((d) => d.storyId === 101);
+    expect(contoso?.tension).toBe('Who benefits.');
+    expect(contoso?.listenerQuestions).toEqual(['When does the cut start?']);
+    expect(tidy.coldOpen).toBe('Two price cuts in one week.');
+    expect(dropped).toEqual([
+      'cold open: removed a sentence linking stories 103, 104',
+      'story 101 tension: removed a sentence linking stories 101, 102',
+      'story 101 question: removed a sentence linking stories 101, 103',
+    ]);
+  });
+
+  test('a kept connection, and a story citing its own reporting, keep their sentences', () => {
+    const withLink = plan({
+      deep: weeklyPlan(EN_HOSTS).deep.map((d) =>
+        d.storyId === 101 ? { ...d, tension: 'Who benefits. Northwind did the same thing two days later.' } : d,
+      ),
+    });
+    expect(tidyPlanWithDrops(withLink, context).plan.deep.find((d) => d.storyId === 101)?.tension).toBe(
+      'Who benefits. Northwind did the same thing two days later.',
+    );
+    // Northwind's own excerpt says its cut came after Contoso's: that is its reporting, not an invented link.
+    const own = plan({
+      connections: [],
+      deep: weeklyPlan(EN_HOSTS).deep.map((d) =>
+        d.storyId === 102 ? { ...d, why: "It is the second round of price cuts, after Contoso's." } : d,
+      ),
+    });
+    const { plan: tidy, dropped } = tidyPlanWithDrops(own, context);
+    expect(tidy.deep.find((d) => d.storyId === 102)?.why).toBe(
+      "It is the second round of price cuts, after Contoso's.",
+    );
+    expect(dropped).toEqual([]);
+    expect(scrubUnkeptLinks(weeklyPlan(EN_HOSTS), weeklyMaterial(), [PRICE_CUTS]).scrubbed).toEqual([]);
+  });
+
+  test('(2026-12-20 review of PR 69) a connected story may point back only to a partner already heard', () => {
+    const early = withTurn(goodWeeklyEn(), 5, () => 'Same pattern as the last one, really. The cut starts in January.');
+    expect(weeklyFindings('en', early)).toEqual([
+      expect.stringMatching(/^Turn 5 \(.*links back before the connected story/),
+    ]);
+    // Turn 13 is inside Northwind, after Contoso: the kept connection licenses it.
+    expect(weeklyFindings('en', goodWeeklyEn())).toEqual([]);
   });
 
   test('a story outside the plan drops the connection', () => {
@@ -749,7 +826,7 @@ describe('prompt lines written by code', () => {
   });
 
   test('versions moved with the meaning', () => {
-    expect(PODCAST_PROMPT_VERSION).toBe('p4');
+    expect(PODCAST_PROMPT_VERSION).toBe('p5');
     expect(loadShowBible('en').version).toBe('10');
     expect(loadShowBible('zh').version).toBe('14');
   });
