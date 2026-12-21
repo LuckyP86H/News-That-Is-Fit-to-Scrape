@@ -10,6 +10,7 @@
 import type { EpisodeScript, PodcastLanguage, ScriptSegment, ScriptTurn } from './episode.ts';
 import type { EpisodeMaterial, EpisodeStory } from './podcast-material.ts';
 import type { CitedSentence, EpisodePlan, PlanConnection } from './podcast-plan.ts';
+import { sentences } from './sentences.ts';
 
 // ---- Connections in the plan ------------------------------------------------
 
@@ -29,13 +30,12 @@ export function storyTexts(story: EpisodeStory): string[] {
   ];
 }
 
-// Unicode sentence boundaries (UAX #29): one rule for every language, no list of abbreviations or particles.
-const SENTENCES = new Intl.Segmenter('und', { granularity: 'sentence' });
-
-/** A text cut into its sentences, trimmed. */
-export function sentencesOf(text: string): string[] {
-  return [...SENTENCES.segment(text)].map((s) => s.segment.trim()).filter((s) => s.length > 0);
-}
+/**
+ * A text cut into its sentences, trimmed: the splitter the site's teasers use, which
+ * keeps "Mr. Lin" and "the U.S. unit" whole (Intl.Segmenter cut them into two
+ * citations; recurring error 18).
+ */
+export const sentencesOf = (text: string): string[] => sentences(text);
 
 /** One numbered sentence of a story's material, and the part of the material it comes from. */
 export interface MaterialSentence {
