@@ -701,6 +701,26 @@ describe('connections in the plan', () => {
     ]);
   });
 
+  test('(2026-12-21 review of PR 70) a common word inside a name is not that name: a script change is not Fabrikam Script', () => {
+    const plain = plan({
+      connections: [],
+      deep: weeklyPlan(EN_HOSTS).deep.map((d) =>
+        d.storyId === 101 ? { ...d, tension: 'Batch users may not need a script change.' } : d,
+      ),
+    });
+    const { plan: tidy, dropped } = tidyPlanWithDrops(plain, context);
+    expect(tidy.deep.find((d) => d.storyId === 101)?.tension).toBe('Batch users may not need a script change.');
+    expect(dropped).toEqual([]);
+    // Written as the name, it is still a link the plan does not keep.
+    const named = plan({
+      connections: [],
+      deep: weeklyPlan(EN_HOSTS).deep.map((d) =>
+        d.storyId === 101 ? { ...d, tension: 'Who benefits. Fabrikam Script users, maybe.' } : d,
+      ),
+    });
+    expect(tidyPlanWithDrops(named, context).plan.deep.find((d) => d.storyId === 101)?.tension).toBe('Who benefits.');
+  });
+
   test('a kept connection, and a story citing its own reporting, keep their sentences', () => {
     const withLink = plan({
       deep: weeklyPlan(EN_HOSTS).deep.map((d) =>

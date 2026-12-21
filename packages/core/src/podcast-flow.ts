@@ -190,7 +190,15 @@ export function groupByConnections<T extends { storyId: number }>(
 
 const STORY_ID_REF = /\bstor(?:y|ies) #?(\d+)\b|第\s*(\d+)\s*条/gi;
 const SENTENCE = /[^.!?。！？]+[.!?。！？]*\s*/g;
-const nameMatcher = (name: string) => new RegExp(`(?<![A-Za-z0-9])${escapeRegex(name)}(?![A-Za-z0-9])`, 'i');
+const nameMatcher = (name: string) => new RegExp(`(?<![A-Za-z0-9])${escapeRegex(name)}(?![A-Za-z0-9])`, 'gi');
+/**
+ * Whether a sentence names it: written as a name, capitalised or with a digit.
+ * "Fabrikam Script" makes "script" a name token, but "a script change" is not
+ * Fabrikam (2026-12-21 review of PR 70).
+ */
+const namesIt = (matcher: RegExp, text: string) =>
+  [...text.matchAll(matcher)].some((m) => /^[\p{Lu}\p{N}]/u.test(m[0]));
+const mentionsIt = (matcher: RegExp, text: string) => [...text.matchAll(matcher)].length > 0;
 
 /**
  * The plan with every sentence of its prose that links stories no kept
@@ -228,8 +236,8 @@ export function scrubUnkeptLinks(
       if (planned.includes(id)) found.add(id);
     }
     for (const name of names) {
-      if (name.id === owner || !name.match.test(sentence)) continue;
-      if (owner !== undefined && name.match.test(ownText.get(owner) ?? '')) continue;
+      if (name.id === owner || !namesIt(name.match, sentence)) continue;
+      if (owner !== undefined && mentionsIt(name.match, ownText.get(owner) ?? '')) continue;
       found.add(name.id);
     }
     return found;
