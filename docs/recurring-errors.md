@@ -6,6 +6,8 @@ the incidents behind it, and the check that now fails when it comes back. Add a 
 (or an incident to a row) whenever a class repeats, and name tests after the incident
 they gate, e.g. `(2026-12-16 story-341: …)`. Fixtures stay synthetic (see
 `evals/news/cases.json`).
+Every file and function a Gate cell names must exist (`recurring-errors-doc.test.ts`), so a
+row cannot keep pointing at a check a refactor removed.
 
 | # | Recurring error | Incidents | Gate (fails when it comes back) |
 |---|---|---|---|
