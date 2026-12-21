@@ -217,7 +217,12 @@ export function runningOrderLines(
   });
   const count = lines.length + 2;
   return language === 'en'
-    ? ['Running order (segments in exactly this order):', '1. "open" segment: the welcome.', ...lines, `${count}. "close" segment.`].join('\n')
+    ? [
+        'Running order (segments in exactly this order):',
+        '1. "open" segment: the welcome.',
+        ...lines,
+        `${count}. "close" segment.`,
+      ].join('\n')
     : ['节目顺序（段落严格按这个顺序）：', '1. "open" 段：开场欢迎。', ...lines, `${count}. "close" 段。`].join('\n');
 }
 

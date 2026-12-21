@@ -393,7 +393,8 @@ export function scriptProblems(script: EpisodeScript, context: GuardContext): st
         `${at}: ${observeRun} opinion turns in a row; let the other host answer, ask, or add the next fact instead.`,
       );
     }
-    if (!isQuestion(turn.text) || segment.kind === 'close' || turn.kind === 'reflect' || turn.kind === 'signoff') return;
+    if (!isQuestion(turn.text) || segment.kind === 'close' || turn.kind === 'reflect' || turn.kind === 'signoff')
+      return;
     const next = flat[i + 1];
     if (!next || next.segment !== segment) {
       problems.push(`${at}: the question is left hanging as the segment ends; answer it in the next turn, or cut it.`);

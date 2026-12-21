@@ -11,12 +11,12 @@ import {
   type EpisodePlan,
   type EpisodeScript,
   type EpisodeStory,
-  type ScriptTurn,
   flowProblems,
   materialSentences,
   ProducerPlan,
   parseTargetedProblems,
   repeatedRejections,
+  type ScriptTurn,
   scriptMinutes,
   scrubUnkeptLinks,
   sentencesOf,
@@ -490,10 +490,12 @@ describe('(2026-12-21 published episodes) the conversation has two roles and an 
   const findings = (language: Lang, script: EpisodeScript) => weeklyFindings(language, script);
   const kinds = (script: EpisodeScript, change: Record<number, ScriptTurn['kind']>) => {
     const copy = structuredClone(script);
-    copy.segments.flatMap((s) => s.turns).forEach((turn, i) => {
-      const kind = change[i + 1];
-      if (kind) turn.kind = kind;
-    });
+    copy.segments
+      .flatMap((s) => s.turns)
+      .forEach((turn, i) => {
+        const kind = change[i + 1];
+        if (kind) turn.kind = kind;
+      });
     return copy;
   };
   test.each(['en', 'zh'] as const)('%s: four opinion turns in a row are flagged on the fourth', (language) => {
