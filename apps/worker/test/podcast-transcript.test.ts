@@ -11,6 +11,7 @@ import {
   type EpisodePlan,
   type EpisodeScript,
   type EpisodeStory,
+  type ScriptTurn,
   flowProblems,
   materialSentences,
   ProducerPlan,
@@ -151,6 +152,42 @@ interface Case {
 
 const EN_CASES: Case[] = [
   {
+    name: '(2026-12-19 episode) a turn that reads out five figures',
+    language: 'en',
+    mutate: (s) =>
+      withTurn(s, 26, () => "Contoso's 40 percent, the 24-hour window, Northwind's 20 free hours, and 90 down to 12."),
+    turns: [26],
+    says: 'numbers in one turn',
+  },
+  {
+    name: '(2026-12-19 episode) a list of names in one sentence',
+    language: 'en',
+    mutate: (s) => withTurn(s, 26, () => 'Contoso, Northwind, Fabrikam, Tailspin, Acme and Example Wire all had news.'),
+    turns: [26],
+    says: 'a list of',
+  },
+  {
+    name: '(2026-12-19 episode) a question left hanging as the story ends',
+    language: 'en',
+    mutate: (s) => withTurn(s, 26, () => 'Is that the default for new projects too?'),
+    turns: [26],
+    says: 'left hanging',
+  },
+  {
+    name: '(2026-12-19 episode) a question answered with a question',
+    language: 'en',
+    mutate: (s) => withTurn(s, 20, () => 'Have you ever waited on a full type check after a one-line edit?'),
+    turns: [20],
+    says: 'answers a question with another question',
+  },
+  {
+    name: '(owner, 2026-12-21) a weekly goodbye that never says next week',
+    language: 'en',
+    mutate: (s) => setTurns(s, { 33: "That's it from us. Thanks for listening, Leo.", 34: 'You too. Bye, everyone.' }),
+    turns: [34],
+    says: 'back next week',
+  },
+  {
     name: 'G1 bridge into an unconnected story',
     language: 'en',
     mutate: (s) =>
@@ -271,6 +308,27 @@ const EN_CASES: Case[] = [
 ];
 
 const ZH_CASES: Case[] = [
+  {
+    name: '(2026-12-19 episode) a list of names in one sentence',
+    language: 'zh',
+    mutate: (s) => withTurn(s, 26, () => 'Contoso、Northwind、Fabrikam、Tailspin、Acme 这周都有动静。'),
+    turns: [26],
+    says: 'a list of',
+  },
+  {
+    name: '(2026-12-19 episode) a question left hanging as the story ends',
+    language: 'zh',
+    mutate: (s) => withTurn(s, 26, () => '那新项目也是默认打开吗？'),
+    turns: [26],
+    says: 'left hanging',
+  },
+  {
+    name: '(owner, 2026-12-21) a weekly goodbye that never says next week',
+    language: 'zh',
+    mutate: (s) => setTurns(s, { 33: '这周就聊到这儿，谢谢收听。', 34: '你也是。大家拜拜。' }),
+    turns: [34],
+    says: 'back next week',
+  },
   {
     name: 'G1 bridge into an unconnected story',
     language: 'zh',
@@ -425,6 +483,39 @@ describe('BAD: one mutation of a GOOD weekly transcript', () => {
         old,
       ).length,
     ).toBeGreaterThan(0);
+  });
+});
+
+describe('(2026-12-21 published episodes) the conversation has two roles and an ending', () => {
+  const findings = (language: Lang, script: EpisodeScript) => weeklyFindings(language, script);
+  const kinds = (script: EpisodeScript, change: Record<number, ScriptTurn['kind']>) => {
+    const copy = structuredClone(script);
+    copy.segments.flatMap((s) => s.turns).forEach((turn, i) => {
+      const kind = change[i + 1];
+      if (kind) turn.kind = kind;
+    });
+    return copy;
+  };
+  test.each(['en', 'zh'] as const)('%s: four opinion turns in a row are flagged on the fourth', (language) => {
+    const script = kinds(goodWeekly(language), { 23: 'observe', 24: 'observe', 25: 'observe', 26: 'observe' });
+    expect(findings(language, script).filter((f) => f.includes('opinion turns in a row'))).toEqual([
+      expect.stringMatching(/^Turn 26 /),
+    ]);
+  });
+  test.each(['en', 'zh'] as const)('%s: the host reading the facts instead of the explainer is flagged', (language) => {
+    const script = structuredClone(goodWeekly(language));
+    const [host, explainer] = hostsOf(language);
+    for (const segment of script.segments.filter((s) => s.kind === 'story')) {
+      for (const turn of segment.turns) turn.speaker = turn.speaker === host ? explainer : host;
+    }
+    expect(findings(language, script).some((f) => f.includes(`${host} reads more of the stories' facts`))).toBe(true);
+  });
+  test.each(['en', 'zh'] as const)('%s: a close of a recap and a goodbye is too abrupt', (language) => {
+    const script = structuredClone(goodWeekly(language));
+    const close = script.segments.at(-1);
+    if (!close) throw new Error('no close');
+    close.turns = [close.turns[0], close.turns.at(-1)].filter((t): t is ScriptTurn => Boolean(t));
+    expect(findings(language, script).some((f) => f.startsWith('The close is too abrupt'))).toBe(true);
   });
 });
 
@@ -948,9 +1039,9 @@ describe('prompt lines written by code', () => {
   });
 
   test('versions moved with the meaning', () => {
-    expect(PODCAST_PROMPT_VERSION).toBe('p6');
-    expect(loadShowBible('en').version).toBe('10');
-    expect(loadShowBible('zh').version).toBe('14');
+    expect(PODCAST_PROMPT_VERSION).toBe('p7');
+    expect(loadShowBible('en').version).toBe('11');
+    expect(loadShowBible('zh').version).toBe('16');
   });
 });
 

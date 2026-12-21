@@ -58,24 +58,49 @@ export const PlanConnection = z.object({
 export type PlanConnection = z.infer<typeof PlanConnection>;
 
 export const EpisodePlan = z.object({
-  coldOpen: z.string().describe('The one concrete detail the show opens on, and why it hooks a software engineer'),
+  coldOpen: z
+    .string()
+    .describe(
+      'What the welcome tells the listener about the week in a sentence: the one concrete thing that makes it worth listening, not a list of every story',
+    ),
   deep: z
     .array(
       z.object({
         storyId: z.number().int(),
         why: z.string().describe('Why this story earns depth today'),
         lead: z.string().describe('The host who brings this story'),
+        topic: z
+          .string()
+          .nullish()
+          .describe(
+            "This story's subject in two to four plain words, as a listener would name it ('database defaults', 'chip exports')",
+          ),
         tension: z.string().describe('What is surprising, unclear or arguable in it'),
         listenerQuestions: z
           .array(z.string())
-          .describe('Questions a senior engineer would ask; say which ones the material cannot answer'),
+          .describe(
+            'Questions a senior engineer would ask that the material answers; at most one it cannot, starting with "open:"',
+          ),
         explain: z.string().describe('The one term or concept worth explaining, or empty'),
         disagreement: z.string().describe('Where the other host pushes back or doubts, or empty'),
       }),
     )
     .describe('The stories discussed in depth, in running order'),
   brief: z
-    .array(z.object({ storyId: z.number().int(), point: z.string().describe('The one thing worth saying') }))
+    .array(
+      z.object({
+        storyId: z.number().int(),
+        point: z.string().describe('The one thing worth saying'),
+        topic: z.string().nullish().describe("This story's subject in two to four plain words"),
+        with: z
+          .number()
+          .int()
+          .nullish()
+          .describe(
+            'The deep storyId this item is heard right after, when both are about the same subject; null for the quick round',
+          ),
+      }),
+    )
     .describe('Stories mentioned in a line or two, in running order'),
   connections: z
     .array(PlanConnection)
@@ -86,7 +111,9 @@ export const EpisodePlan = z.object({
   callbacks: z.string().describe('A later moment that can refer back to something said earlier, or empty'),
   closing: z.object({
     strategy: z.enum(CLOSING_STRATEGIES),
-    recap: z.string().describe('The one-breath recap of what mattered today'),
+    recap: z
+      .string()
+      .describe('The two or three stories worth recalling at the end, each in a few vivid words; never every story'),
     idea: z
       .string()
       .describe(
@@ -105,7 +132,9 @@ export type EpisodePlan = z.infer<typeof EpisodePlan>;
 export const ProducerPlan = EpisodePlan.omit({ connections: true, thread: true }).extend({
   closing: z.object({
     strategy: z.enum(['question', 'takeaway']),
-    recap: z.string().describe('The one-breath recap of what mattered, story by story'),
+    recap: z
+      .string()
+      .describe('The two or three stories worth recalling at the end, each in a few vivid words; never every story'),
     idea: z
       .string()
       .describe('For question: one real tension inside one story; for takeaway: one concrete thing to check'),
@@ -450,4 +479,85 @@ export function applyScriptPatch(
     target.metaTitle || target.metaDescription || target.metaSegments === 'all' || target.metaSegments.length > 0;
   const addressedAll = target.turns.every((t) => changedTurns.has(t)) && (!hasMetaTarget || metaChanged);
   return { script: { ...script, title, description, segments }, changed, addressedAll };
+}
+
+/** How a segment follows the one before it, which decides what its transition may say. */
+export type SegmentLink = 'first' | 'connected' | 'same-subject' | 'new-subject';
+
+export interface RunningOrderItem {
+  kind: 'story' | 'brief';
+  storyIds: number[];
+  /** For a story: the host who brings it. */
+  lead?: string;
+  topic?: string;
+  /** Companion brief items follow their deep story; the rest form the quick round. */
+  role: 'deep' | 'companion' | 'quick-round';
+  link: SegmentLink;
+}
+
+const sameTopic = (a?: string | null, b?: string | null) =>
+  Boolean(a?.trim() && b?.trim() && a.trim().toLowerCase() === b.trim().toLowerCase());
+
+/**
+ * The episode's running order as segments: each deep story, the brief items
+ * that go with it right after it (`with`), then the quick round. Each segment
+ * says how it follows the one before: through a kept connection, on the same
+ * subject (the same topic, or a companion of its deep story), or as a new
+ * subject. Code decides this, so a transition is only ever licensed by the
+ * plan, never by the writer's sense that two stories feel alike.
+ */
+export function runningOrder(plan: Pick<EpisodePlan, 'deep' | 'brief' | 'connections'>): RunningOrderItem[] {
+  const groups = (plan.connections ?? []).map((c) => c.storyIds);
+  const connected = (a: number[], b: number[]) =>
+    groups.some((g) => a.some((x) => g.includes(x)) && b.some((y) => g.includes(y)));
+  const deepIds = new Set(plan.deep.map((d) => d.storyId));
+  const companions = new Map<number, typeof plan.brief>();
+  const quick: typeof plan.brief = [];
+  for (const item of plan.brief) {
+    const anchor = typeof item.with === 'number' && deepIds.has(item.with) ? item.with : undefined;
+    if (anchor === undefined) quick.push(item);
+    else companions.set(anchor, [...(companions.get(anchor) ?? []), item]);
+  }
+  const order: RunningOrderItem[] = [];
+  const link = (ids: number[], topic: string | undefined, companion: boolean): SegmentLink => {
+    const prev = order.at(-1);
+    if (!prev) return 'first';
+    if (connected(prev.storyIds, ids)) return 'connected';
+    if (companion || sameTopic(prev.topic, topic)) return 'same-subject';
+    return 'new-subject';
+  };
+  for (const d of plan.deep) {
+    const topic = d.topic?.trim() || undefined;
+    order.push({
+      kind: 'story',
+      storyIds: [d.storyId],
+      lead: d.lead,
+      ...(topic ? { topic } : {}),
+      role: 'deep',
+      link: link([d.storyId], topic, false),
+    });
+    for (const b of companions.get(d.storyId) ?? []) {
+      const bTopic = b.topic?.trim() || topic;
+      order.push({
+        kind: 'brief',
+        storyIds: [b.storyId],
+        ...(bTopic ? { topic: bTopic } : {}),
+        role: 'companion',
+        link: link([b.storyId], bTopic, true),
+      });
+    }
+  }
+  if (quick.length > 0) {
+    order.push({
+      kind: 'brief',
+      storyIds: quick.map((q) => q.storyId),
+      role: 'quick-round',
+      link: link(
+        quick.map((q) => q.storyId),
+        undefined,
+        false,
+      ),
+    });
+  }
+  return order;
 }

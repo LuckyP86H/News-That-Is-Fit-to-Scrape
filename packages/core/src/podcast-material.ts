@@ -42,7 +42,8 @@ export interface EpisodeMaterial {
   /** Word-of-the-day candidates; empty when no card passed the check. */
   words: EpisodeWord[];
   /** Titles of up to two earlier episodes, for callbacks the database confirms. */
-  recentEpisodes: { date: string; title: string }[];
+  /** The last ready episodes; `opening` is the first lines of each one's welcome. */
+  recentEpisodes: { date: string; title: string; opening?: string }[];
   /** True when no earlier episode in this language exists. */
   firstEpisode: boolean;
 }

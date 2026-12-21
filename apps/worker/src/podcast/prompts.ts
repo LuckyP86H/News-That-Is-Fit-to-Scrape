@@ -11,6 +11,7 @@ import {
   numberContextLines,
   type PodcastLanguage,
   type ProducerPlan,
+  runningOrder,
   type ScriptRepairTarget,
   type ShowShape,
   storyDepth,
@@ -19,7 +20,7 @@ import {
 import type { LanguageConfig } from './config.ts';
 
 /** Bump when a prompt here changes: scripts are keyed on it and the show bible's version. */
-export const PODCAST_PROMPT_VERSION = 'p6';
+export const PODCAST_PROMPT_VERSION = 'p7';
 
 export const PRODUCER_MARKER = 'podcast producer';
 export const LINKS_MARKER = 'podcast link finder';
@@ -159,6 +160,68 @@ export function connectionLines(plan: Pick<EpisodePlan, 'connections'>, language
 }
 
 /**
+ * The hosts' two jobs (show bibles, "The hosts"): the first host hosts, the
+ * second explains. Published episodes before this split had both hosts read
+ * facts and trade opinions, which listeners heard as two separate readings
+ * (2026-12-21: about half of every episode's turns were opinions, and either
+ * host delivered the news).
+ */
+export function hostRoles(show: LanguageConfig, language: PodcastLanguage): string {
+  const [a, b] = show.hosts;
+  return language === 'en'
+    ? `Roles: ${a.name} hosts. ${a.name} welcomes the listener, asks the listener's questions, checks an answer by putting it in plainer words, moves from story to story with a line that says why it comes next, and runs the close. ${b.name} explains: ${b.name} brings most of the facts, one at a time, answers the questions, and explains the one idea a story turns on. In the quick round either can bring an item.`
+    : `分工：${a.name}主持。开场欢迎听众、替听众提问、用大白话复述核对、在消息之间用一句话说明为什么接着聊它，并主持结尾。${b.name}讲解：大部分事实由${b.name}一次一个地讲，回答问题，解释一条消息绕不开的那个概念。快讯里谁都可以带一条。`;
+}
+
+/**
+ * The running order as the writer must follow it, with what each segment's
+ * transition may say. Code decides how segments follow each other
+ * (`runningOrder`), so a bridge between two stories is licensed by the plan.
+ */
+export function runningOrderLines(
+  plan: Pick<EpisodePlan, 'deep' | 'brief' | 'connections'>,
+  language: PodcastLanguage,
+): string {
+  const how =
+    language === 'en'
+      ? {
+          first: 'the welcome leads into it',
+          connected: 'follows through a connection listed under Connections',
+          'same-subject':
+            'same subject as the segment before: a short bridge may name that subject; it claims no shared pattern, cause or theme',
+          'new-subject':
+            "a new subject: one short line says where we're going or who it matters to; no link to the story before",
+        }
+      : {
+          first: '由开场引出',
+          connected: '通过下面"主线"里列出的联系接上',
+          'same-subject': '和上一段同一个话题：一句话带过去，可以点出这个话题，但不说两条有同样的规律、因果或主题',
+          'new-subject': '换了话题：一句话说清要聊什么、跟谁有关，不和上一条扯上关系',
+        };
+  const lines = runningOrder(plan).map((item, i) => {
+    const n = i + 2;
+    const topic = item.topic ? (language === 'en' ? ` (${item.topic})` : `（${item.topic}）`) : '';
+    if (item.kind === 'story') {
+      return language === 'en'
+        ? `${n}. "story" segment, story ${item.storyIds[0]}${topic}, opened by ${item.lead}: ${how[item.link]}.`
+        : `${n}. "story" 段，第 ${item.storyIds[0]} 条${topic}，由${item.lead}起头：${how[item.link]}。`;
+    }
+    if (item.role === 'companion') {
+      return language === 'en'
+        ? `${n}. "brief" segment, story ${item.storyIds[0]}${topic}, two to four turns right after the story before: ${how[item.link]}.`
+        : `${n}. "brief" 段，第 ${item.storyIds[0]} 条${topic}，紧接上一条讲两到四个回合：${how[item.link]}。`;
+    }
+    return language === 'en'
+      ? `${n}. "brief" segment, the quick round: stories ${item.storyIds.join(', ')}, two to four turns each: ${how[item.link]}.`
+      : `${n}. "brief" 段，快讯：第 ${item.storyIds.join('、')} 条，每条两到四个回合：${how[item.link]}。`;
+  });
+  const count = lines.length + 2;
+  return language === 'en'
+    ? ['Running order (segments in exactly this order):', '1. "open" segment: the welcome.', ...lines, `${count}. "close" segment.`].join('\n')
+    : ['节目顺序（段落严格按这个顺序）：', '1. "open" 段：开场欢迎。', ...lines, `${count}. "close" 段。`].join('\n');
+}
+
+/**
  * How the goodbye fits the calendar. The daily episodes run on weekdays and the
  * weekly one on Saturday, so a Friday or a weekly "see you tomorrow" is false.
  */
@@ -166,8 +229,8 @@ export function signoffLine(material: EpisodeMaterial, language: PodcastLanguage
   const weekday = new Date(`${material.date}T12:00:00Z`).getUTCDay();
   if (material.fromDate) {
     return language === 'en'
-      ? 'Sign-off: the goodbye is for the week; never say "tomorrow".'
-      : '道别：这是一周的道别，不说"明天见"。';
+      ? 'Sign-off: the goodbye is for the week: thank the listener and say you\'ll be back next week; never say "tomorrow", and name no day or time.'
+      : '道别：这是一周的道别：谢谢收听，说下周再见；不说"明天见"，不说哪天、几点。';
   }
   if (weekday === 5) {
     return language === 'en'
@@ -185,11 +248,11 @@ function dayFacts(context: ShowContext): string {
   return [
     ...(material.fromDate
       ? [
-          `week: ${material.fromDate} to ${material.date} (say it as "the week to ${spokenDate(material.date, language)}"); a story's own day is its "edition" line, said as a weekday ("on Tuesday"), never "today" or "yesterday"`,
+          `week: ${material.fromDate} to ${material.date} (naming it is optional; if the welcome does, say "the week to ${spokenDate(material.date, language)}" in your own sentence); a story's own day is its "edition" line, said as a weekday ("on Tuesday"), never "today" or "yesterday"`,
           `stories: the week's top ${material.stories.length} from ${editions.length} editions; usable for the show: ${usable(material).length}`,
         ]
       : [
-          `date: ${material.date} (say it as "${spokenDate(material.date, language)}")`,
+          `date: ${material.date} (if you say it: "${spokenDate(material.date, language)}")`,
           `stories in today's edition: ${material.stories.length}; usable for the show: ${usable(material).length}`,
         ]),
     ...(material.recentEpisodes.length > 0
@@ -197,6 +260,9 @@ function dayFacts(context: ShowContext): string {
           `earlier episodes (a callback is allowed only to these, and only by their title): ${material.recentEpisodes.map((e) => `${e.date} "${e.title}"`).join('; ')}`,
         ]
       : ['earlier episodes: none, so no callbacks to past shows']),
+    ...material.recentEpisodes.flatMap((e) =>
+      e.opening ? [`the ${e.date} episode opened: "${e.opening}" (open differently: other words, another way in)`] : [],
+    ),
   ].join('\n');
 }
 
@@ -207,6 +273,7 @@ export function producerPrompt(context: ShowContext): string {
   return [
     `Role: ${PRODUCER_MARKER} for a ${when.show} two-host AI-news podcast in ${language === 'en' ? 'English' : 'Mandarin Chinese'}. Hosts: ${a.name} and ${b.name}.`,
     `Plan ${when.periods} show before anyone writes a line. Think like a producer who has to keep one tired, sharp engineer listening for the whole commute.`,
+    hostRoles(show, language),
     ...(material.fromDate
       ? ['This is the weekly show: the week’s stories that still matter on Saturday, not a day-by-day recap.']
       : []),
@@ -215,11 +282,12 @@ export function producerPrompt(context: ShowContext): string {
     bible,
     '',
     'Your decisions:',
-    `1. Exactly ${shape.deepStories} deep stories, in running order, chosen only from stories marked "enough material to discuss". Pick for what two engineers could actually talk about: a real tension, a surprising mechanism, a decision someone now has to make. A press release with nothing in it is a poor choice even if its importance score is high.`,
-    `2. Up to ${shape.briefStories} brief mentions from the other usable stories. Leave out anything with nothing worth saying, and anything duplicated.`,
-    '3. For each deep story: the surprising way in, the questions a senior engineer would ask (say honestly which the material cannot answer), and where the second host doubts or pushes back. If the story turns on an idea a listener may not know (often one of its "concept a listener may not know" lines), name that one concept in "explain": the other host will ask about it once and get a plain answer built from the material, about what is new, why it matters and what it changes in practice. At most one per story, never a glossary; leave it empty when nothing needs explaining.',
-    '4. Write every note about its own story. Links between stories are a separate step after this plan, where each link is checked against the material: do not relate stories to each other anywhere in this plan (not in a "why", a tension, the cold open, the callbacks or the closing).',
-    `5. The closing strategy that ${when.periods} material actually supports, with its recap and idea: "question" only from a real tension inside one story; otherwise "takeaway". (A close on a link between stories is chosen in the links step.) No motivational lines, no predictions stated as fact.`,
+    `1. Exactly ${shape.deepStories} deep stories, in running order, chosen only from stories marked "enough material to discuss". Pick for what two engineers could actually talk about: a real tension, a surprising mechanism, a decision someone now has to make. A press release with nothing in it is a poor choice even if its importance score is high. Order them so the ${when.show === 'weekly' ? 'week' : 'day'} reads as one story a listener can follow: lead with the one that matters most to someone building software, and put stories on the same subject next to each other so each adds context to the one before. Give each its "topic".`,
+    `2. Up to ${shape.briefStories} brief mentions from the other usable stories, each with its "topic". Leave out anything with nothing worth saying, and anything duplicated. When a brief item is about the same subject as one deep story, set "with" to that deep story's ID so it is heard right after it; otherwise "with" is null and it goes in the quick round.`,
+    `3. For each deep story: the surprising way in; the questions a listener would ask that the material answers (what does it mean, what changed, who does it affect), with at most one it cannot answer, starting with "open:"; and where ${a.name} doubts or pushes back. If the story turns on an idea a listener may not know (often one of its "concept a listener may not know" lines), name that one concept in "explain": ${a.name} will ask about it once and ${b.name} answers in plain words built from the material, about what is new, why it matters and what it changes in practice. At most one per story, never a glossary; leave it empty when nothing needs explaining.`,
+    '4. Write every note about its own story. Links between stories are a separate step after this plan, where each link is checked against the material: do not relate stories to each other anywhere in the prose of this plan (not in a "why", a tension, the cold open, the callbacks or the closing). The running order, the topics and "with" are the only relations you give.',
+    `5. The closing strategy that ${when.periods} material actually supports, with its recap and idea: "question" only from a real tension inside one story; otherwise "takeaway". (A close on a link between stories is chosen in the links step.) No motivational lines, no predictions stated as fact. The recap names the two or three stories worth recalling, not every story.`,
+    '6. coldOpen: what the welcome tells the listener about the week, in one sentence. Not a list of every story, and not the same opening as an earlier episode.',
     '',
     'Use only what the material states. Do not add facts from your own knowledge about these events, companies or products.',
     language === 'zh' ? '用中文填写计划里的文字内容。' : '',
@@ -286,12 +354,15 @@ export function writerPrompt(
   const deep = new Set(plan.deep.map((d) => d.storyId));
   const lines = [
     `Role: ${WRITER_MARKER}. Write ${span(material).periods} complete episode as a conversation between ${a.name} (opens the show) and ${b.name}, in ${language === 'en' ? 'spoken English' : 'spoken Mandarin Chinese (中文口语，直接用中文写，不要从英文翻译)'}.`,
+    hostRoles(show, language),
     '',
     'The show bible (follow it closely):',
     bible,
     '',
     "The producer's plan:",
     JSON.stringify(plan, null, 1),
+    '',
+    runningOrderLines(plan, language),
     '',
     connectionLines(plan, language),
     signoffLine(material, language),
@@ -302,10 +373,15 @@ export function writerPrompt(
     '- Length comes from real conversation (questions, doubts, unpacking one fact at a time), never from repeating a fact or from facts that are not in the material.',
     '',
     'Output rules:',
-    '- segments in order: one "open", one "story" per deep story (with its storyId), one "brief" if there are brief items, one "close". No "word" segment.',
+    '- segments exactly in the running order above: one "open", a "story" segment (with its storyId) or a "brief" segment for each item, one "close". No "word" segment.',
     `- speaker is exactly "${a.name}" or "${b.name}".`,
     '- Every turn has a kind. Every "news" turn has a storyId; so does any turn in the "brief" or "close" segment that is about one story.',
     '- The "close" segment has at least one "reflect" turn (recap plus the closing strategy), may have the other host answer it, and ends with a "signoff" turn.',
+    `- The open is a welcome to the ${span(material).show} briefing in ${a.name}'s own words with useful context (what kind of ${material.fromDate ? 'week' : 'day'} it was, or the two or three things coming up and why they matter); ${b.name} joins and leads into the first story. Three to five short turns. Never a cold read of a statistic, never the same sentence as an earlier welcome.`,
+    '- Every turn answers or builds on the one before. Every question is answered in the very next turn by the other host: from the material, or as an opinion that sounds like one. Never defer ("we\'ll get to that") or dodge ("that\'s one I\'d want answered").',
+    '- Never more than three "observe" turns in a row: somebody answers, asks or adds the next fact. Most facts come from the explaining host, one fact a turn.',
+    '- At most three numbers in a turn and no list of more than four things; keep secondary figures, version numbers and long lists of names for the reading site.',
+    `- The close is deliberate: ${a.name} signals the wrap, then the closing strategy with a short recap of the two or three stories that mattered most, in a few vivid words and no numbers; ${b.name} answers or adds once; then the goodbye. At least three turns, both hosts speak.`,
     '- Segment titles are short chapter names a listener would recognize. The episode title names the lead stories concretely.',
     '- Say only what the material states. When a host wonders about something the material does not cover, it must sound like their own question, not a fact, and not a claim that nobody has answered it.',
     '- Do not read summaries aloud. Reshape every fact into something a person would say.',
@@ -515,14 +591,16 @@ export function checkerPrompt(
     '- invents a personal experience for a host, or gives a host a name, job, employer, team or past, in any turn including greetings;',
     '- claims two stories share something, contrast or continue each other, or that the day or week has a theme, unless it is one of the checked connections listed below, stated only in that way and claiming no more than the sentences it quotes show (in any turn, including transitions, the open and the close);',
     '- in the closing "reflect" turn, adds a fact, tells the listener to buy or adopt something, or states a prediction as fact;',
-    '- talks about "the source", "the summary" or missing text.',
+    '- talks about "the source", "the summary" or missing text;',
+    '- defers or dodges the question in the turn before it instead of answering it ("we\'ll get to that", "that\'s one I\'d want answered", "一会儿说"); an answer framed as an opinion is fine.',
     'The episode title, description and chapter titles are checked by the same standard: report them as turn 0.',
     '',
     'These are allowed and must not be reported:',
     '- questions, doubts, hypotheticals and opinions that are clearly the host’s own ("I wonder whether...", "if that holds up...", "what I would measure is...");',
     '- correct general knowledge used to explain a term, with nothing added about the event;',
     '- plain paraphrase, translation, or a casual restatement that keeps the meaning;',
-    '- naming the outlet, the date, the day of the week and the number of stories, and greetings, reactions and transitions that state no fact and link no stories.',
+    '- naming the outlet, the date, the day of the week and the number of stories, and greetings, reactions and transitions that state no fact and link no stories;',
+    '- a short transition that names the plain subject both neighbouring stories are about ("staying with databases"), when each story\'s material is about it and no shared pattern, cause or theme is claimed.',
     '',
     'Return every violation with its turn number, the offending words and one sentence saying why. Return an empty list when there is none. An opinion or question is not a violation; a general-knowledge assertion dressed up as one is.',
     '',

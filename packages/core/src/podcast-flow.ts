@@ -675,6 +675,16 @@ export function flowProblems(script: EpisodeScript, context: FlowContext): strin
     }
   }
 
+  // A weekly goodbye says the show is back next week (owner, 2026-12-21: set
+  // expectations for the next weekly edition, without promising a time).
+  if (weekly) {
+    const signoffs = flat.filter((t) => t.turn.kind === 'signoff');
+    const last = signoffs.at(-1);
+    if (last && !signoffs.some((t) => NEXT_WEEK[language].test(plainText(t.turn.text)))) {
+      problems.push(`${last.at}: say you'll be back next week, without naming a day or a time.`);
+    }
+  }
+
   // ---- Laughs ----
   let laughs = 0;
   for (const t of flat) {

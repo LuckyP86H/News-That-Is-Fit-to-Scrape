@@ -134,7 +134,16 @@ export function tidyPlanWithDrops(
       current.lead = hosts.find((h) => h !== current.lead) ?? current.lead;
     }
   }
-  const brief = groupByConnections(pickedBrief, kept);
+  // A brief item is heard right after a deep story only when it names a planned
+  // deep story, or a kept connection joins the two; otherwise it joins the quick round.
+  const deepIds = new Set(deep.map((d) => d.storyId));
+  const brief = groupByConnections(pickedBrief, kept).map((item) => {
+    const named = typeof item.with === 'number' && deepIds.has(item.with) ? item.with : undefined;
+    const joined = kept
+      .find((c) => c.storyIds.includes(item.storyId) && c.storyIds.some((id) => deepIds.has(id)))
+      ?.storyIds.find((id) => deepIds.has(id));
+    return { ...item, with: named ?? joined ?? null };
+  });
   // The plan's own closing is a question or a takeaway; only a kept link brings its idea to the close.
   const ownClosing =
     plan.closing.strategy === 'thread' ? { ...plan.closing, strategy: 'takeaway' as const, idea: '' } : plan.closing;
