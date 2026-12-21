@@ -577,7 +577,11 @@ describe.skipIf(!hasFfmpeg)('line-by-line synthesis and its ledger (fake MiniMax
     const { run } = await synthesize(minimax.voice, lines);
 
     await expect(run).resolves.toMatchObject({ synthesized: 1 });
-    expect(minimax.texts).toHaveLength(18);
+    // 18 lines, and the backchannel once in each of the segment's two requests: the other host voices it
+    // (2026-12-21), the same words in the same voice are bought once per request, and the cache shares
+    // them across requests when there is one.
+    expect(minimax.texts).toHaveLength(20);
+    expect(new Set(minimax.texts.filter((t) => t.startsWith('Right, yes')))).toHaveProperty('size', 1);
   });
 });
 

@@ -1,7 +1,8 @@
 // MiniMax text-to-speech (T2A v2) as an AI SDK speech model, so it runs through
 // `lineByLineVoice` like any other single-voice provider: one request per turn,
 // lines joined with short gaps. MiniMax takes no style direction, so the hosts'
-// `style` strings are not sent; the voice itself carries the delivery.
+// `style` strings are not sent; the voice itself carries the delivery, with the
+// script's pauses and laughs passed in MiniMax's tag syntax (`minimaxSpeechText`).
 //
 // MiniMax answers HTTP 200 even for errors and puts the real outcome in
 // `base_resp.status_code`. Those codes are turned into the HTTP statuses the
@@ -35,6 +36,45 @@ export function minimaxBilledCharacters(text: string): number {
   return text.length + (text.match(/\p{Script=Han}/gu)?.length ?? 0);
 }
 
+/** The script's voice tags in MiniMax's own syntax (T2A v2: `<#seconds#>` pauses, speech-2.8 interjections). */
+const MINIMAX_TAGS: Record<string, string> = {
+  '<short pause>': '<#0.3#>',
+  '<long pause>': '<#0.8#>',
+  '<laugh>': '(laughs)',
+  '<chuckle>': '(chuckle)',
+  '<sigh>': '(sighs)',
+};
+
+/**
+ * A turn's text as MiniMax should read it. Before this, every tag was deleted
+ * (`spokenTextForDisplay`), so the pauses and laughs the script asked for never
+ * reached the audio (2026-12-21). The other host's |backchannels| are not this
+ * voice's words and are removed (they are voiced separately, by that host). A
+ * pause must sit between words, never at either end and never next to another
+ * pause (MiniMax's rule), so such a pause is dropped.
+ */
+export function minimaxSpeechText(text: string): string {
+  const tagged = text
+    .replace(/\|[^|]{0,60}\|/g, ' ')
+    .replace(/<[^<>]{1,40}>/g, (tag) => (MINIMAX_TAGS[tag] ? ` ${MINIMAX_TAGS[tag]} ` : ' '));
+  const parts = tagged.split(/\s+/).filter(Boolean);
+  const isPause = (part: string) => /^<#[\d.]+#>$/.test(part);
+  const kept = parts.filter((part, i) => {
+    if (!isPause(part)) return true;
+    const before = parts.slice(0, i).some((p) => !isPause(p) && !/^\(.*\)$/.test(p));
+    const after = parts.slice(i + 1).some((p) => !isPause(p) && !/^\(.*\)$/.test(p));
+    return before && after && !isPause(parts[i - 1] ?? '');
+  });
+  return kept
+    .join(' ')
+    .replace(/\s+([,.!?;:，。！？；：])/g, '$1')
+    .replace(/([，。！？；：、])\s+/g, '$1')
+    .trim();
+}
+
+/** The `language_boost` MiniMax takes for a show language, so mixed English terms are read in context. */
+const LANGUAGE_BOOST: Record<string, string> = { en: 'English', zh: 'Chinese' };
+
 interface MinimaxResponse {
   data?: { audio?: string; status?: number } | null;
   extra_info?: { usage_characters?: number; audio_length?: number } | null;
@@ -65,6 +105,7 @@ export function minimaxSpeechModel(options: {
         text: call.text,
         stream: false,
         voice_setting: { voice_id: call.voice, speed: call.speed ?? 1, vol: 1, pitch: 0 },
+        ...(call.language && LANGUAGE_BOOST[call.language] ? { language_boost: LANGUAGE_BOOST[call.language] } : {}),
         audio_setting: { sample_rate: sampleRate, format: 'mp3', channel: 1 },
       };
       const response = await doFetch(url, {

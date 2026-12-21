@@ -33,7 +33,11 @@ const LanguageConfig = z.object({
   feedTitle: z.string().min(1),
   feedDescription: z.string().min(1),
   voice: VoiceConfig,
-  /** The first host opens the show. */
+  /**
+   * The first host hosts: opens the show, asks the listener's questions, moves
+   * between stories and closes. The second explains: brings most facts and
+   * answers. The prompts and the roles gate read the jobs from this order.
+   */
   hosts: z.tuple([Host, Host]),
 });
 export type LanguageConfig = z.infer<typeof LanguageConfig>;
