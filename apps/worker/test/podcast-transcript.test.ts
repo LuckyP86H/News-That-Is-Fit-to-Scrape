@@ -818,12 +818,16 @@ describe('connections in the plan', () => {
     expect(links).not.toContain('### story 104');
   });
 
-  test('sentences are cut at Unicode sentence boundaries, in any language', () => {
+  test('sentences are cut where a sentence ends, in any language (recurring error 18: never at "Mr." or "U.S.")', () => {
     expect(sentencesOf('NovaModel 3.5 costs $0.40 per million tokens. It ships in January.')).toEqual([
       'NovaModel 3.5 costs $0.40 per million tokens.',
       'It ships in January.',
     ]);
     expect(sentencesOf('降价从 1 月起生效。真的吗？是的！')).toEqual(['降价从 1 月起生效。', '真的吗？', '是的！']);
+    expect(sentencesOf('Mr. Lin of the U.S. unit cut prices on Jan. 4. Rivals waited.')).toEqual([
+      'Mr. Lin of the U.S. unit cut prices on Jan. 4.',
+      'Rivals waited.',
+    ]);
     expect(materialSentences(CONTOSO).map((s) => s.part)).toEqual([
       'summaryEn',
       'summaryEn',

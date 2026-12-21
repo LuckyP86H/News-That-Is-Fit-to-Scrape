@@ -7,6 +7,7 @@
 // glossary under every story (the vocabulary stays in the edition JSON).
 // Pure.
 import type { RenderedStory } from '../render.ts';
+import { splitFirstSentence } from '../sentences.ts';
 import { escapeHtml, isSafeLinkUrl } from './html.ts';
 
 /** Where a story sits in its day: one lead, a couple of featured stories, then the list. */
@@ -46,13 +47,17 @@ export function storyHeadline(story: RenderedStory): string {
 }
 
 /**
- * The teaser under a headline while the story is closed: the start of the
- * summary, so a reader learns what happened before why it matters. The
- * stylesheet cuts it to a few lines, and hides it on list rows on a phone so
- * the first screens stay a scan of headlines.
+ * The teaser under a headline while the story is closed: the summary's first
+ * sentence in each language, whole, so every story states what happened without
+ * a tap and no teaser stops mid-sentence. The lead also carries the rest of its
+ * summary, which the stylesheet shows where the lead has the room (wider screens).
  */
-export function storyDek(story: RenderedStory): string {
-  return `<span class="dek"><span class="en">${escapeHtml(story.summaryEn)}</span><span class="zh" lang="zh-Hans">${escapeHtml(story.summaryZh)}</span></span>`;
+export function storyDek(story: RenderedStory, withRest = false): string {
+  const part = (summary: string): string => {
+    const { first, rest } = splitFirstSentence(summary);
+    return escapeHtml(first) + (withRest && rest !== '' ? `<span class="rest">${escapeHtml(rest)}</span>` : '');
+  };
+  return `<span class="dek"><span class="en">${part(story.summaryEn)}</span><span class="zh" lang="zh-Hans">${part(story.summaryZh)}</span></span>`;
 }
 
 /** The lead's "why it matters" line under its teaser, when the summary has one in each language. */
@@ -97,7 +102,7 @@ export function renderStory(story: RenderedStory, index: number, chapters: Story
     ...(chapters.zh === undefined ? [] : [`data-zh="${chapters.zh}"`]),
   ].join(' ');
   // A headline-only summary only restates its headline: no teaser for it.
-  const dek = story.basis === 'headline' ? '' : storyDek(story);
+  const dek = story.basis === 'headline' ? '' : storyDek(story, rank === 'lead');
   // The lead also shows why it matters while closed (the stylesheet shows it on wider screens).
   const why = rank === 'lead' ? leadWhy(story) : '';
   const headlineOnly = story.basis === 'headline' ? '<p class="note"></p>' : '';

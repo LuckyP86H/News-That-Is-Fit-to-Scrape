@@ -186,7 +186,7 @@ input:focus-visible+label{outline:3px solid var(--accent);outline-offset:1px}
 ${TOPIC_FILTERS}
 
 /* a day of the feed */
-.day{padding-top:26px}
+.day{padding-top:8px}
 .dbar{position:sticky;top:calc(var(--mast-h) + env(safe-area-inset-top));z-index:15;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin:0 -16px;padding:4px 16px;background:color-mix(in srgb,var(--bg) 86%,transparent);-webkit-backdrop-filter:saturate(1.6) blur(16px);backdrop-filter:saturate(1.6) blur(16px)}
 .dd{display:none;color:var(--ink)}
 /* past the day's heading (set by the script): the bar names the date and shows its edge */
@@ -199,19 +199,20 @@ ${TOPIC_FILTERS}
 .feed>.day:first-of-type:not(.past) .up{display:none}
 .day+.day,.gap+.day{margin-top:36px;padding-top:36px;border-top:1px solid var(--line)}
 .feed>.day:nth-of-type(n+2){content-visibility:auto;contain-intrinsic-size:auto 1800px}
-.dhead{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:16px 24px}
-.dh{min-width:0}
+.dhead{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px 24px}
+/* on a phone the date and its count share a line, so the first story starts higher */
+.dh{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 12px;min-width:0}
 .eyebrow{display:flex;align-items:center;gap:10px;font:800 .78rem/1.4 var(--sans);letter-spacing:.1em;text-transform:uppercase;color:var(--accent)}
 .eyebrow :lang(zh-Hans){letter-spacing:.04em}
 .new{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:.68rem;letter-spacing:.08em}
 .dh h2{margin-top:4px;font:800 clamp(2rem,1.55rem + 1.9vw,3rem)/1.04 var(--display);letter-spacing:-.03em;color:var(--ink)}
 .dh h2:focus{outline:none}
 .dh h2:focus-visible{outline:3px solid var(--accent)}
-.meta{display:flex;flex-wrap:wrap;gap:0 10px;margin-top:8px;font-size:.875rem;font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums}
+.meta{display:flex;flex-wrap:wrap;gap:0 10px;margin-top:4px;font-size:.875rem;font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums}
 .meta>span+span::before{content:"·";margin-right:10px}
 .meta>[data-read]:not(.on){display:none}
 .listen{flex:1 1 20rem;max-width:30rem}
-.mod{margin-top:20px}
+.mod{margin-top:14px}
 .mh{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin-bottom:12px}
 .mh h3{font:800 1.15rem/1.3 var(--display);letter-spacing:-.015em}
 .mh .ct{display:inline-grid;place-items:center;min-width:26px;height:22px;padding:0 7px;border-radius:999px;background:var(--sunk);font-size:.75rem;font-weight:750;color:var(--muted);font-variant-numeric:tabular-nums}
@@ -244,8 +245,11 @@ ${TOPIC_FILTERS}
 .k>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .k b{display:inline-flex;align-items:center;gap:6px;flex:none;color:var(--cat);font-size:.72rem;font-weight:800;letter-spacing:.07em;text-transform:uppercase}
 .k b:lang(zh-Hans),:lang(zh-Hans) .k b{letter-spacing:.02em}
-.dek{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;color:var(--text);font-size:.95rem;line-height:1.55}
+/* the teaser is the summary's first sentence, whole; the line cut is only a safety net for a very long one */
+.dek{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden;color:var(--text);font-size:.95rem;line-height:1.55}
 details[open]>summary .dek{display:none}
+/* the rest of the lead's summary: shown where the lead has the room */
+.dek .rest{display:none}
 .s.read h4{color:var(--muted)}
 .s.read .k::after{content:"✓ Read";flex:none;font-size:.72rem;font-weight:750;color:var(--muted)}
 
@@ -261,11 +265,10 @@ details[open]>summary .dek{display:none}
 .lead h4{font:800 clamp(1.55rem,1.15rem + 1.75vw,2.55rem)/1.1 var(--display);letter-spacing:-.028em}
 .feat h4{font:750 clamp(1.15rem,1rem + .5vw,1.38rem)/1.25 var(--display);letter-spacing:-.016em}
 .lead h4 [lang=zh-Hans],.feat h4 [lang=zh-Hans]{line-height:1.32;letter-spacing:0}
-.lead .dek{-webkit-line-clamp:3;font-size:1.02rem}
+.lead .dek{font-size:1.02rem}
 .wt{display:none;padding:12px 16px 13px;border-radius:var(--r-sm);background:color-mix(in srgb,var(--raised) 72%,transparent);box-shadow:inset 3px 0 var(--accent);color:var(--ink);font-size:.95rem;font-weight:500;line-height:1.5}
 .wt::before{content:"Why it matters";display:block;margin-bottom:2px;font-size:.7rem;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--accent)}
 details[open]>summary .wt{display:none}
-.feat .dek{display:none;-webkit-line-clamp:2}
 .lead .b,.feat .b{padding:0 20px 22px}
 
 /* the rest: a list on one surface (a card grid on wider screens) */
@@ -277,7 +280,7 @@ details[open]>summary .wt{display:none}
 .row summary::after{background:var(--cat);-webkit-mask:var(--glyph) center/20px no-repeat;mask:var(--glyph) center/20px no-repeat}
 .row .k,.row h4,.row .dek{grid-column:2}
 .row h4{font:680 1.04rem/1.38 var(--display);letter-spacing:-.008em}
-.row .dek{display:none;-webkit-line-clamp:2;font-size:.9rem}
+.row .dek{font-size:.9rem;line-height:1.5}
 .row .b{padding:0 0 18px}
 .brief .row summary{grid-template-columns:12px minmax(0,1fr);padding:12px 0}
 .brief .row summary::before{width:8px;height:8px;margin-top:7px;border-radius:50%;background:var(--cat)}
@@ -434,9 +437,9 @@ ${PAPER}{
 ${BOTH}{
 & h4>span,& .tx{display:block}
 & h4>.zh,& .dek>.zh{font-size:.82em;color:var(--muted)}
-/* each language's teaser is cut to its own two lines: one shared cut would drop the Chinese */
+/* each language's sentence has its own safety cut: one shared cut would drop the Chinese */
 & .dek{-webkit-line-clamp:none}
-& .dek>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+& .dek>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden}
 & .wt>span{display:block}
 & .wt>.zh{margin-top:3px;font-size:.9em;font-weight:400;color:var(--text)}
 & .tx.zh{font-size:.97em}
@@ -466,20 +469,26 @@ ${ZH}{
 ${topicNames('zh').replace(/^/gm, '& ')}
 }
 @media (min-width:40rem){
+  .day{padding-top:26px}
+  .dhead{row-gap:16px}
+  .dh{display:block}
+  .meta{margin-top:8px}
+  .mod{margin-top:20px}
   .w{padding-left:max(24px,env(safe-area-inset-left));padding-right:max(24px,env(safe-area-inset-right))}
   .topics{margin-inline:-24px;padding-inline:24px}
   .top{grid-template-columns:1fr 1fr;gap:16px}
   .top .lead{grid-column:1/-1}
   .lead summary{padding:28px 30px 30px}
   .lead .b{padding:0 30px 30px}
+  .lead .dek{-webkit-line-clamp:8}
+  ${BOTH} .lead .dek>span{-webkit-line-clamp:8}
+  .lead .dek .rest{display:inline}
   .feat summary{padding:20px 22px 22px}
   .feat .b{padding:0 22px 22px}
-  .feat .dek{display:-webkit-box}
   .more .list{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:0;background:none;box-shadow:none}
   .more .row{padding:0 18px;border:0;background:var(--raised);border-radius:var(--r-md);box-shadow:0 0 0 1px var(--line),0 1px 2px var(--shade)}
   .more .row+.row{border:0}
   .more .row summary{padding:16px 0 18px}
-  .more .row .dek{display:-webkit-box}
   .more .s:has(details[open]){grid-column:1/-1}
   .brief .list{display:grid;grid-template-columns:1fr 1fr;column-gap:32px}
   .brief .row{border-top:1px solid var(--line)}
@@ -497,14 +506,13 @@ ${topicNames('zh').replace(/^/gm, '& ')}
   .top .lead{grid-column:auto;grid-row:span 2}
   .lead summary{padding:34px 36px 36px;gap:14px}
   .lead .b{padding:0 36px 36px}
-  .lead .dek{-webkit-line-clamp:4;font-size:1.08rem}
+  .lead .dek{font-size:1.08rem}
   .top .s:has(details[open]){grid-column:1/-1;grid-row:auto}
   .lead .wt{display:block;margin-top:6px}
   /* the lead spans both side cards; when they grow (both languages) the headline block sits at
      the foot of the card, cover-style, instead of leaving an empty slab under it */
   .top .lead>details:not([open]),.top .lead>details:not([open])>summary{height:100%}
   .top .lead>details:not([open])>summary{align-content:end}
-  ${BOTH} .lead .dek>span{-webkit-line-clamp:3}
   .more .list{gap:16px}
 }
 @media (max-width:22.5rem){
