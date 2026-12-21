@@ -2,7 +2,10 @@
 // writer is told so; this undoes the transliterations a model still produces,
 // without a second model call and without ever dropping a story. Pure.
 
-/** Only sound-alike spellings that mean nothing else. Add one when it is seen. */
+/**
+ * Only sound-alike spellings that mean nothing else. Frozen: a new spelling is a
+ * miss to fix structurally, not an entry to add (docs/agent-reliability.md).
+ */
 const TRANSLITERATIONS: readonly (readonly [name: string, spellings: string])[] = [
   ['Claude', '克劳德|克洛德'],
   ['Gemini', '杰米尼|杰米奈'],
