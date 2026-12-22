@@ -141,6 +141,56 @@ const MAX_TURN_UNITS: Record<PodcastLanguage, number> = { en: 75, zh: 140 };
 const SHORT_TURN_UNITS: Record<PodcastLanguage, number> = { en: 10, zh: 16 };
 const LENGTH_RANGE = { min: 0.7, max: 1.35 };
 
+/** Most numbers one turn may say (a "one" is ordinary speech, not a figure). */
+const MAX_NUMBERS_PER_TURN = 3;
+/** Most opinion turns in a row before someone answers, asks or adds a fact. */
+const MAX_OBSERVE_RUN = 3;
+/** The most of the first host's turns in one story that may be questions. */
+const MAX_QUESTION_SHARE = 0.6;
+/** A phrase this long (words; Mandarin: characters) in two transitions is a template. */
+const TEMPLATE_UNITS = { en: 4, zh: 5 } as const;
+const phrasesOf = (text: string, language: PodcastLanguage): Set<string> => {
+  const plain = text.toLowerCase().replace(/<[^<>]*>|\|[^|]*\|/g, ' ');
+  const size = TEMPLATE_UNITS[language];
+  const phrases = new Set<string>();
+  // Phrases stay inside a clause, so punctuation never joins two halves.
+  for (const clause of plain.split(/[,.;:!?—，。；：！？、]/)) {
+    // Mandarin units are Han characters, but a Latin name is one unit too: two transitions
+    // that differ only in the company they name are not the same frame.
+    const units = clause.match(language === 'en' ? /[\p{L}\p{N}'’]+/gu : /\p{Script=Han}|[\p{L}\p{N}]+/gu) ?? [];
+    for (let k = 0; k + size <= units.length; k++)
+      phrases.add(units.slice(k, k + size).join(language === 'en' ? ' ' : ''));
+  }
+  return phrases;
+};
+
+export const isQuestion = (text: string): boolean =>
+  /(?:[?？][?!！？"'”’)]*|吗[。．.])\s*$/.test(
+    text
+      .replace(/<[^<>]*>|\|[^|]*\|/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim(),
+  );
+
+/** The longest list said in one sentence: items between commas (en) or 顿号 (zh). */
+export function longestList(text: string, language: PodcastLanguage): number {
+  const plain = text.replace(/<[^<>]*>|\|[^|]*\|/g, ' ');
+  let longest = 0;
+  for (const sentence of plain.split(/[.!?。！？；;]+/)) {
+    if (language === 'zh') {
+      longest = Math.max(longest, (sentence.match(/、/g)?.length ?? 0) + 1);
+      continue;
+    }
+    // Commas inside a number ("1,200") do not separate items.
+    const parts = sentence.split(/,(?!\d{3}\b)/).map((p) => p.trim().split(/\s+/).filter(Boolean).length);
+    if (parts.length < 5) continue;
+    const sorted = [...parts].sort((a, b) => a - b);
+    // A list's items are short; a sentence of long clauses is not a list.
+    if ((sorted[Math.floor(sorted.length / 2)] ?? 99) <= 4) longest = Math.max(longest, parts.length);
+  }
+  return longest;
+}
+
 /** Every text of the day's material a number may be stated in. */
 function materialTexts(material: EpisodeMaterial): string[] {
   const texts: string[] = [];
@@ -297,6 +347,18 @@ export function scriptProblems(script: EpisodeScript, context: GuardContext): st
     }
 
     const plain = turn.text.replace(/<[^<>]*>/g, ' ').replaceAll('|', ' ');
+    const figures = numberMentions(turn.text.replace(/<[^<>]*>|\|[^|]*\|/g, ' ')).filter((m) => m.value !== 1);
+    if (figures.length > MAX_NUMBERS_PER_TURN) {
+      problems.push(
+        `${at}: ${figures.length} numbers in one turn; say the one or two that matter and leave the rest to the reading site.`,
+      );
+    }
+    const list = longestList(turn.text, language);
+    if (list > 4) {
+      problems.push(
+        `${at}: a list of ${list} things in one sentence; name the two that matter, or say how many there are.`,
+      );
+    }
     // The recap carries no figures (show bible). In a live Mandarin episode the
     // voice read a recap's "83 倍" as 83 percent.
     if (language === 'zh' && turn.kind === 'reflect' && /\d\s*(?:倍|[%％])|百分之/.test(plain)) {
@@ -334,6 +396,81 @@ export function scriptProblems(script: EpisodeScript, context: GuardContext): st
     }
     if (describesAsSource(turn.text)) problems.push(`${at}: talks about the sources instead of the news.`);
   });
+
+  // ---- Conversation --------------------------------------------------------
+  // Each pattern below was measured in the published episodes (2026-12-21):
+  // about half of all turns were opinions in a row, either host read the news,
+  // and the close was a list and a goodbye. Structure only (turn kinds,
+  // speakers, punctuation): whether a reply dodges is the model checker's call.
+  let observeRun = 0;
+  flat.forEach(({ segment, turn }, i) => {
+    const at = label(i, turn);
+    // A question asks something, whatever kind the writer gave it, so it ends the run.
+    observeRun = turn.kind === 'observe' && !isQuestion(turn.text) ? observeRun + 1 : 0;
+    if (observeRun === MAX_OBSERVE_RUN + 1) {
+      problems.push(
+        `${at}: ${observeRun} opinion turns in a row; let the other host answer, ask, or add the next fact instead.`,
+      );
+    }
+    if (!isQuestion(turn.text) || segment.kind === 'close' || turn.kind === 'reflect' || turn.kind === 'signoff')
+      return;
+    const next = flat[i + 1];
+    if (!next || next.segment !== segment) {
+      problems.push(`${at}: the question is left hanging as the segment ends; answer it in the next turn, or cut it.`);
+      return;
+    }
+    if (next.turn.speaker === turn.speaker) return;
+    const reply = next.turn.text.replace(/<[^<>]*>|\|[^|]*\|/g, ' ').trim();
+    if (isQuestion(reply) && sentences(reply, language) <= 1 && speechUnits(reply, language) > 4) {
+      problems.push(`${label(i + 1, next.turn)}: answers a question with another question; answer it first.`);
+    }
+  });
+  // The first Mandarin script on the new prompts (2026-12-22) introduced four
+  // stories with one sentence frame and asked a question in most of the host's
+  // turns: roles without a conversation. Counted, never matched against a list.
+  const framed = new Map<string, number>();
+  flat.forEach(({ segment, turn }, i) => {
+    if (turn.kind !== 'transition' || segment.kind === 'open' || segment.kind === 'close') return;
+    const phrases = phrasesOf(turn.text, language);
+    const seen = [...phrases].find((p) => framed.has(p));
+    if (seen) {
+      problems.push(
+        `${label(i, turn)}: this transition reuses '${seen}' from turn ${framed.get(seen)}; lead in with other words.`,
+      );
+    }
+    for (const p of phrases) if (!framed.has(p)) framed.set(p, i + 1);
+  });
+  for (const segment of script.segments) {
+    if (segment.kind !== 'story' || !hosts[0]) continue;
+    const mine = flat.map((f, i) => ({ ...f, i })).filter((f) => f.segment === segment && f.turn.speaker === hosts[0]);
+    const asked = mine.filter((f) => isQuestion(f.turn.text));
+    if (mine.length < 6 || asked.length <= mine.length * MAX_QUESTION_SHARE) continue;
+    // Named one by one so the surgical repair can change just enough of them.
+    for (const f of asked.slice(Math.floor(mine.length * MAX_QUESTION_SHARE))) {
+      problems.push(
+        `${label(f.i, f.turn)}: ${asked.length} of ${hosts[0]}'s ${mine.length} turns in this story are questions, an interview; react, finish the thought or doubt it here instead of asking.`,
+      );
+    }
+  }
+  if (closing) {
+    const speakers = new Set(closing.turns.map((t) => t.speaker));
+    if (closing.turns.length < 3 || speakers.size < 2) {
+      problems.push(
+        'The close is too abrupt: the first host signals the wrap, the takeaway with a short recap, the other host answers once, then the goodbye (at least three turns, both hosts).',
+      );
+    }
+  }
+  const [host, explainer] = hosts;
+  if (host && explainer) {
+    const facts = (name: string) =>
+      flat.filter(({ segment, turn }) => segment.kind === 'story' && turn.kind === 'news' && turn.speaker === name)
+        .length;
+    if (facts(host) >= 3 && facts(host) > facts(explainer)) {
+      problems.push(
+        `${host} reads more of the stories' facts (${facts(host)} news turns) than ${explainer} (${facts(explainer)}); ${host} hosts and asks, ${explainer} brings the facts.`,
+      );
+    }
+  }
 
   // Titles and the description are read by listeners too.
   for (const text of [script.title, script.description, ...script.segments.map((s) => s.title)]) {

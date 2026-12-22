@@ -8,8 +8,12 @@ import { type PcmAudio, parseWav, wavFile } from '../voice/wav.ts';
 
 export const audioCacheDir = (dataDir: string): string => join(dataDir, 'audio-cache');
 
+/** Bump when the mixer changes how a segment sounds (gaps, levelling, backchannel placement): cached segments are then remixed from their cached lines instead of serving the old mix. */
+export const MIXER_VERSION = 1;
+
 export function segmentKey(req: DialogueRequest, voice: DialogueVoice, bibleVersion: string): string {
   const identity = {
+    mixer: MIXER_VERSION,
     language: req.language,
     cast: Object.entries(req.cast).sort(([a], [b]) => a.localeCompare(b)),
     turns: req.turns.map((t) => [t.speaker, t.text, t.style ?? '']),
@@ -26,6 +30,8 @@ export function turnKey(input: {
   language: Language;
   voiceId: string;
   instructions: string;
+  /** Left out at the voice's own pace, so lines made before hosts had a speed keep their key. */
+  speed?: number;
   text: string;
   /** The rate the line was decoded at: a line made at another rate is another file. */
   sampleRate: number;

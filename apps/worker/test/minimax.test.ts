@@ -87,6 +87,20 @@ describe('MiniMax speech', () => {
     expect(audio).toMatchObject({ provider: 'minimax', model: 'speech-2.8-hd', sampleRate: 24_000 });
   });
 
+  test("(2026-12-22 Leo read the same words 15% faster than Mia) a host's speed is sent, and is part of the line's key", async () => {
+    const minimax = fakeMinimax(ok);
+    const cacheDir = mkdtempSync(join(tmpdir(), 'speed-'));
+    const { voice } = voiceOver(minimax.fetch);
+    const slower = { ...request, cacheDir, cast: { ...request.cast, Leo: { voiceId: 'voice-b', speed: 0.9 } } };
+
+    await voice.synthesize({ ...request, cacheDir });
+    await voice.synthesize(slower);
+    await voice.synthesize(slower);
+
+    // Mia's line is not bought again; Leo's is, once, at its new speed.
+    expect(minimax.requests.map((r) => (r.body.voice_setting as { speed: number }).speed)).toEqual([1, 1, 0.9]);
+  });
+
   test('uses another host when one is given', async () => {
     const minimax = fakeMinimax(ok);
     await voiceOver(minimax.fetch, 'https://api.minimaxi.com/').voice.synthesize(request);

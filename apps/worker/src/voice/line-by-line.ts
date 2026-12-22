@@ -1,11 +1,23 @@
 // Dialogue from any single-voice speech model (the AI SDK's speech interface):
-// each turn is synthesized on its own and the lines are joined with short gaps.
-// Plainer than native dialogue — turns are not shaped against each other, and
-// the other host's |backchannels| are dropped.
-import { estimatedSeconds, spokenTextForDisplay, type TurnKind } from '@newsroom/core';
+// each turn is synthesized on its own, then mixed into one conversation
+// (conversation.ts): every line trimmed and levelled, gaps that follow what a
+// turn does, a low room tone between lines, and the other host's |backchannels|
+// voiced by that host, quietly, at a pause in the line.
+import { estimatedSeconds, spokenTextForDisplay } from '@newsroom/core';
 import { APICallError, experimental_generateSpeech as generateSpeech, type SpeechModel } from 'ai';
+import { trimSilence } from '../podcast/audio.ts';
 import { audioOutOfBounds } from '../podcast/budget.ts';
 import { readCachedSegment, turnKey, writeCachedSegment } from '../podcast/cache.ts';
+import {
+  BACKCHANNEL_GAIN,
+  backchannelAt,
+  backchannelsOf,
+  conversationGapMs,
+  levelLine,
+  overlay,
+  roomTone,
+  seedOf,
+} from './conversation.ts';
 import {
   type DialogueAudio,
   type DialogueRequest,
@@ -18,7 +30,7 @@ import {
   TtsUnusableAudioError,
   type Usage,
 } from './port.ts';
-import { type PcmAudio, pcmSeconds, silence } from './wav.ts';
+import { type PcmAudio, pcmSeconds } from './wav.ts';
 
 const SAMPLE_RATE = 24_000;
 /**
@@ -27,14 +39,8 @@ const SAMPLE_RATE = 24_000;
  */
 const LINE_TIMEOUT_MS = 45_000;
 
-/** Silence before a turn, by what it does: reactions come quickly, a change of subject waits. */
-export function gapBeforeMs(previous: DialogueTurn, next: DialogueTurn): number {
-  const quick: TurnKind[] = ['react'];
-  const slow: TurnKind[] = ['transition', 'word', 'reflect'];
-  if (next.kind && quick.includes(next.kind)) return 150;
-  if (next.kind && slow.includes(next.kind)) return 350;
-  return /[?？]\s*$/.test(previous.text) ? 200 : 260;
-}
+/** Silence before a turn, by what it does (`conversationGapMs`). */
+export const gapBeforeMs = conversationGapMs;
 
 function speechError(err: unknown): Error {
   const message = err instanceof Error ? err.message : String(err);
@@ -78,29 +84,74 @@ export function lineByLineVoice(options: {
    * count never came back (default: its length; MiniMax counts a Chinese character twice).
    */
   billedCharacters?: (text: string) => number;
+  /** A turn's text as this provider reads it (default: every tag and backchannel removed). */
+  speechText?: (text: string) => string;
+  /** Send the show language with each line (providers that take a language hint, such as MiniMax). */
+  sendLanguage?: boolean;
+  /** Voice the other host's |backchannels| under the line (default on). */
+  backchannels?: boolean;
+  /**
+   * Whether the provider follows style instructions. One that ignores them (MiniMax) is not sent them,
+   * and they stay out of its cache key, so changing a host's style buys no line again.
+   */
+  takesInstructions?: boolean;
 }): DialogueVoice {
-  const { provider, model, modelId, decode, maxChars = 4000, billedCharacters = (text) => text.length } = options;
+  const {
+    provider,
+    model,
+    modelId,
+    decode,
+    maxChars = 4000,
+    billedCharacters = (text) => text.length,
+    speechText = spokenTextForDisplay,
+    sendLanguage = false,
+    backchannels = true,
+    takesInstructions = true,
+  } = options;
+  /** The other host: who says a backchannel inside this speaker's turn. */
+  const listenerOf = (req: DialogueRequest, speaker: string) => Object.keys(req.cast).find((name) => name !== speaker);
+  /**
+   * Every clip to synthesize: each turn's line, then the backchannels inside it,
+   * spoken by the listener. A backchannel is a clip of its own, so the same
+   * "Mm-hmm." in the same voice is bought once and taken from the cache after.
+   */
   const lines = (req: DialogueRequest) =>
-    req.turns.flatMap((turn) => {
-      const text = spokenTextForDisplay(turn.text);
-      return text === '' ? [] : [{ turn, text }];
+    req.turns.flatMap((turn, index) => {
+      const text = speechText(turn.text);
+      if (text === '' || spokenTextForDisplay(turn.text) === '') return [];
+      const listener = listenerOf(req, turn.speaker);
+      const reactions =
+        backchannels && listener
+          ? backchannelsOf(turn.text, req.language).map((b) => ({
+              turn: { speaker: listener, text: b.say, kind: 'react' } as DialogueTurn,
+              text: b.say,
+              index,
+              at: b.at,
+            }))
+          : [];
+      return [{ turn: turn as DialogueTurn, text, index, at: undefined as number | undefined }, ...reactions];
     });
   const estimateUsage = (req: DialogueRequest): Usage => ({
     unit: 'characters',
-    amount: lines(req).reduce((sum, l) => sum + billedCharacters(l.text), 0),
+    // The same line in the same voice is bought once, as in estimatePendingUsage.
+    amount: [...new Map(lines(req).map((l) => [`${l.turn.speaker}\0${l.text}`, l] as const)).values()].reduce(
+      (sum, l) => sum + billedCharacters(l.text),
+      0,
+    ),
   });
   /** Each spoken line with its cast, cache key, and the cached audio that may stand in for buying it. */
   const prepared = (req: DialogueRequest) =>
-    lines(req).map(({ turn, text }) => {
+    lines(req).map(({ turn, text, index, at }) => {
       const member = req.cast[turn.speaker];
       if (!member) throw new TtsRequestError(`No voice is cast for ${turn.speaker}`);
-      const instructions = [member.style, turn.style].filter(Boolean).join('; ');
+      const instructions = takesInstructions ? [member.style, turn.style].filter(Boolean).join('; ') : '';
       const key = turnKey({
         adapter: `line-by-line:${provider}`,
         model: modelId,
         language: req.language,
         voiceId: member.voiceId,
         instructions,
+        ...(member.speed !== undefined && member.speed !== 1 ? { speed: member.speed } : {}),
         text,
         sampleRate: SAMPLE_RATE,
       });
@@ -108,13 +159,17 @@ export function lineByLineVoice(options: {
       // A line on disk is held to the same bounds as a line just bought: a file cut short is made again.
       const onDisk = req.cacheDir ? readCachedSegment(req.cacheDir, key, SAMPLE_RATE) : undefined;
       const cached = onDisk && !audioOutOfBounds(pcmSeconds(onDisk), expected) ? onDisk : undefined;
-      return { turn, text, member, instructions, key, expected, cached };
+      return { turn, text, member, instructions, key, expected, cached, index, at };
     });
+  /** One clip per cache key: the same backchannel in the same voice is bought once per request. */
+  const unique = <T extends { key: string }>(items: T[]): T[] => [
+    ...new Map(items.map((item) => [item.key, item] as const)).values(),
+  ];
   // Only the lines with no usable cached audio are still to buy; the rest were paid for when
   // they were made and are already in the ledger the budget is checked against.
   const estimatePendingUsage = (req: DialogueRequest): Usage => ({
     unit: 'characters',
-    amount: prepared(req).reduce((sum, l) => sum + (l.cached ? 0 : billedCharacters(l.text)), 0),
+    amount: unique(prepared(req)).reduce((sum, l) => sum + (l.cached ? 0 : billedCharacters(l.text)), 0),
   });
 
   return {
@@ -127,14 +182,14 @@ export function lineByLineVoice(options: {
     async synthesize(req: DialogueRequest): Promise<DialogueAudio> {
       req.onPerTurnLedger?.();
       const spoken = prepared(req);
-      const parts: Uint8Array[] = [];
-      let previous: DialogueTurn | undefined;
       let billedChars = 0;
+      /** Each clip's audio, trimmed to its speech and levelled, in the order of `spoken`. */
+      const clips: PcmAudio[] = [];
+      const bought = new Map<string, PcmAudio>();
       for (const [idx, { turn, text, member, instructions, key, expected, cached }] of spoken.entries()) {
-        if (cached) {
-          if (previous) parts.push(silence(gapBeforeMs(previous, turn), SAMPLE_RATE));
-          parts.push(cached.pcm);
-          previous = turn;
+        const again = cached ?? bought.get(key);
+        if (again) {
+          clips.push(levelLine(trimSilence(again)));
           req.onTurnProgress?.({ turnDone: idx + 1, turnTotal: spoken.length, cached: true });
           continue;
         }
@@ -153,7 +208,9 @@ export function lineByLineVoice(options: {
               model,
               text,
               voice: member.voiceId,
+              ...(member.speed !== undefined ? { speed: member.speed } : {}),
               ...(instructions ? { instructions } : {}),
+              ...(sendLanguage ? { language: req.language } : {}),
               abortSignal: req.abortSignal ? AbortSignal.any([req.abortSignal, timeout]) : timeout,
               maxRetries: 0,
             });
@@ -178,16 +235,34 @@ export function lineByLineVoice(options: {
               key,
             );
           }
+          // The cache keeps the audio as the provider sent it; trimming and levelling are redone on read.
           if (req.cacheDir) writeCachedSegment(req.cacheDir, key, audio);
           ok = true;
         } finally {
           req.recordProviderCall?.({ billed, estimated: lineEstimate, ms: Date.now() - started, ok });
         }
-        if (previous) parts.push(silence(gapBeforeMs(previous, turn), SAMPLE_RATE));
-        parts.push(audio.pcm);
-        previous = turn;
+        bought.set(key, audio);
+        clips.push(levelLine(trimSilence(audio)));
         req.onTurnProgress?.({ turnDone: idx + 1, turnTotal: spoken.length, cached: false });
       }
+
+      // Mix: each line in turn order, its backchannels laid under it, room tone in the gaps.
+      const parts: Uint8Array[] = [];
+      let previous: DialogueTurn | undefined;
+      spoken.forEach((clip, i) => {
+        if (clip.at !== undefined) return;
+        let line = clips[i] as PcmAudio;
+        spoken.forEach((reaction, j) => {
+          if (reaction.at === undefined || reaction.index !== clip.index) return;
+          const reactionClip = clips[j] as PcmAudio;
+          line = overlay(line, reactionClip, backchannelAt(line, reactionClip, reaction.at), BACKCHANNEL_GAIN);
+        });
+        if (previous) {
+          parts.push(roomTone(gapBeforeMs(previous, clip.turn), SAMPLE_RATE, seedOf(clip.text)));
+        }
+        parts.push(line.pcm);
+        previous = clip.turn;
+      });
       return {
         pcm: Buffer.concat(parts),
         sampleRate: SAMPLE_RATE,

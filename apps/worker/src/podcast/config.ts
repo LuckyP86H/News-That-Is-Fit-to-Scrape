@@ -21,6 +21,8 @@ const Host = z.object({
   voiceId: z.string().min(1),
   apiName: z.string().min(1).optional(),
   style: z.string().min(1).optional(),
+  /** How fast this voice reads, 1 being its own pace: set so both hosts read the same words at one pace. */
+  speed: z.number().min(0.8).max(1.2).optional(),
 });
 
 const LanguageConfig = z.object({
@@ -33,7 +35,11 @@ const LanguageConfig = z.object({
   feedTitle: z.string().min(1),
   feedDescription: z.string().min(1),
   voice: VoiceConfig,
-  /** The first host opens the show. */
+  /**
+   * The first host hosts: opens the show, asks the listener's questions, moves
+   * between stories and closes. The second explains: brings most facts and
+   * answers. The prompts and the roles gate read the jobs from this order.
+   */
   hosts: z.tuple([Host, Host]),
 });
 export type LanguageConfig = z.infer<typeof LanguageConfig>;

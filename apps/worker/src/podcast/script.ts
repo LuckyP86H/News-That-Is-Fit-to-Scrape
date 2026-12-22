@@ -2,6 +2,8 @@
 // the configured chains; everything decided in code is decided here.
 import { createHash } from 'node:crypto';
 import {
+  answerProblems,
+  answerVerdictFor,
   applyScriptPatch,
   bibleExampleLines,
   ConnectionProposals,
@@ -13,6 +15,7 @@ import {
   ProducerPlan,
   type ProposedConnection,
   parseTargetedProblems,
+  questionPairs,
   SCRIPT_MODEL_TIMEOUT_MS,
   ScriptDraft,
   ScriptPatch,
@@ -32,6 +35,7 @@ import { generateStructured, type ModelChoice, thinkingOptions } from '../models
 import { loadShowBible, type PodcastConfig } from './config.ts';
 import { loadEpisodeMaterial } from './material.ts';
 import {
+  answersPrompt,
   checkerPrompt,
   linksPrompt,
   PODCAST_PROMPT_VERSION,
@@ -110,7 +114,7 @@ function checkChain(deps: ActivityDeps, config: PodcastConfig): ModelChoice[] {
  * the links the producer proposed in its second step: a link stays only if every
  * story in it is planned and cites a sentence that exists in its own material
  * (`checkConnections`), and the stories of a kept link are put next to each
- * other. Leads alternate between the hosts, and the show closes on a link only
+ * other. The explaining host brings every deep story, and the show closes on a link only
  * when the link that asked for it is kept. A plan sentence naming, by ID,
  * stories no kept link joins is removed.
  */
@@ -123,18 +127,20 @@ export function tidyPlanWithDrops(
   const planned = new Set([...pickedDeep, ...pickedBrief].map((item) => item.storyId));
   const { kept, dropped, closeOn } = checkConnections(proposals, context.material, planned);
 
-  const hosts = context.show.hosts.map((h) => h.name);
-  const deep = groupByConnections(pickedDeep, kept).map((item, i) => {
-    const named = hosts.find((h) => h.toLowerCase() === item.lead.trim().toLowerCase());
-    return { ...item, lead: named ?? hosts[i % 2] ?? item.lead };
+  // The second host explains, so that host brings every deep story's facts. Leads
+  // used to alternate, which had the hosts swap jobs halfway through a show.
+  const explainer = context.show.hosts[1]?.name;
+  const deep = groupByConnections(pickedDeep, kept).map((item) => ({ ...item, lead: explainer ?? item.lead }));
+  // A brief item is heard right after a deep story only when it names a planned
+  // deep story, or a kept connection joins the two; otherwise it joins the quick round.
+  const deepIds = new Set(deep.map((d) => d.storyId));
+  const brief = groupByConnections(pickedBrief, kept).map((item) => {
+    const named = typeof item.with === 'number' && deepIds.has(item.with) ? item.with : undefined;
+    const joined = kept
+      .find((c) => c.storyIds.includes(item.storyId) && c.storyIds.some((id) => deepIds.has(id)))
+      ?.storyIds.find((id) => deepIds.has(id));
+    return { ...item, with: named ?? joined ?? null };
   });
-  for (let i = 1; i < deep.length; i++) {
-    const current = deep[i];
-    if (current && current.lead === deep[i - 1]?.lead) {
-      current.lead = hosts.find((h) => h !== current.lead) ?? current.lead;
-    }
-  }
-  const brief = groupByConnections(pickedBrief, kept);
   // The plan's own closing is a question or a takeaway; only a kept link brings its idea to the close.
   const ownClosing =
     plan.closing.strategy === 'thread' ? { ...plan.closing, strategy: 'takeaway' as const, idea: '' } : plan.closing;
@@ -227,7 +233,8 @@ export async function writeScript(
     prompt: writerPrompt(context, plan, revision),
     purpose: revision ? 'episode-rewrite' : 'episode-script',
   });
-  return { script: scriptFromDraft(object, context.language, context.material.date), modelName };
+  const script = scriptFromDraft(object, context.language, context.material.date);
+  return { script: nameStorySegments(script, plan), modelName };
 }
 
 export async function repairScript(
@@ -249,6 +256,28 @@ export async function repairScript(
     purpose: 'episode-repair',
   });
   return { ...applyScriptPatch(script, object, target), modelName };
+}
+
+/**
+ * Story segments the writer left without an ID take the planned one: they are
+ * written in the plan's order, so when their number matches, code knows which
+ * is which. Left alone, a surgical repair cannot fix it (it changes words only)
+ * and the script fails every round (2026-12-22, first weekly scripts).
+ */
+export function nameStorySegments(script: EpisodeScript, plan: Pick<EpisodePlan, 'deep'>): EpisodeScript {
+  const planned = plan.deep.map((d) => d.storyId);
+  const stories = script.segments.filter((s) => s.kind === 'story');
+  const inPlace = stories.every(
+    (s, i) =>
+      (s.storyId === undefined || s.storyId === planned[i]) &&
+      s.turns.every((t) => t.storyId === undefined || t.storyId === planned[i]),
+  );
+  if (stories.length !== planned.length || !inPlace) return script;
+  let next = 0;
+  return {
+    ...script,
+    segments: script.segments.map((s) => (s.kind === 'story' ? { ...s, storyId: planned[next++] } : s)),
+  };
 }
 
 /**
@@ -320,13 +349,38 @@ export async function checkScript(
   plan: Pick<EpisodePlan, 'deep' | 'connections'> | undefined,
 ): Promise<string[]> {
   const problems = guardProblems(context, script, plan);
+  const chain = checkChain(deps, config);
   const { object } = await generateStructured({
     db: deps.db,
-    chain: checkChain(deps, config),
+    chain,
     schema: ScriptVerdict,
     prompt: checkerPrompt(context, script, plan),
     purpose: 'episode-check',
     temperature: 0,
   });
-  return [...problems, ...verdictProblems(object)];
+  return [
+    ...problems,
+    ...verdictProblems(object),
+    ...(await unansweredQuestions(deps, chain, context.language, script)),
+  ];
+}
+
+/** Every question the script asks, judged one by one against the reply it got (`podcast-answers.ts`). */
+export async function unansweredQuestions(
+  deps: ActivityDeps,
+  chain: readonly ModelChoice[],
+  language: PodcastLanguage,
+  script: EpisodeScript,
+): Promise<string[]> {
+  const pairs = questionPairs(script);
+  if (pairs.length === 0) return [];
+  const { object } = await generateStructured({
+    db: deps.db,
+    chain,
+    schema: answerVerdictFor(pairs),
+    prompt: answersPrompt(pairs, language),
+    purpose: 'episode-answers',
+    temperature: 0,
+  });
+  return answerProblems(pairs, object, language);
 }

@@ -142,7 +142,16 @@ export function loadEpisodeMaterial(
     ...(fromDate ? { fromDate } : {}),
     stories,
     words,
-    recentEpisodes: earlier.flatMap((e) => (e.meta ? [{ date: e.date, title: e.meta.title }] : [])),
+    recentEpisodes: earlier.flatMap((e) => {
+      if (!e.meta) return [];
+      // The first lines of the welcome, so the next one can open another way.
+      const opening = (e.meta.transcript ?? [])
+        .filter((line) => line.kind === 'greeting')
+        .slice(0, 2)
+        .map((line) => line.text)
+        .join(' ');
+      return [{ date: e.date, title: e.meta.title, ...(opening ? { opening } : {}) }];
+    }),
     firstEpisode: earlier.length === 0,
   };
 }

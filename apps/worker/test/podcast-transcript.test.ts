@@ -16,6 +16,8 @@ import {
   ProducerPlan,
   parseTargetedProblems,
   repeatedRejections,
+  runningOrder,
+  type ScriptTurn,
   scriptMinutes,
   scrubUnkeptLinks,
   sentencesOf,
@@ -40,7 +42,7 @@ import {
   storyBlock,
   writerPrompt,
 } from '../src/podcast/prompts.ts';
-import { guardProblems, planEpisode, tidyPlan, tidyPlanWithDrops } from '../src/podcast/script.ts';
+import { guardProblems, nameStorySegments, planEpisode, tidyPlan, tidyPlanWithDrops } from '../src/podcast/script.ts';
 import {
   ACME,
   CONTOSO,
@@ -150,6 +152,42 @@ interface Case {
 }
 
 const EN_CASES: Case[] = [
+  {
+    name: '(2026-12-19 episode) a turn that reads out five figures',
+    language: 'en',
+    mutate: (s) =>
+      withTurn(s, 26, () => "Contoso's 40 percent, the 24-hour window, Northwind's 20 free hours, and 90 down to 12."),
+    turns: [26],
+    says: 'numbers in one turn',
+  },
+  {
+    name: '(2026-12-19 episode) a list of names in one sentence',
+    language: 'en',
+    mutate: (s) => withTurn(s, 26, () => 'Contoso, Northwind, Fabrikam, Tailspin, Acme and Example Wire all had news.'),
+    turns: [26],
+    says: 'a list of',
+  },
+  {
+    name: '(2026-12-19 episode) a question left hanging as the story ends',
+    language: 'en',
+    mutate: (s) => withTurn(s, 26, () => 'Is that the default for new projects too?'),
+    turns: [26],
+    says: 'left hanging',
+  },
+  {
+    name: '(2026-12-19 episode) a question answered with a question',
+    language: 'en',
+    mutate: (s) => withTurn(s, 20, () => 'Have you ever waited on a full type check after a one-line edit?'),
+    turns: [20],
+    says: 'answers a question with another question',
+  },
+  {
+    name: '(owner, 2026-12-21) a weekly goodbye that never says next week',
+    language: 'en',
+    mutate: (s) => setTurns(s, { 33: "That's it from us. Thanks for listening, Leo.", 34: 'You too. Bye, everyone.' }),
+    turns: [34],
+    says: 'back next week',
+  },
   {
     name: 'G1 bridge into an unconnected story',
     language: 'en',
@@ -271,6 +309,27 @@ const EN_CASES: Case[] = [
 ];
 
 const ZH_CASES: Case[] = [
+  {
+    name: '(2026-12-19 episode) a list of names in one sentence',
+    language: 'zh',
+    mutate: (s) => withTurn(s, 26, () => 'Contoso、Northwind、Fabrikam、Tailspin、Acme 这周都有动静。'),
+    turns: [26],
+    says: 'a list of',
+  },
+  {
+    name: '(2026-12-19 episode) a question left hanging as the story ends',
+    language: 'zh',
+    mutate: (s) => withTurn(s, 26, () => '那新项目也是默认打开吗？'),
+    turns: [26],
+    says: 'left hanging',
+  },
+  {
+    name: '(owner, 2026-12-21) a weekly goodbye that never says next week',
+    language: 'zh',
+    mutate: (s) => setTurns(s, { 33: '这周就聊到这儿，谢谢收听。', 34: '你也是。大家拜拜。' }),
+    turns: [34],
+    says: 'back next week',
+  },
   {
     name: 'G1 bridge into an unconnected story',
     language: 'zh',
@@ -425,6 +484,78 @@ describe('BAD: one mutation of a GOOD weekly transcript', () => {
         old,
       ).length,
     ).toBeGreaterThan(0);
+  });
+});
+
+describe('(2026-12-21 published episodes) the conversation has two roles and an ending', () => {
+  const findings = (language: Lang, script: EpisodeScript) => weeklyFindings(language, script);
+  const kinds = (script: EpisodeScript, change: Record<number, ScriptTurn['kind']>) => {
+    const copy = structuredClone(script);
+    copy.segments
+      .flatMap((s) => s.turns)
+      .forEach((turn, i) => {
+        const kind = change[i + 1];
+        if (kind) turn.kind = kind;
+      });
+    return copy;
+  };
+  test.each(['en', 'zh'] as const)('%s: four opinion turns in a row are flagged on the fourth', (language) => {
+    const script = kinds(goodWeekly(language), { 23: 'observe', 24: 'observe', 25: 'observe', 26: 'observe' });
+    expect(findings(language, script).filter((f) => f.includes('opinion turns in a row'))).toEqual([
+      expect.stringMatching(/^Turn 26 /),
+    ]);
+  });
+  test.each(['en', 'zh'] as const)('%s (2026-12-22): a question ends a run of opinions', (language) => {
+    const script = kinds(goodWeekly(language), { 23: 'observe', 24: 'observe', 25: 'observe', 26: 'observe' });
+    const third = script.segments.flatMap((s) => s.turns)[24];
+    if (third) third.text = language === 'en' ? 'Does it?' : '是吗？';
+    expect(findings(language, script).filter((f) => f.includes('opinion turns in a row'))).toEqual([]);
+  });
+  test.each(['en', 'zh'] as const)('%s: the host reading the facts instead of the explainer is flagged', (language) => {
+    const script = structuredClone(goodWeekly(language));
+    const [host, explainer] = hostsOf(language);
+    for (const segment of script.segments.filter((s) => s.kind === 'story')) {
+      for (const turn of segment.turns) turn.speaker = turn.speaker === host ? explainer : host;
+    }
+    expect(findings(language, script).some((f) => f.includes(`${host} reads more of the stories' facts`))).toBe(true);
+  });
+  test.each([
+    ['en', 'If you build on it, this one is for you.', 'If you run a database, this one is for you.'],
+    ['zh', '换个话题。做数据库的人，这条跟你有关。', '换个话题。做前端的人，这条跟你有关。'],
+  ] as const)(
+    '%s (2026-12-22 first weekly scripts): two transitions in one frame are flagged on the second',
+    (language, one, two) => {
+      const script = structuredClone(goodWeekly(language));
+      const stories = script.segments.filter((s) => s.kind === 'story');
+      [one, two].forEach((text, i) => {
+        const turn = stories[i]?.turns[0];
+        if (turn) Object.assign(turn, { text, kind: 'transition' });
+      });
+      expect(findings(language, script).filter((f) => f.includes('this transition reuses'))).toHaveLength(1);
+      expect(findings(language, goodWeekly(language)).filter((f) => f.includes('this transition reuses'))).toEqual([]);
+    },
+  );
+  test.each(['en', 'zh'] as const)(
+    '%s (2026-12-22 first weekly scripts): a story told as an interview is flagged',
+    (language) => {
+      const script = structuredClone(goodWeekly(language));
+      const story = script.segments.find((s) => s.kind === 'story');
+      if (!story) throw new Error('no story');
+      const [host, explainer] = hostsOf(language);
+      const turn = (speaker: string, text: string): ScriptTurn => ({ speaker, kind: 'observe', text });
+      story.turns = Array.from({ length: 6 }, (_, i) => [
+        turn(host, language === 'en' ? `Question number ${i}?` : '那这个呢？'),
+        turn(explainer, language === 'en' ? 'It does.' : '会的。'),
+      ]).flat();
+      expect(findings(language, script).some((f) => f.includes('are questions, an interview'))).toBe(true);
+    },
+  );
+  test.each(['en', 'zh'] as const)('%s: a close of a recap and a goodbye is too abrupt', (language) => {
+    const script = structuredClone(goodWeekly(language));
+    const close = script.segments.at(-1);
+    if (!close) throw new Error('no close');
+    close.turns = [close.turns[0], close.turns.at(-1)].filter((t): t is ScriptTurn => Boolean(t));
+    expect(findings(language, script).some((f) => f.startsWith('The close is too abrupt'))).toBe(true);
   });
 });
 
@@ -799,9 +930,9 @@ describe('connections in the plan', () => {
     expect(dropped).toEqual([expect.stringContaining('same stories as a connection already kept')]);
   });
 
-  test('leads alternate between the two hosts and use their spelling', () => {
+  test('(2026-12-22 first weekly scripts) the explaining host brings every deep story', () => {
     const same = plan({ deep: plan().deep.map((d) => ({ ...d, lead: 'mia' })) });
-    expect(tidyPlan(same, context).deep.map((d) => d.lead)).toEqual(['Mia', 'Leo', 'Mia']);
+    expect(tidyPlan(same, context).deep.map((d) => d.lead)).toEqual(['Leo', 'Leo', 'Leo']);
   });
 
   test('the producer plans with no links; the links step sees the planned stories, every sentence numbered', () => {
@@ -901,14 +1032,16 @@ describe('prompt lines written by code', () => {
   const none = tidyPlan(weeklyPlan(EN_HOSTS), context);
 
   test('connections: none, or each kept one with its evidence and its limit', () => {
-    expect(connectionLines(none, 'en')).toMatch(/^Connections: none today\. The stories are separate: don't link them/);
-    expect(connectionLines(none, 'zh')).toMatch(/^主线：今天没有/);
+    expect(connectionLines(none, 'en')).toMatch(
+      /^Connections: none in this episode\. The stories are separate: don't link them/,
+    );
+    expect(connectionLines(none, 'zh')).toMatch(/^主线：这一期没有/);
     expect(connectionLines(kept, 'en')).toContain('shared "price cuts", stories 101 and 102');
     expect(connectionLines(kept, 'en')).toContain('story 102: "Northwind is cutting the hourly price');
-    expect(connectionLines(kept, 'en')).toContain(`${PRICE_CUTS.idea} Say where the comparison stops.`);
+    expect(connectionLines(kept, 'en')).toContain(`${PRICE_CUTS.idea} Stay inside that limit`);
     expect(connectionLines(kept, 'en')).toContain('claim no more than those sentences show');
-    expect(connectionLines(kept, 'en')).toContain('Say where the comparison stops.');
-    expect(connectionLines(kept, 'zh')).toContain('要说清这个对比到哪里就不成立了');
+    expect(connectionLines(kept, 'en')).toContain('Stay inside that limit');
+    expect(connectionLines(kept, 'zh')).toContain('不要超出这个范围');
   });
 
   test('the goodbye line follows the calendar', () => {
@@ -916,6 +1049,45 @@ describe('prompt lines written by code', () => {
     expect(signoffLine(dailyMaterial('2026-12-14'), 'en')).toContain('without promising when the next show is');
     expect(signoffLine(weeklyMaterial(), 'en')).toContain('never say "tomorrow"');
     expect(signoffLine(weeklyMaterial(), 'zh')).toContain('一周的道别');
+  });
+
+  test('(2026-12-22 PR 72 review) a one-day episode is told the weekly bible wording does not apply', () => {
+    for (const language of ['en', 'zh'] as const) {
+      const daily = contextFor(language, dailyMaterial('2026-12-14'));
+      expect(writerPrompt(daily, none)).toContain('This is a one-day episode, not the weekly show');
+      expect(producerPrompt(daily)).toContain('This is a one-day episode, not the weekly show');
+      expect(writerPrompt(contextFor(language), none)).not.toContain('This is a one-day episode');
+    }
+  });
+
+  test('(2026-12-22 PR 72 review) the quick round is connected only through the item that opens it', () => {
+    const brief = (storyId: number) => ({ ...(none.brief[0] as EpisodePlan['brief'][number]), storyId, with: null });
+    const deep = none.deep.slice(0, 1);
+    const last = (deep[0] as EpisodePlan['deep'][number]).storyId;
+    const link = {
+      ...(kept.connections?.[0] as NonNullable<EpisodePlan['connections']>[number]),
+      storyIds: [last, 903],
+    };
+    const plan = { deep, brief: [901, 902, 903].map(brief), connections: [link] };
+    expect(runningOrder(plan).at(-1)).toMatchObject({ storyIds: [903, 901, 902], link: 'connected' });
+    expect(runningOrder({ ...plan, connections: [] }).at(-1)).toMatchObject({
+      storyIds: [901, 902, 903],
+      link: 'new-subject',
+    });
+  });
+
+  test('(2026-12-22 first weekly scripts) story segments without an ID take the planned one', () => {
+    const script = goodWeeklyEn();
+    const stories = script.segments.filter((s) => s.kind === 'story');
+    const planned = { deep: stories.map((s) => ({ storyId: s.storyId })) } as Pick<EpisodePlan, 'deep'>;
+    for (const s of stories) delete s.storyId;
+    expect(nameStorySegments(script, planned)).toEqual(goodWeeklyEn());
+    // A different number of story segments is a real mistake, left for the guards.
+    expect(nameStorySegments(script, { deep: planned.deep.slice(1) })).toEqual(script);
+  });
+
+  test('(2026-12-22 first weekly scripts) the checker knows the hosts by name', () => {
+    expect(checkerPrompt(context, goodWeeklyEn(), kept)).toContain('they are Mia and Leo, and may introduce');
   });
 
   test('a story block carries both "why" lines and its concepts', () => {
@@ -934,7 +1106,7 @@ describe('prompt lines written by code', () => {
     expect(writer).toContain('does the material above state it');
     expect(writer).toContain('"my read is"');
     expect(writer).toContain('the other host asks about it once');
-    expect(writerPrompt(context, none)).toContain('Connections: none today');
+    expect(writerPrompt(context, none)).toContain('Connections: none in this episode');
   });
 
   test('repair and checker', () => {
@@ -942,15 +1114,15 @@ describe('prompt lines written by code', () => {
     expect(repairPrompt(zh, goodWeeklyZh(), 'Turn 3: x', target)).toContain('新写的句子用中文口语');
     expect(repairPrompt(context, goodWeeklyEn(), 'Turn 3: x', target)).toContain('in English');
     const checker = checkerPrompt(context, goodWeeklyEn());
-    expect(checker).toContain('gives a host a name, job, employer, team or past');
+    expect(checker).toContain('gives a host another name, a job, employer, team or past');
     expect(checker).toContain('claims two stories share something, contrast or continue each other');
     expect(checker).toContain('claiming no more than the sentences it quotes show');
   });
 
   test('versions moved with the meaning', () => {
-    expect(PODCAST_PROMPT_VERSION).toBe('p6');
-    expect(loadShowBible('en').version).toBe('10');
-    expect(loadShowBible('zh').version).toBe('14');
+    expect(PODCAST_PROMPT_VERSION).toBe('p9');
+    expect(loadShowBible('en').version).toBe('12');
+    expect(loadShowBible('zh').version).toBe('17');
   });
 });
 

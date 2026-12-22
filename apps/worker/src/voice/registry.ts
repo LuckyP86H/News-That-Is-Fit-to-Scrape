@@ -5,7 +5,7 @@ import type { VoiceConfig } from '../podcast/config.ts';
 import { fakeVoice } from './fake.ts';
 import { geminiDialogueVoice } from './gemini-dialogue.ts';
 import { lineByLineVoice } from './line-by-line.ts';
-import { minimaxBilledCharacters, minimaxSpeechModel } from './minimax.ts';
+import { minimaxBilledCharacters, minimaxSpeechModel, minimaxSpeechText } from './minimax.ts';
 import { type DialogueVoice, TtsAuthError } from './port.ts';
 import type { PcmAudio } from './wav.ts';
 
@@ -33,6 +33,9 @@ export function createVoice(config: VoiceConfig, context: VoiceContext): Dialogu
       decode,
       maxChars,
       billedCharacters: minimaxBilledCharacters,
+      speechText: minimaxSpeechText,
+      sendLanguage: true,
+      takesInstructions: false,
     });
   }
   if (config.provider === 'google') {

@@ -1,43 +1,44 @@
 {
-  "show": { "targetMinutes": 9, "deepStories": 3, "briefStories": 4 },
+  "show": { "targetMinutes": 7, "deepStories": 3, "briefStories": 4 },
   "scriptThinking": "medium",
   "checkerModel": "deepseek-flash",
   "languages": {
     "en": {
       "enabled": true,
       "feedTitle": "Cicada on the Commute",
-      "feedDescription": "Two hosts talk through the day's AI news. The hosts are AI voices reading an AI-written digest.",
+      "feedDescription": "Mia and Leo talk through the week in AI. The hosts are AI voices; the script is AI-written from the week's reporting.",
       "voice": { "adapter": "minimax", "model": "speech-2.8-turbo" },
       "hosts": [
         {
           "name": "Mia",
           "voiceId": "English_Upbeat_Woman",
-          "style": "warm, relaxed, talking with a friend, never announcing"
+          "style": "warm, curious, relaxed; hosting a conversation with a friend, never announcing"
         },
         {
           "name": "Leo",
-          "voiceId": "English_Trustworth_Man",
-          "style": "friendly, curious, talking with a friend, never announcing"
+          "voiceId": "English_DecentYoungMan",
+          "speed": 0.9,
+          "style": "clear and friendly, explaining to a friend, easily delighted, never lecturing"
         }
       ]
     },
     "zh": {
       "enabled": true,
       "feedTitle": "Cicada 通勤版",
-      "feedDescription": "两位主播聊聊当天的 AI 消息。主播是 AI 合成的声音，内容基于 AI 整理的摘要。",
+      "feedDescription": "小雨和阿哲聊聊这一周的 AI 消息。主播是 AI 合成的声音，稿子由 AI 根据本周报道写成。",
       "voice": { "adapter": "minimax", "model": "speech-2.8-turbo" },
       "hosts": [
         {
           "name": "小雨",
           "voiceId": "Chinese (Mandarin)_Warm_Bestie",
           "apiName": "Xiaoyu",
-          "style": "自然口语的普通话，朋友间轻松聊天，温暖，不要播音腔"
+          "style": "自然口语的普通话，主持和提问，温暖亲切，不要播音腔"
         },
         {
           "name": "阿哲",
-          "voiceId": "Chinese (Mandarin)_Straightforward_Boy",
+          "voiceId": "Chinese (Mandarin)_Gentle_Youth",
           "apiName": "Azhe",
-          "style": "自然口语的普通话，朋友间轻松聊天，好奇亲切，不要播音腔"
+          "style": "自然口语的普通话，耐心讲解，像跟朋友解释，不要播音腔"
         }
       ]
     }
