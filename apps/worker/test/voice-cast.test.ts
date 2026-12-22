@@ -19,9 +19,14 @@ function hum(hz: number, swing: number, seconds = 2) {
   return { pcm, sampleRate: RATE };
 }
 
-const profiles = z
-  .object({ about: z.string(), voices: z.record(z.string(), VoiceProfile.extend({ speed: z.number() })) })
-  .parse(JSON.parse(readFileSync(new URL('../../../config/voice-profiles.json', import.meta.url), 'utf8'))).voices;
+const measured = z
+  .object({
+    about: z.string(),
+    model: z.string(),
+    voices: z.record(z.string(), VoiceProfile.extend({ speed: z.number() })),
+  })
+  .parse(JSON.parse(readFileSync(new URL('../../../config/voice-profiles.json', import.meta.url), 'utf8')));
+const profiles = measured.voices;
 
 describe('voice profile', () => {
   test.each([
@@ -70,6 +75,16 @@ describe('(2026-12-22 the hosts sound like two separate narrations) the cast fit
   });
 
   // A new voice, or a new engine's voice, has no entry until someone auditions it as a pair.
+  test.each(Object.entries(loadPodcastConfig().languages))(
+    '%s is spoken by the model the voices were measured on',
+    (_, show) => {
+      // 2026-12-01: the engine changed as a stopgap and every check stayed green.
+      expect(show.voice.model, 'measure both hosts on this model and listen to a full episode first').toBe(
+        measured.model,
+      );
+    },
+  );
+
   test.each(Object.entries(loadPodcastConfig().languages))('%s hosts are measured and fit', (_, show) => {
     const [a, b] = show.hosts.map((h) => {
       const profile = profiles[h.voiceId];

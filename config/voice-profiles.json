@@ -1,5 +1,6 @@
 {
-  "about": "Measured with apps/worker/scripts/podcast-audition.ts: twelve invented lines a voice, the same lines for both hosts. speed: the speed it was measured at. pace: words (en) or characters (zh) a second of speech. hz: median pitch. melody: semitones between the 10th and 90th percentile of pitch in a line. A voice needs an entry here, at the speed it is cast at, before podcast.json may cast it.",
+  "about": "Measured with apps/worker/scripts/podcast-audition.ts: twelve invented lines a voice, the same lines for both hosts. model: the speech model they were measured on; another model needs every voice measured and heard again. speed: the speed it was measured at. pace: words (en) or characters (zh) a second of speech. hz: median pitch. melody: semitones between the 10th and 90th percentile of pitch in a line. A voice needs an entry here, at the speed it is cast at, before podcast.json may cast it.",
+  "model": "speech-2.8-turbo",
   "voices": {
     "English_Upbeat_Woman": { "speed": 1, "pace": 3.62, "hz": 238, "melody": 10.4 },
     "English_DecentYoungMan": { "speed": 0.9, "pace": 3.7, "hz": 141, "melody": 10.4 },
