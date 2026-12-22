@@ -210,15 +210,28 @@ What moves MiniMax, on sixteen lines: a comma instead of a final full stop keeps
 open (6 to 7 falling ends of 8 became 3) and does nothing in Mandarin; an ellipsis does little;
 `speech-2.8-hd` measures the same as turbo.
 
-A **delivery pass** is being tried outside the pipeline: a model reads the exchange and says
-where a line stops, how fast it goes and how soon the reply comes in, from what the line does to
-the other host. It may not change a word (code compares them). Asked for numbers, it put the same
-0.25 s pause in most lines, one uniform rhythm for another. Asked what each moment is, with most
-lines required to stay plain, it placed them by meaning. It goes into the pipeline only if both
-full episodes pass the owner's ear.
+A **delivery pass** was tried outside the pipeline: a model read the exchange and said where a
+line stops, how fast it goes and how soon the reply comes in, from what the line does to the other
+host. It could not change a word (code compared them). Asked for numbers, it put the same 0.25 s
+pause in most lines, one uniform rhythm for another. Asked what each moment is, with most lines
+required to stay plain, it placed them by meaning, and pauses of 0.6 s or longer went from 10 to
+19% in English and from 6 to 21% in Mandarin.
+
+**Heard 2026-12-22, both full episodes: "still sounds performed".** The pass is not in the
+pipeline and should not be added.
+
+**Where this leaves MiniMax.** Three rounds of listening failed: matched voices with answered
+questions, script and timing, and delivery by meaning. Each measured better than the one before.
+What they share is that MiniMax picks the tone of each line without the other host's line, and it
+offers no control over that beyond a mood setting that moves one host 3 to 8 semitones. So:
+
+- Do not tune pauses, speed, gaps, punctuation or voices again to fix this complaint.
+- These numbers can reject a render; they cannot accept one. Only a listener can.
+- What is left to try changes the engine or the format: one that voices both hosts in the same
+  request, or a show with one narrator. Neither has been tested, and the choice is the owner's.
 
 ## Not yet validated
 
-- The delivery pass, on both full episodes (above).
+- Any engine that voices both hosts in one request, and a one-narrator show (above).
 - Whether standalone backchannel clips ("Mm-hmm.", "嗯。") sound like reactions or like read
   words. If they sound read, turn them off (`backchannels: false` in `lineByLineVoice`).
