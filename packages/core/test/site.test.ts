@@ -373,25 +373,26 @@ describe('assets and static files', () => {
 //
 // The ceilings were 90 KB / 27 KB for everything together, with the old page at
 // 89,984 B. The 2026-12 redesign (topic glyphs, card layouts, the daily feed and
-// its loader) took the first visit to about 109 KB / 28.9 KB: the stylesheet and
-// scripts grew by about 19 KB (3.4 KB gzipped) and are hashed, immutable and
-// downloaded once. What every further day costs is the page alone, which stayed
-// about the same size (49.5 KB) and got smaller gzipped (14.0 to 12.7 KB), as the
-// per-story vocabulary left the page. So there are two ceilings now, each a
-// little above what was measured, to keep both from growing. Splitting the languages into separate pages is still
-// the owner's open decision (docs/plan-archive.md Section 0.7).
+// its loader) took the first visit to about 109 KB / 28.9 KB, and the 2026-12-21
+// visual and motion craft iteration (whole-sentence teasers, motion tokens,
+// disclosure cues, dismissible player, two-zone lead expansion) brings the first
+// visit to about 107.7 KB / 29.9 KB gzipped — all in the cached, immutable
+// stylesheet and scripts downloaded once. What every further day costs is the
+// page alone, staying well under 52 KB / 13.5 KB gzipped. Ceilings sit just
+// above what was measured, to keep both from growing. Splitting the languages
+// into separate pages is still the owner's open decision (docs/plan-archive.md Section 0.7).
 describe('page weight: a 20-story bilingual edition with both episodes', () => {
   const assets = Object.values(SITE_ASSETS).map((f) => String(f.body));
   const parts = [html, ...assets];
 
-  test('a first visit stays under 112 KB uncompressed and 29.5 KB gzipped', () => {
+  test('a first visit stays under 112 KB uncompressed and 30.5 KB gzipped', () => {
     const raw = parts.reduce((sum, part) => sum + bytes(part), 0);
     const zipped = parts.reduce((sum, part) => sum + gzipSync(part).length, 0);
     console.log(
       `page weight: ${raw} B raw (HTML ${bytes(html)}, CSS ${bytes(String(SITE_ASSETS.css.body))}, JS ${raw - bytes(html) - bytes(String(SITE_ASSETS.css.body))}), ${zipped} B gzipped`,
     );
     expect(raw).toBeLessThan(112_000);
-    expect(zipped).toBeLessThan(29_500);
+    expect(zipped).toBeLessThan(30_500);
   });
 
   test('each further day in the feed (the page alone) stays under 52 KB and 13.5 KB gzipped', () => {

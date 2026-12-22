@@ -100,6 +100,7 @@ export function playerMarkup(): string {
     failure(),
     '<div><button type="button" class="now" data-act="open" aria-haspopup="dialog"><b data-ui="chapter"></b><small data-ui="sub"></small></button>',
     transport(),
+    button('dismiss', 'x', 'Dismiss player', '关闭播放器', '×'),
     '</div></div>',
     '<dialog class="pp" id="panel" aria-labelledby="pp-title"><header>',
     `<div class="top"><h2 id="pp-title" data-ui="title"></h2>${button('close', 'x', 'Close the player', '关闭播放器', '×')}</div>`,

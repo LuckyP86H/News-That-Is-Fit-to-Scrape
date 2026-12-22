@@ -62,12 +62,12 @@ export default function DeepDive({ storyId, stored }: { storyId: number; stored:
           type="button"
           disabled={busy || state.kind === 'running'}
           onClick={() => startTransition(() => void start())}
-          className="rounded-full bg-zinc-900 px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
+          className="rounded-full bg-zinc-900 px-4 py-1.5 text-sm font-medium text-white transition-colors duration-150 hover:bg-zinc-800 disabled:opacity-50 motion-reduce:transition-none dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
         >
           {busy ? 'Starting…' : state.kind === 'running' ? 'Deep dive running…' : 'Deep dive'}
         </button>
         {progress && (
-          <span className="text-sm text-zinc-600 dark:text-zinc-400">
+          <span className="text-sm tabular-nums text-zinc-600 dark:text-zinc-400">
             Stage: <span data-testid="deep-dive-stage">{progress.stage}</span>
             {progress.toolCalls.length > 0 && <> · Tools: {progress.toolCalls.join(', ')}</>}
             {progress.steps > 0 && <> · Steps: {progress.steps}</>}

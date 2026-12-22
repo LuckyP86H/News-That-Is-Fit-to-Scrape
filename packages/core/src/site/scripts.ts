@@ -83,7 +83,11 @@ export const APP_JS_SOURCE = `
 
   var menu = document.querySelector('.menu');
   document.addEventListener('click', function (event) {
-    if (menu && menu.open && !menu.contains(event.target)) menu.open = false;
+    if (!menu || !menu.open) return;
+    if (!menu.contains(event.target)) { menu.open = false; return; }
+    if (event.target.closest && event.target.closest('.menu label')) {
+      setTimeout(function () { menu.open = false; }, 0);
+    }
   });
   document.addEventListener('keydown', function (event) {
     if (event.key === 'Escape' && menu && menu.open) {
@@ -266,11 +270,11 @@ export const APP_JS_SOURCE = `
           var past = !entry.isIntersecting && entry.boundingClientRect.top < top;
           entry.target.closest('.day').classList.toggle('past', past);
         });
-      }, { rootMargin: '-110px 0px 0px 0px' })
+      }, { rootMargin: '-102px 0px 0px 0px' })
     : null;
   function watchDays(scope) {
     if (!below) return;
-    scope.querySelectorAll('.day .dhead').forEach(function (head) { below.observe(head); });
+    scope.querySelectorAll('.day .dh').forEach(function (head) { below.observe(head); });
   }
   watchDays(document);
   document.addEventListener('cicada:day', function (event) { watchDays(event.detail); });

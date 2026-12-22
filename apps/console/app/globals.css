@@ -1,8 +1,9 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #f3f5f9;
+  --foreground: #0d1426;
+  --accent: #a14600;
 }
 
 @theme inline {
@@ -12,8 +13,9 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --background: #0a0f1d;
+    --foreground: #eef2fb;
+    --accent: #ffb35c;
   }
 }
 
@@ -21,4 +23,9 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: -apple-system, "Segoe UI", "PingFang SC", "Noto Sans SC", Helvetica, Arial, sans-serif;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }

@@ -151,7 +151,7 @@ export default function EditionPanel({
           Edition {date}{' '}
           <span
             data-testid="edition-stage"
-            className="ml-2 rounded-full bg-zinc-100 px-3 py-1 text-sm font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+            className="ml-2 rounded-full bg-zinc-100 px-3 py-1 text-sm font-medium text-zinc-700 transition-colors duration-150 motion-reduce:transition-none dark:bg-zinc-800 dark:text-zinc-200"
           >
             {stage}
           </span>
@@ -193,7 +193,7 @@ export default function EditionPanel({
 
       {progress && (
         <div className="mt-5">
-          <div className="flex justify-between text-sm text-zinc-600 dark:text-zinc-400">
+          <div className="flex justify-between text-sm tabular-nums text-zinc-600 dark:text-zinc-400">
             <span>
               Summaries: <span data-testid="stories-done">{done}</span> /{' '}
               <span data-testid="stories-total">{total}</span>
@@ -202,7 +202,7 @@ export default function EditionPanel({
           </div>
           <div className="mt-2 h-3 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
             <div
-              className="h-full rounded-full bg-blue-600 transition-all duration-500"
+              className="h-full rounded-full bg-blue-600 transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
               style={{ width: `${isFinished && state.result.stage === 'published' ? 100 : pct}%` }}
             />
           </div>
@@ -263,7 +263,7 @@ export default function EditionPanel({
             type="button"
             disabled={busy !== null}
             onClick={() => startTransition(() => void act('run', runNowAction))}
-            className="rounded-full bg-zinc-900 px-5 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
+            className="rounded-full bg-zinc-900 px-5 py-2 text-sm font-medium text-white transition-colors duration-150 hover:bg-zinc-800 disabled:opacity-50 motion-reduce:transition-none dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
           >
             {busy === 'run' ? 'Starting…' : 'Run now'}
           </button>
@@ -274,7 +274,7 @@ export default function EditionPanel({
               type="button"
               disabled={busy !== null || !awaitingApproval}
               onClick={() => startTransition(() => void act('approve', approveAction))}
-              className="rounded-full bg-green-700 px-5 py-2 text-sm font-medium text-white disabled:opacity-50"
+              className="rounded-full bg-green-700 px-5 py-2 text-sm font-medium text-white transition-colors duration-150 hover:bg-green-800 disabled:opacity-50 motion-reduce:transition-none"
             >
               {busy === 'approve' ? 'Approving…' : 'Approve'}
             </button>
@@ -282,7 +282,7 @@ export default function EditionPanel({
               type="button"
               disabled={busy !== null || !awaitingApproval}
               onClick={() => startTransition(() => void act('reject', rejectAction))}
-              className="rounded-full bg-red-600 px-5 py-2 text-sm font-medium text-white disabled:opacity-50"
+              className="rounded-full bg-red-600 px-5 py-2 text-sm font-medium text-white transition-colors duration-150 hover:bg-red-700 disabled:opacity-50 motion-reduce:transition-none"
             >
               {busy === 'reject' ? 'Rejecting…' : 'Reject'}
             </button>

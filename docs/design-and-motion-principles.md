@@ -1,0 +1,87 @@
+# Visual and motion principles (2026-12)
+
+A reusable specification for every visual surface and figure in Cicada: the reading
+site (`packages/core/src/site/`), the operator console (`apps/console/`), and the
+architecture diagrams (`docs/`). Built on the decisions in
+[`next-phase-ui-plan.md`](next-phase-ui-plan.md).
+
+## 1. Core perspective: craft over toolchain size
+
+A website feels generic or AI-assembled when effects substitute for editorial
+judgment: floating hover lifts on static cards, unaligned vertical voids, curved
+border-shadow artifacts, mismatched surface washes, and abrupt modal snaps. Adding
+a larger animation engine does not solve any of those constraints; each figure still
+needs deliberate rules for **layout, color, captions, and timing**.
+
+Every visual choice in this project follows four rules:
+
+1. **Hierarchy before ornament.** Alignment, measure (`52–70ch`), spacing rhythm,
+   and contrast carry structure. Surfaces stay quiet so headlines, first-sentence
+   teasers, and "Why it matters" takeaways carry attention.
+2. **One token system across figures.** Cool neutral paper/slate surfaces, one warm
+   amber editorial accent (`#a14600` light / `#ffb35c` dark), one deep deck palette
+   for audio, and accessible per-topic ink colours (`≥ 4.5:1` WCAG AA, gated by
+   `packages/core/test/site-themes.test.ts`). Warm Reading (`paper`) theme harmonizes
+   every accent to parchment and espresso rather than leaking cool tints.
+3. **Motion must answer a user question.** An animation is kept only when it
+   clarifies one of four things:
+   - *Spatial origin / layering* — where a sheet, popover, or appended day came from.
+   - *State change* — story expand/collapse, active tab or topic, play/pause, busy
+     versus failed load, read state.
+   - *Scroll or playback position* — the sticky day bar revealing the date when its
+     heading scrolls out of sight; the active transcript line handoff.
+   - *Input acknowledgement* — restrained tactile response on primary controls.
+4. **Restraint by default.** Never animate cards upward on hover (`translateY` lift
+   on news cards is decorative noise), never hide news behind scroll-reveal fades,
+   never loop decorative effects, and respect `prefers-reduced-motion: reduce` on
+   every transition and keyframe.
+
+## 2. Shared motion grammar
+
+| Token | Value | Use |
+|---|---|---|
+| `--ease` | `cubic-bezier(.22, 1, .36, 1)` | Swift departure, calm settle; zero spring overshoot or bounce. |
+| `--t-fast` | `140ms` | Direct manipulation: tab/chip highlight, disclosure chevron rotation, hover hairline, theme menu settle, archive arrow nudge, tactile button press. |
+| `--t-med` | `220ms` | Layer and disclosure transitions: story body reveal, sticky day bar date handoff, mini-player dock/hide, full player sheet and backdrop, active transcript turn handoff. |
+| `--t-slow` | `300ms` | Structural arrivals and progress: appended previous day settling into the feed, console progress-bar width update. |
+
+- **Reduced motion (`prefers-reduced-motion: reduce`):** All keyframe arrivals and
+  transform transitions are disabled; opacity/colour state indicators stay immediate
+  and unambiguous.
+- **No `transition: all`:** Every transition names the exact CSS properties it
+  animates (`opacity`, `transform`, `color`, `background-color`, `border-color`,
+  `box-shadow`, or `width` on the console progress bar).
+
+## 3. Figure-by-figure visual and motion specification
+
+| Figure / surface | Layout & captions | Color & surface | Purposeful motion | Restrained / disallowed |
+|---|---|---|---|---|
+| **Masthead & controls** (`page.ts`, `styles.ts`) | Slim sticky bar (`3.5rem`); archive link, 3-way language tabs (`EN / 中文 / 对照`), theme popover. Popover auto-closes on pointer choice while staying open for keyboard arrow traversal. | Translucent `--bg` with hairline `--line`; raised pill for active tab. | `140ms` tab pill & icon hover; `140ms` subtle downward settle on theme popover open. | No masthead shrink/bounce on scroll. |
+| **Sticky day bar** (`.dbar`) | Sticks below masthead; names weekday + `Latest` badge; reveals date the instant the `.dh` heading scrolls out of view (`IntersectionObserver` on `.dh`, not the taller `.dhead`), plus `↑` jump-back pill on older days. | Translucent `--bg`; hairline bottom edge appears only in `.past`. | `220ms` opacity + `4px` rise on `.dd` date handoff; smooth scroll back up when reduced motion is off. | No abrupt `display:none` flash or delayed date while the Listen card is still visible. |
+| **Top stories grid** (`.top`: lead + 2 featured) | Desktop `1.55fr / 1fr`; lead kicker aligns with right-column featured kicker at the top while `"Why it matters"` anchors calmly at the lead card's foot. Expanding the lead shifts featured cards to balanced `1fr 1fr` and arranges the lead's body + source/language rail in two editorial zones; expanding a featured card opens **in place** in its column so reading order never teleports and no void opens. | Matte `--raised` card with `1px` `--line`; lead carries a crisp `3px` top editorial rule and a `5%` surface tint (warm `--accent` in Reading theme). `"Why it matters"` (`.wt` and `.why`) shares one flat `3px` left border on `--wash` with crisp `2px` left corners (no curved `(` inset-shadow artifact). | `140ms` disclosure chevron rotation (`180deg`); `220ms` opacity + `4px` settle on expanded `.b`. Hover darkens hairline and headline ink without lifting the card. | No `translateY(-2px)` card hover float; no `15%` magenta radial glow on warm paper. |
+| **More stories & Headlines only** (`.more`, `.brief`) | Phone: single-surface list with category squircles (`40px`) or dots (`8px`). Wider screens: two equal columns (`~55–68ch`), expanding **in place** (`align-items: start` while any item is open) so sibling rows do not stretch into blank slabs. Kicker wraps gracefully before truncating publisher names. | `--raised` cards (`.more`) and quieter `--surface` container (`.brief`). | Same chevron rotation + `.b` reveal as Top stories. | No column teleportation or card hover bounce. |
+| **Listen card, mini-player & transcript sheet** (`.lc`, `.mini`, `.pp`) | Listen card sits beside the day heading. Mini-player docks at bottom when active, hides smoothly while `#panel` modal is open (never peeking behind modal corners), and includes an explicit `×` dismiss control that pauses and clears the dock. Transcript turns carry a flat `3px` left accent bar with balanced scroll padding. | Deep `--deck` gradient with restrained studio elevation (`inset 0 1px 0` bevel); warm espresso in Reading theme. | `220ms` dock entrance/exit on `#mini`; `220ms` sheet rise + backdrop fade on `#panel`; `220ms` highlight transition between active transcript turns; `140ms` tactile press on `.play`. | No pulsing glow rings, no persistent undismissible dock, no modal/dock overlap. |
+| **Feed continuation** (`.older`, `.load`) | Real link to previous edition (works without JS); explicit idle, busy, failed, and end-of-feed captions. | `--raised` button surface; `--warn` border on failure. | `140ms` state/hover border emphasis; `0.8s` spinner only while busy; `300ms` calm `8px` rise on newly appended `.day.fresh`. | No infinite scroll surprises; no decorative bounce. |
+| **Archive** (`/archive.html`) | Months newest first; recent 40 editions with date badge, lead headline, story count, missing-source caption, and subtle `→` affordance; older editions separated cleanly below with a quiet `Earlier · 更早` caption and breathing room. | Same `--raised` / `--sunk` tokens. | `140ms` `3px` nudge on trailing `→` and headline accent shift. | No cramped pill collision against the month card. |
+| **Operator console** (`apps/console/`) | Intentionally simple, CLI-parity wording, no new buttons, tabular numerals for counts and percentages. | Neutral surface with status-coded semantic pills (`published` green, `draft` amber, `rejected` red). | `300ms` `width`-only progress bar transition + `140ms` status colour transition, both `motion-reduce:transition-none`. | No `transition-all`, no decorative dashboards. |
+| **Pipeline & architecture figures** (`docs/overhaul-pipeline.svg`) | Numbered left-to-right tracks with explicit stage captions, model footer, and clear reading order. | Shares Cicada's cool-neutral, deck-navy, and warm-amber tokens with full `@media (prefers-color-scheme: dark)` parity. | Static SVG (clear without motion). | No orphaned palettes or out-of-date component captions. |
+
+## 4. Evaluation of the 15 toolkit references
+
+Reference post: *"A Design Polish Toolkit for Building Your Own Website"* (AganAI;
+notes 16 tools, lists 15). Evaluated against Cicada's concrete constraints: strict
+CSP (no inline script/style, zero external hosts), progressive enhancement without
+JavaScript, WCAG AA across three themes, and a **30.5 KB gzipped** total first-visit
+ceiling (measured 29.9 KB) for HTML + CSS + all scripts (`packages/core/test/site.test.ts`).
+
+| Group | Tools from the post | Concrete fit for Cicada | Decision |
+|---|---|---|---|
+| **Timeline & physics animation engines** | GSAP, Anime.js, Motion, Theatre.js | Already covered in this week's tooling review. Built for complex timeline choreography, keyframe authoring, or React spring trees; runtime alone (10–35+ KB gz) would blow past our entire page budget while solving none of our editorial layout/caption issues. | **Do not adopt.** Keep the discipline (unified easing curve and 3-tier timing scale) in CSS tokens (`0 KB` JS). |
+| **Page transitions & scroll reveal** | Barba.js, AOS | Barba adds a PJAX router (~7 KB gz), whereas Cicada already appends days in-place via `fetch` + `DOMParser` (`app.js`) and intentionally falls back to full navigation for Cloudflare Access renewal and zero-JS use. AOS fades elements on scroll, which slows news scanning and reads as generic template motion. | **Do not adopt.** Use `IntersectionObserver` for functional scroll context (`.dbar` date handoff) and one restrained `.fresh` arrival for appended days. |
+| **3D, WebGL, 2D canvas, generative & physics** | Three.js, React Three Fiber, PixiJS, Paper.js, p5.js, Matter.js | Built for 3D scenes, GPU sprites, vector canvas editors, generative visuals, and rigid-body physics. None serves a text-first news briefing or static documentation diagrams. | **Do not adopt.** Revisit only if a future feature introduces a genuine interactive data visualization (e.g., an explorable story-cluster map) where canvas or physics clarifies relationships that static layout cannot. |
+| **Vector animation, carousels & text effects** | Lottie, Swiper, Typed.js | Lottie's player runtime exceeds our remaining gzipped headroom for a handful of UI icons. Swiper solves carousels, which we explicitly rejected in favour of scannable lists and native horizontal-scroll chips. Typed.js animates text character-by-character, directly harming reading speed. | **Do not adopt.** Use inline SVG mask glyphs + CSS transitions (`~0.1 KB`), native CSS scroll chips, and static scannable typography. |
+
+**Selected toolchain:** Native CSS custom-property tokens, CSS transitions &
+keyframes with `prefers-reduced-motion`, native `<details>` + `<dialog>`,
+`IntersectionObserver`, minimal zero-dependency progressive-enhancement JS
+(`boot.js`, `app.js`, `player.js`), and token-aligned SVG for architecture figures.

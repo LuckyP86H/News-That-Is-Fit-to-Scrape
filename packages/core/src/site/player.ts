@@ -442,6 +442,18 @@ export const PLAYER_JS_SOURCE = `
     if (act === 'toggle') toggle(episode);
     if (act === 'open') { activate(episode); open(); }
     if (act === 'close') panel.close();
+    if (act === 'dismiss') {
+      episode.audio.pause();
+      remember(episode);
+      current = null;
+      mini.hidden = true;
+      root.classList.remove('listening');
+      all('[data-act=toggle]').forEach(function (button) {
+        button.classList.remove('on');
+        button.setAttribute('aria-pressed', 'false');
+      });
+      return;
+    }
     if (act === 'back') seek(position(episode) - SKIP);
     if (act === 'forward') seek(position(episode) + SKIP);
     // A lapsed sign-in needs the page itself to go through Access again.

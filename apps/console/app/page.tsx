@@ -32,10 +32,13 @@ export default async function Home() {
             // Wraps on a phone: the date, count and status stay on the first line and a
             // rejection reason drops to its own line (at 375 px the old single row
             // pushed the status badge off-screen). From `sm` up it is one row again.
-            <li key={e.date} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3">
+            <li
+              key={e.date}
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3 transition-colors duration-150 hover:bg-zinc-50/80 motion-reduce:transition-none dark:hover:bg-zinc-800/40"
+            >
               <Link
                 href={`/editions/${e.date}`}
-                className="mr-auto whitespace-nowrap font-medium text-blue-600 hover:underline dark:text-blue-400"
+                className="mr-auto whitespace-nowrap font-medium tabular-nums text-blue-600 hover:underline dark:text-blue-400"
               >
                 {e.date}
               </Link>
@@ -47,7 +50,9 @@ export default async function Home() {
                   {e.rejectionReason}
                 </span>
               )}
-              <span className="whitespace-nowrap text-sm text-zinc-600 dark:text-zinc-400">{e.storyCount} stories</span>
+              <span className="whitespace-nowrap text-sm tabular-nums text-zinc-600 dark:text-zinc-400">
+                {e.storyCount} stories
+              </span>
               <EditionStatusBadge status={e.status} />
             </li>
           ))}

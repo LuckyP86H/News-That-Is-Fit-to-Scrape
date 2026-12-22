@@ -201,6 +201,21 @@ describe('web player', () => {
     expect($('#panel [data-ui=list]').textContent).toContain(episodes.en.transcript[0]?.text);
   });
 
+  test('dismissing the mini player pauses playback, clears the dock and resets card buttons', () => {
+    const { click, audios, mini, root, $ } = boot();
+
+    click(EN_PLAY);
+    expect(audios[0]?.paused).toBe(false);
+    expect(mini().hidden).toBeFalsy();
+    expect(root.classList.contains('listening')).toBe(true);
+
+    click('#mini [data-act=dismiss]');
+    expect(audios[0]?.paused).toBe(true);
+    expect(mini().hidden).toBe(true);
+    expect(root.classList.contains('listening')).toBe(false);
+    expect($(EN_PLAY).getAttribute('aria-pressed')).toBe('false');
+  });
+
   test('the transcript panel opens with the lines from the episode file', async () => {
     const { click, panel, $ } = boot();
 
