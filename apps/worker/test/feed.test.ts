@@ -45,6 +45,37 @@ function boot(respond: Responder = page) {
     shown.push(((e as CustomEvent).detail as HTMLElement).getAttribute('data-date') ?? '');
   });
   Object.assign(window, { DOMParser, fetch: () => undefined });
+  const observers: {
+    callback: (entries: unknown[]) => void;
+    options: { rootMargin: string };
+    targets: unknown[];
+    disconnected: boolean;
+  }[] = [];
+  class FakeObserver {
+    targets: unknown[] = [];
+    disconnected = false;
+    callback: (entries: unknown[]) => void;
+    options: { rootMargin: string };
+    constructor(callback: (entries: unknown[]) => void, options: { rootMargin: string }) {
+      this.callback = callback;
+      this.options = options;
+      observers.push(this);
+    }
+    observe(target: unknown) {
+      this.targets.push(target);
+    }
+    disconnect() {
+      this.disconnected = true;
+    }
+  }
+  Object.assign(window, { IntersectionObserver: FakeObserver });
+  for (const [selector, height] of [
+    ['.mast', 57],
+    ['.dbar', 45],
+  ] as const) {
+    const el = document.querySelector(selector);
+    if (el) Object.defineProperty(el, 'offsetHeight', { value: height });
+  }
   const store = new Map<string, string>();
   new Function(
     'document',
@@ -89,7 +120,7 @@ function boot(respond: Responder = page) {
   const status = () => $('#feed-status')?.textContent ?? '';
   /** The reader went to the opened page and came back: the browser restores this page as it was. */
   const restore = () => windowListeners.get('pageshow')?.({ persisted: true });
-  return { $, tap, days, status, requests, focused, shown, opened, restore };
+  return { $, tap, days, status, requests, focused, shown, opened, restore, document, window, observers };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -271,5 +302,50 @@ describe('daily feed: load previous day', () => {
     tap();
     await settle();
     expect(days()).toEqual(['2026-11-27']);
+  });
+
+  test('switching the global language tab clears checked per-story alternate-language toggles', () => {
+    const { document, window } = boot();
+    const alt = document.querySelector('.alt input') as unknown as { checked: boolean };
+    const zh = document.getElementById('l-zh') as unknown as {
+      checked: boolean;
+      dispatchEvent(e: unknown): boolean;
+    };
+    alt.checked = true;
+    zh.checked = true;
+    zh.dispatchEvent(new window.Event('change', { bubbles: true }));
+    expect(document.documentElement.getAttribute('data-lang')).toBe('zh');
+    expect(alt.checked).toBe(false);
+  });
+
+  test('the day bar observer measures the sticky stack and toggles past', () => {
+    const { document, observers } = boot();
+    expect(observers).toHaveLength(1);
+    expect(observers[0]?.options.rootMargin).toBe('-102px 0px 0px 0px');
+    const head = document.querySelector('.day .dh');
+    expect(observers[0]?.targets).toContain(head);
+    const day = document.querySelector('.day');
+    observers[0]?.callback([
+      { target: head, isIntersecting: false, rootBounds: { top: 102 }, boundingClientRect: { top: 40 } },
+    ]);
+    expect(day?.classList.contains('past')).toBe(true);
+    observers[0]?.callback([
+      { target: head, isIntersecting: true, rootBounds: { top: 102 }, boundingClientRect: { top: 120 } },
+    ]);
+    expect(day?.classList.contains('past')).toBe(false);
+  });
+
+  test('pressing a theme label with a mouse does not close the menu before the click lands (PR #73)', () => {
+    const { document, window } = boot();
+    const menu = document.querySelector('.menu') as unknown as { open: boolean; dispatchEvent(e: unknown): boolean };
+    const leave = (relatedTarget: unknown) =>
+      menu.dispatchEvent(Object.assign(new window.Event('focusout', { bubbles: true }), { relatedTarget }));
+    menu.open = true;
+    // A label takes no focus, so the press blurs the summary to nowhere.
+    leave(null);
+    expect(menu.open).toBe(true);
+    // Tabbing on to another control still closes it.
+    leave(document.querySelector('.brand'));
+    expect(menu.open).toBe(false);
   });
 });

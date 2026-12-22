@@ -24,7 +24,9 @@ narrow column on a laptop, a heavy strip of days, and badges everywhere.
   four surfaces (bg, surface, raised, sunk), a single sans type scale, three
   radii, and a line glyph per topic. Light, dark and a warm Reading theme share
   it. Contrast is gated by `site-themes.test.ts` (4.5:1 for every text colour
-  on every surface, the topic colours and the listen card).
+  on every surface, the topic colours and the listen card). Reusable visual and
+  motion principles, figure-by-figure specifications, and the animation-tooling
+  evaluation live in [`design-and-motion-principles.md`](design-and-motion-principles.md).
 - A story gives its facts: the per-story vocabulary glossary is gone from the
   page (it stays in the edition JSON). Explaining terms is the podcast's job.
 
@@ -44,11 +46,12 @@ narrow column on a laptop, a heavy strip of days, and badges everywhere.
 - Missed weekdays between editions are one quiet line. The full list of
   editions moved to `/archive.html` (months, newest first).
 
-**Weight.** First visit 109 KB / 28.9 KB gzipped (was 90 KB / 26.3 KB); the
-growth is the cached stylesheet and scripts. Each further day costs its page
-alone, 49.5 KB / 12.7 KB gzipped (was 49.5 KB / 14.0 KB). Ceilings in
-`site.test.ts` sit just above these. Splitting the languages into separate
-pages remains the owner's open decision.
+**Weight.** First visit 108.4 KB / 30.1 KB gzipped (was 90 KB / 26.3 KB before the
+redesign, 106.2 KB / 29.3 KB before the motion and layout polish pass); the growth
+is the cached stylesheet and scripts. Each further day costs its page alone,
+45.6 KB / 12.6 KB gzipped (was 49.5 KB / 14.0 KB). Ceilings in `site.test.ts` sit
+just above these. Splitting the languages into separate pages remains the owner's
+open decision.
 
 **Checked.** `apps/worker/test/feed.test.ts` (loader states, double tap,
 failure, wrong page, end, modified click) and Playwright runs through the

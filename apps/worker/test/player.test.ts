@@ -82,10 +82,32 @@ function boot({ dialog = true, saved = {} as Record<string, string>, fetch = epi
     'matchMedia',
     String(SITE_ASSETS.player.body),
   );
+  Object.assign(window, {
+    MediaMetadata: class {
+      info: unknown;
+      constructor(info: unknown) {
+        this.info = info;
+      }
+    },
+  });
+  const positionStates: unknown[] = [];
+  const mediaSession = {
+    playbackState: 'none',
+    metadata: null as unknown,
+    setActionHandler() {},
+    setPositionState(state?: unknown) {
+      positionStates.push(state);
+    },
+  };
+  const focused: string[] = [];
+  (window.HTMLElement.prototype as unknown as { focus: () => void }).focus = function (this: HTMLElement) {
+    focused.push(this.getAttribute('data-act') ?? this.id);
+    Object.defineProperty(document, 'activeElement', { value: this, configurable: true });
+  };
   run(
     document,
     window,
-    {},
+    { mediaSession },
     {
       getItem: (k: string) => store.get(k) ?? null,
       setItem: (k: string, v: string) => void store.set(k, v),
@@ -102,7 +124,19 @@ function boot({ dialog = true, saved = {} as Record<string, string>, fetch = epi
   };
   const click = (selector: string) => emit($(selector), 'click');
   const mini = () => $('#mini') as HTMLElement & { hidden: boolean };
-  return { $, click, emit, audios, mini, panel, store, root: document.documentElement };
+  return {
+    $,
+    click,
+    emit,
+    audios,
+    mini,
+    panel,
+    store,
+    mediaSession,
+    positionStates,
+    focused,
+    root: document.documentElement,
+  };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -199,6 +233,28 @@ describe('web player', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(calls).toBe(2);
     expect($('#panel [data-ui=list]').textContent).toContain(episodes.en.transcript[0]?.text);
+  });
+
+  test('dismissing the mini player pauses playback, clears the dock and resets card buttons and mediaSession', () => {
+    const { click, audios, mini, root, mediaSession, positionStates, focused, $ } = boot();
+
+    click(EN_PLAY);
+    expect(audios[0]?.paused).toBe(false);
+    expect(mini().hidden).toBeFalsy();
+    expect(root.classList.contains('listening')).toBe(true);
+    expect(mediaSession.playbackState).toBe('playing');
+    expect(mediaSession.metadata).not.toBeNull();
+
+    ($('#mini [data-act=dismiss]') as unknown as HTMLElement).focus();
+    click('#mini [data-act=dismiss]');
+    expect(audios[0]?.paused).toBe(true);
+    expect(mini().hidden).toBe(true);
+    expect(root.classList.contains('listening')).toBe(false);
+    expect($(EN_PLAY).getAttribute('aria-pressed')).toBe('false');
+    expect(mediaSession.playbackState).toBe('none');
+    expect(mediaSession.metadata).toBeNull();
+    expect(positionStates.at(-1)).toBeUndefined();
+    expect(focused.at(-1)).toBe('toggle');
   });
 
   test('the transcript panel opens with the lines from the episode file', async () => {

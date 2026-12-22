@@ -20,6 +20,7 @@ export const PLAYER_JS_SOURCE = `
   var view = 'transcript';
   var scrolledAt = 0;
   var list = panel.querySelector('[data-ui=list]');
+  root.classList.add('player');
 
   function all(selector, scope) {
     return [].slice.call((scope || document).querySelectorAll(selector));
@@ -442,6 +443,29 @@ export const PLAYER_JS_SOURCE = `
     if (act === 'toggle') toggle(episode);
     if (act === 'open') { activate(episode); open(); }
     if (act === 'close') panel.close();
+    if (act === 'dismiss') {
+      var refocus = mini.contains(document.activeElement);
+      if (panel.open) panel.close();
+      episode.audio.pause();
+      remember(episode);
+      current = null;
+      mini.hidden = true;
+      root.classList.remove('listening');
+      all('[data-act=toggle]').forEach(function (button) {
+        button.classList.remove('on');
+        button.setAttribute('aria-pressed', 'false');
+      });
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.playbackState = 'none';
+        navigator.mediaSession.metadata = null;
+        try { navigator.mediaSession.setPositionState(); } catch (e) {}
+      }
+      if (refocus) {
+        var back = episode.card.querySelector('[data-act=toggle]');
+        if (back) back.focus();
+      }
+      return;
+    }
     if (act === 'back') seek(position(episode) - SKIP);
     if (act === 'forward') seek(position(episode) + SKIP);
     // A lapsed sign-in needs the page itself to go through Access again.

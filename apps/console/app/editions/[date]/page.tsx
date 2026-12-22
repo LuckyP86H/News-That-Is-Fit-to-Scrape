@@ -38,7 +38,7 @@ export default async function EditionPage({ params }: { params: Promise<{ date: 
           ← Today
         </Link>
       </p>
-      <h1 className="mt-3 text-2xl font-bold tracking-tight">
+      <h1 className="mt-3 text-2xl font-bold tracking-tight tabular-nums">
         {BRAND} — {row.date}{' '}
         <span className="ml-2 align-middle">
           <EditionStatusBadge status={row.status} />
@@ -63,13 +63,13 @@ export default async function EditionPage({ params }: { params: Promise<{ date: 
       {stories.length === 0 && (
         <p className="mt-6 text-zinc-600 dark:text-zinc-400">No summarized stories in this edition.</p>
       )}
-      <div className="mt-6 space-y-8">
+      <div className="mt-6 space-y-6">
         {stories.map((s, i) => (
           <article
-            key={s.headlineEn}
-            className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900"
+            key={storyRefs[i]?.storyId ?? `${i}-${s.headlineEn}`}
+            className="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
           >
-            <h2 className="text-lg font-semibold">
+            <h2 className="text-lg font-semibold tabular-nums">
               {i + 1}. {s.headlineEn}
             </h2>
             <p className="mt-2 leading-7 text-zinc-700 dark:text-zinc-300">{s.summaryEn}</p>
@@ -80,7 +80,7 @@ export default async function EditionPage({ params }: { params: Promise<{ date: 
                 <p className="text-sm font-semibold">Vocabulary · 词汇</p>
                 <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-6 text-zinc-700 dark:text-zinc-300">
                   {s.vocabulary.map((v) => (
-                    <li key={v.term}>
+                    <li key={`${v.term}-${v.definitionEn}`}>
                       <strong>{v.term}</strong> — {v.definitionEn} · {v.glossZh}
                     </li>
                   ))}
@@ -90,7 +90,7 @@ export default async function EditionPage({ params }: { params: Promise<{ date: 
             <p className="mt-4 text-sm text-zinc-500 dark:text-zinc-400">
               Sources:{' '}
               {s.sources.map((src, j) => (
-                <span key={src.url}>
+                <span key={`${src.url}-${src.name}`}>
                   {j > 0 && ' · '}
                   <a
                     href={src.url}
