@@ -1,5 +1,5 @@
 {
-  "show": { "targetMinutes": 9, "deepStories": 3, "briefStories": 4 },
+  "show": { "targetMinutes": 7, "deepStories": 3, "briefStories": 4 },
   "scriptThinking": "medium",
   "checkerModel": "deepseek-flash",
   "languages": {

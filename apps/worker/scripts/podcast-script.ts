@@ -3,8 +3,8 @@
 //   NEWSROOM_DB=<a copy of the database> node apps/worker/scripts/podcast-script.ts <date> <en|zh> [--week] [--fresh] [--paid]
 // With --week, the weekly show for the 7 days ending on the date. Hosted
 // (paid) script models are refused unless --paid is given.
-// Runs the same activities as episodeWorkflow (one rewrite after a failed
-// check) and prints the script as Markdown. It works for a switched-off
+// Runs the same activities as episodeWorkflow (up to two rewrites after a
+// failed check) and prints the script as Markdown. It works for a switched-off
 // language too: it only writes text into the database you name.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -51,8 +51,15 @@ let { scriptVersion } = await env.run(activities.writeEpisodeScript, {
 });
 let verdict = await env.run(activities.checkEpisodeScript, { ...ref, scriptVersion });
 const rounds = [verdict.problems];
-if (!verdict.ok) {
-  const feedback = verdict.problems.map((p) => `- ${p}`).join('\n');
+// Two rewrites with every finding so far, as episodeWorkflow does.
+for (let rewrite = 0; rewrite < 2 && !verdict.ok; rewrite++) {
+  const earlier = rounds.flat().filter((p) => !verdict.problems.includes(p));
+  const feedback = [
+    ...verdict.problems.map((p) => `- ${p}`),
+    ...(earlier.length > 0
+      ? ['', 'Rejected in an earlier draft too; do not bring any of these back:', ...earlier.map((p) => `- ${p}`)]
+      : []),
+  ].join('\n');
   ({ scriptVersion } = await env.run(activities.writeEpisodeScript, { ...ref, feedback }));
   verdict = await env.run(activities.checkEpisodeScript, { ...ref, scriptVersion });
   rounds.push(verdict.problems);

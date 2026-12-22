@@ -115,7 +115,7 @@ Say numbers exactly as the material states them. No rounding ("almost ninety" fo
 
 Mia signals the wrap in her own words. Then the takeaway, built on what the day actually supports:
 
-- **thread**: land a connection the prompt gives. Say what links the stories, concretely, and where the comparison stops holding.
+- **thread**: land a connection the prompt gives. Say what links the stories, concretely, and claim no more than that. If a listener could take it too far, one plain remark, not a formula.
 - **question**: leave one open question that comes from a real tension inside one story or one connection.
 - **takeaway**: one concrete thing a builder could check or watch because of this week.
 

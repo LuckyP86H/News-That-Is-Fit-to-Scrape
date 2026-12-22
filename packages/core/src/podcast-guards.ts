@@ -145,6 +145,22 @@ const LENGTH_RANGE = { min: 0.7, max: 1.35 };
 const MAX_NUMBERS_PER_TURN = 3;
 /** Most opinion turns in a row before someone answers, asks or adds a fact. */
 const MAX_OBSERVE_RUN = 3;
+/** The most of the first host's turns in one story that may be questions. */
+const MAX_QUESTION_SHARE = 0.6;
+/** A phrase this long (words; Mandarin: characters) in two transitions is a template. */
+const TEMPLATE_UNITS = { en: 4, zh: 5 } as const;
+const phrasesOf = (text: string, language: PodcastLanguage): Set<string> => {
+  const plain = text.toLowerCase().replace(/<[^<>]*>|\|[^|]*\|/g, ' ');
+  const size = TEMPLATE_UNITS[language];
+  const phrases = new Set<string>();
+  // Phrases stay inside a clause, so punctuation never joins two halves.
+  for (const clause of plain.split(/[,.;:!?—，。；：！？、]/)) {
+    const units = clause.match(language === 'en' ? /[\p{L}\p{N}'’]+/gu : /\p{Script=Han}/gu) ?? [];
+    for (let k = 0; k + size <= units.length; k++)
+      phrases.add(units.slice(k, k + size).join(language === 'en' ? ' ' : ''));
+  }
+  return phrases;
+};
 
 const isQuestion = (text: string): boolean =>
   /[?？]\s*$/.test(
@@ -387,7 +403,8 @@ export function scriptProblems(script: EpisodeScript, context: GuardContext): st
   let observeRun = 0;
   flat.forEach(({ segment, turn }, i) => {
     const at = label(i, turn);
-    observeRun = turn.kind === 'observe' ? observeRun + 1 : 0;
+    // A question asks something, whatever kind the writer gave it, so it ends the run.
+    observeRun = turn.kind === 'observe' && !isQuestion(turn.text) ? observeRun + 1 : 0;
     if (observeRun === MAX_OBSERVE_RUN + 1) {
       problems.push(
         `${at}: ${observeRun} opinion turns in a row; let the other host answer, ask, or add the next fact instead.`,
@@ -406,6 +423,33 @@ export function scriptProblems(script: EpisodeScript, context: GuardContext): st
       problems.push(`${label(i + 1, next.turn)}: answers a question with another question; answer it first.`);
     }
   });
+  // The first Mandarin script on the new prompts (2026-12-22) introduced four
+  // stories with one sentence frame and asked a question in most of the host's
+  // turns: roles without a conversation. Counted, never matched against a list.
+  const framed = new Map<string, number>();
+  flat.forEach(({ segment, turn }, i) => {
+    if (turn.kind !== 'transition' || segment.kind === 'open' || segment.kind === 'close') return;
+    const phrases = phrasesOf(turn.text, language);
+    const seen = [...phrases].find((p) => framed.has(p));
+    if (seen) {
+      problems.push(
+        `${label(i, turn)}: this transition reuses '${seen}' from turn ${framed.get(seen)}; lead in with other words.`,
+      );
+    }
+    for (const p of phrases) if (!framed.has(p)) framed.set(p, i + 1);
+  });
+  for (const segment of script.segments) {
+    if (segment.kind !== 'story' || !hosts[0]) continue;
+    const mine = flat.map((f, i) => ({ ...f, i })).filter((f) => f.segment === segment && f.turn.speaker === hosts[0]);
+    const asked = mine.filter((f) => isQuestion(f.turn.text));
+    if (mine.length < 6 || asked.length <= mine.length * MAX_QUESTION_SHARE) continue;
+    // Named one by one so the surgical repair can change just enough of them.
+    for (const f of asked.slice(Math.floor(mine.length * MAX_QUESTION_SHARE))) {
+      problems.push(
+        `${label(f.i, f.turn)}: ${asked.length} of ${hosts[0]}'s ${mine.length} turns in this story are questions, an interview; react, finish the thought or doubt it here instead of asking.`,
+      );
+    }
+  }
   if (closing) {
     const speakers = new Set(closing.turns.map((t) => t.speaker));
     if (closing.turns.length < 3 || speakers.size < 2) {

@@ -145,8 +145,8 @@ export function connectionLines(plan: Pick<EpisodePlan, 'connections'>, language
     const evidence = c.evidence.map((e) => `story ${e.storyId}: "${e.quote}"`).join('; ');
     const idea = c.idea ? ` ${c.idea}` : '';
     return language === 'en'
-      ? `- ${c.kind} "${c.label}", stories ${c.storyIds.join(' and ')} (the material says: ${evidence}).${idea} Say where the comparison stops.`
-      : `- ${c.kind}「${c.label}」，第 ${c.storyIds.join('、')} 条（材料原话：${evidence}）。${idea}要说清这个对比到哪里就不成立了。`;
+      ? `- ${c.kind} "${c.label}", stories ${c.storyIds.join(' and ')} (the material says: ${evidence}).${idea} Stay inside that limit; if a listener could take the link too far, one plain remark is enough, once in the show, never a formula like "the comparison stops there".`
+      : `- ${c.kind}「${c.label}」，第 ${c.storyIds.join('、')} 条（材料原话：${evidence}）。${idea}说话不要超出这个范围；听众可能误会时，用一句平常话提醒，全期最多一次，不要说"这个对比到此为止"这类套话。`;
   });
   return language === 'en'
     ? [
@@ -203,8 +203,8 @@ export function runningOrderLines(
     const topic = item.topic ? (language === 'en' ? ` (${item.topic})` : `（${item.topic}）`) : '';
     if (item.kind === 'story') {
       return language === 'en'
-        ? `${n}. "story" segment, story ${item.storyIds[0]}${topic}, opened by ${item.lead}: ${how[item.link]}.`
-        : `${n}. "story" 段，第 ${item.storyIds[0]} 条${topic}，由${item.lead}起头：${how[item.link]}。`;
+        ? `${n}. "story" segment, story ${item.storyIds[0]}${topic}, ${item.lead} brings the facts: ${how[item.link]}.`
+        : `${n}. "story" 段，第 ${item.storyIds[0]} 条${topic}，事实由${item.lead}讲：${how[item.link]}。`;
     }
     if (item.role === 'companion') {
       return language === 'en'
@@ -385,6 +385,10 @@ export function writerPrompt(
     '- The "close" segment has at least one "reflect" turn (recap plus the closing strategy), may have the other host answer it, and ends with a "signoff" turn.',
     `- The open is a welcome to the ${span(material).show} briefing in ${a.name}'s own words with useful context (what kind of ${material.fromDate ? 'week' : 'day'} it was, or the two or three things coming up and why they matter); ${b.name} joins and leads into the first story. Three to five short turns. Never a cold read of a statistic, never the same sentence as an earlier welcome.`,
     '- Every turn answers or builds on the one before. Every question is answered in the very next turn by the other host: from the material, or as an opinion that sounds like one. Never defer ("we\'ll get to that") or dodge ("that\'s one I\'d want answered").',
+    `- It is a conversation, not an interview: at most half of ${a.name}'s turns in a story are questions. In between, ${a.name} reacts, finishes the thought, puts it in plainer words or doubts it, and ${b.name} goes on to the next fact without being asked.`,
+    '- A story ends at its landing line: when the point is made, move on. Leave out facts that change nothing for the listener (counts of files, a second benchmark, another price tier), even if the show comes out shorter.',
+    '- Say each thing once: never tell a fact again later as if it were new, and an answer that only repeats the words of the question is no answer. Word every transition differently, and land each story differently ("the part to watch" once in a show at most).',
+    "- Let the listener be heard: the other host's |backchannel| inside a longer turn, about one every four or five turns, and a voice tag where someone would really pause or laugh, a few in the show.",
     '- Never more than three "observe" turns in a row: somebody answers, asks or adds the next fact. Most facts come from the explaining host, one fact a turn.',
     '- At most three numbers in a turn and no list of more than four things; keep secondary figures, version numbers and long lists of names for the reading site.',
     `- The close is deliberate: ${a.name} signals the wrap, then the closing strategy with a short recap of the two or three stories that mattered most, in a few vivid words and no numbers; ${b.name} answers or adds once; then the goodbye. At least three turns, both hosts speak.`,
@@ -594,15 +598,17 @@ export function checkerPrompt(
     '- in an "explain" turn, adds anything about this particular event, gives a general definition that is wrong, or guesses what a named thing is from its name;',
     '- claims that someone, or the report, did not say, did not include, did not answer or declined something;',
     '- adds precision the material lacks ("on a single query", "today", "overnight", "directly") or widens it ("one benchmark" becoming "every workload");',
-    '- invents a personal experience for a host, or gives a host a name, job, employer, team or past, in any turn including greetings;',
+    '- invents a personal experience for a host, or gives a host another name, a job, employer, team or past, in any turn including greetings;',
     '- claims two stories share something, contrast or continue each other, or that the day or week has a theme, unless it is one of the checked connections listed below, stated only in that way and claiming no more than the sentences it quotes show (in any turn, including transitions, the open and the close);',
     '- in the closing "reflect" turn, adds a fact, tells the listener to buy or adopt something, or states a prediction as fact;',
     '- talks about "the source", "the summary" or missing text;',
-    '- defers or dodges the question in the turn before it instead of answering it ("we\'ll get to that", "that\'s one I\'d want answered", "一会儿说"); an answer framed as an opinion is fine.',
+    '- defers or dodges the question in the turn before it instead of answering it ("we\'ll get to that", "that\'s one I\'d want answered", "一会儿说"); an answer framed as an opinion is fine;',
+    "- answers a question only by repeating the question's own words, or tells a fact again that an earlier turn already told, as if it were new (a short recap in the close is fine).",
     'The episode title, description and chapter titles are checked by the same standard: report them as turn 0.',
     '',
     'These are allowed and must not be reported:',
     '- questions, doubts, hypotheticals and opinions that are clearly the host’s own ("I wonder whether...", "if that holds up...", "what I would measure is...");',
+    `- the hosts' names: they are ${context.show.hosts.map((h) => h.name).join(' and ')}, and may introduce or address themselves and each other by name;`,
     '- correct general knowledge used to explain a term, with nothing added about the event;',
     '- plain paraphrase, translation, or a casual restatement that keeps the meaning;',
     '- naming the outlet, the date, the day of the week and the number of stories, and greetings, reactions and transitions that state no fact and link no stories;',
