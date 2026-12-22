@@ -191,8 +191,16 @@ MiniMax on the same script. What MiniMax offers per line was measured on seven r
 
 So the pair is matched as a pair, and each line is still read on its own.
 
+**Heard 2026-12-22: still disconnected.** The owner listened to both weekly episodes with matched
+voices and answered questions, and the hosts still did not sound like one conversation. Matching
+the pair was needed but not enough, so voices are not to be tuned further for this. Two things
+left are ours to change, and are being compared by ear before any code changes: the timing (the
+mixer never lets a line overlap the one before it) and the script (most turns are complete
+sentences that would stand alone). If neither helps, what remains is that each line is rendered
+without the other, which MiniMax cannot change.
+
 ## Not yet validated
 
-- A listener has to confirm both new pairs and the new scripts.
+- Which of timing and script, if either, makes the hosts sound connected (above).
 - Whether standalone backchannel clips ("Mm-hmm.", "嗯。") sound like reactions or like read
   words. If they sound read, turn them off (`backchannels: false` in `lineByLineVoice`).
