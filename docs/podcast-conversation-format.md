@@ -193,14 +193,32 @@ So the pair is matched as a pair, and each line is still read on its own.
 
 **Heard 2026-12-22: still disconnected.** The owner listened to both weekly episodes with matched
 voices and answered questions, and the hosts still did not sound like one conversation. Matching
-the pair was needed but not enough, so voices are not to be tuned further for this. Two things
-left are ours to change, and are being compared by ear before any code changes: the timing (the
-mixer never lets a line overlap the one before it) and the script (most turns are complete
-sentences that would stand alone). If neither helps, what remains is that each line is rendered
-without the other, which MiniMax cannot change.
+the pair was needed but not enough, so voices are not to be tuned further for this. The
+same story was then rendered four ways, with the script rewritten, the replies overlapping, both,
+and neither. The owner, not told which was which: none sounds like one conversation.
+
+**Rhythm (owner, 2026-12-22): "the pacing is too uniform", the emotion "performed rather than
+genuine", worse in Mandarin.** Measured over both episodes:
+
+- Pauses are nearly all one size: 0.9 s or longer 1% of the time in English and never in
+  Mandarin.
+- 77 to 97% of each host's lines end on a falling pitch, so each sounds like a finished statement.
+- The Mandarin explainer runs through about two thirds of his punctuation with no audible pause.
+- The script's delivery notes never reach MiniMax.
+
+What moves MiniMax, on sixteen lines: a comma instead of a final full stop keeps an English line
+open (6 to 7 falling ends of 8 became 3) and does nothing in Mandarin; an ellipsis does little;
+`speech-2.8-hd` measures the same as turbo.
+
+A **delivery pass** is being tried outside the pipeline: a model reads the exchange and says
+where a line stops, how fast it goes and how soon the reply comes in, from what the line does to
+the other host. It may not change a word (code compares them). Asked for numbers, it put the same
+0.25 s pause in most lines, one uniform rhythm for another. Asked what each moment is, with most
+lines required to stay plain, it placed them by meaning. It goes into the pipeline only if both
+full episodes pass the owner's ear.
 
 ## Not yet validated
 
-- Which of timing and script, if either, makes the hosts sound connected (above).
+- The delivery pass, on both full episodes (above).
 - Whether standalone backchannel clips ("Mm-hmm.", "嗯。") sound like reactions or like read
   words. If they sound read, turn them off (`backchannels: false` in `lineByLineVoice`).
