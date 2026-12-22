@@ -90,12 +90,15 @@ function plain(text: string): { chars: string; at: number[]; startsWord: boolean
   return { chars, at, startsWord, endsWord };
 }
 
+const sentenceEnds = (text: string): number => text.match(/[.!?](?=\s)|[。！？]/g)?.length ?? 0;
+
 /**
  * Where the quoted answer starts in the reply, or -1. English matches on word
  * boundaries, so "no" is not found inside "Northwind" and "yes" not inside
- * "Yesterday"; a match may not cross a sentence end, which the replier never
- * spoke as one phrase. Mandarin has no word spaces to
- * align to, so its quote is a plain substring.
+ * "Yesterday"; a match may not hide a sentence end the reply has and the quote
+ * leaves out ("North. Wind" is not "Northwind"). An answer copied with its own
+ * stops ("$5.50", "U.S. states", "Yes. All four.") is found. Mandarin has no word
+ * spaces to align to, so its quote is a plain substring.
  */
 function answerAt(replyText: string, answerText: string, language: PodcastLanguage): number {
   const reply = plain(replyText);
@@ -106,7 +109,7 @@ function answerAt(replyText: string, answerText: string, language: PodcastLangua
     if (found < 0) return -1;
     const end = found + answer.length - 1;
     const span = replyText.slice(reply.at[found], (reply.at[end] as number) + 1);
-    const crosses = /[.!?。！？]/.test(span);
+    const crosses = sentenceEnds(span) > sentenceEnds(answerText);
     const bounded = language !== 'en' || (reply.startsWord[found] && reply.endsWord[end]);
     if (!crosses && bounded) return reply.at[found] as number;
     from = found + 1;

@@ -97,6 +97,16 @@ describe('(2026-12-22 the hosts sound like two separate narrations) every questi
     expect(answerProblems(joined, verdict([3, 'who', 'Northwind does']), 'en')).toHaveLength(1);
   });
 
+  test.each([
+    ['en', 'What does it cost?', 'It costs $5.50 a month, up from four.', '$5.50 a month'],
+    ['en', 'Who filed it?', 'Four U.S. states did, on Tuesday.', 'Four U.S. states did'],
+    ['en', 'Did they agree?', 'Yes. All four of them.', 'Yes. All four of them.'],
+    ['zh', '标签能指出哪块被改过吗？', '不能。只能说明用过。', '不能。只能说明用过'],
+  ] as const)('(%s) an answer copied with its own full stops is found: %s', (language, asked, reply, quote) => {
+    const pairs = questionPairs(script([turn('Mia', asked), turn('Leo', reply)]));
+    expect(answerProblems(pairs, verdict([3, 'it', quote]), language)).toEqual([]);
+  });
+
   test('a question ending ?! or 吗。 is still a question', () => {
     expect(questionPairs(script([turn('Mia', 'Who runs it now?!'), turn('Leo', 'Northwind does.')]))).toHaveLength(1);
     expect(questionPairs(script([turn('小雨', '标签能指出哪块被改过吗。'), turn('阿哲', '不能。')]))).toHaveLength(1);
