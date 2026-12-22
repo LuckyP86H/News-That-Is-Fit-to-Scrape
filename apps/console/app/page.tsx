@@ -34,7 +34,7 @@ export default async function Home() {
             // pushed the status badge off-screen). From `sm` up it is one row again.
             <li
               key={e.date}
-              className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3 transition-colors duration-150 hover:bg-zinc-50/80 motion-reduce:transition-none dark:hover:bg-zinc-800/40"
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3 transition-colors duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-zinc-50/80 motion-reduce:transition-none dark:hover:bg-zinc-800/40"
             >
               <Link
                 href={`/editions/${e.date}`}

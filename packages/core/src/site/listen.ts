@@ -76,7 +76,7 @@ export const hasEpisode = (episodes: Episodes | undefined, date: string): boolea
   PODCAST_LANGUAGES.some((language) => playableEpisode(episodes, date, language) !== undefined);
 
 const button = (act: string, className: string, en: string, zh: string, visible = ''): string =>
-  `<button type="button" class="${className}" data-act="${act}">${visible}<span class="sr">${bi(en, zh)}</span></button>`;
+  `<button type="button" class="${className}" data-act="${act}">${visible === '×' ? '<span aria-hidden="true">×</span>' : visible}<span class="sr">${bi(en, zh)}</span></button>`;
 
 const transport = (): string =>
   [
@@ -100,10 +100,10 @@ export function playerMarkup(): string {
     failure(),
     '<div><button type="button" class="now" data-act="open" aria-haspopup="dialog"><b data-ui="chapter"></b><small data-ui="sub"></small></button>',
     transport(),
-    button('dismiss', 'x', 'Dismiss player', '关闭播放器', '×'),
+    button('dismiss', 'x', 'Dismiss mini player', '关闭迷你播放器', '×'),
     '</div></div>',
     '<dialog class="pp" id="panel" aria-labelledby="pp-title"><header>',
-    `<div class="top"><h2 id="pp-title" data-ui="title"></h2>${button('close', 'x', 'Close the player', '关闭播放器', '×')}</div>`,
+    `<div class="top"><h2 id="pp-title" data-ui="title"></h2>${button('close', 'x', 'Close player panel', '关闭播放面板', '×')}</div>`,
     `<p>${bi('The hosts are AI voices reading an AI-written digest.', '两位主播是 AI 语音，朗读 AI 撰写的新闻摘要。')}</p>`,
     '<input type="range" data-ui="seek" min="0" max="1" step="1" value="0" aria-label="Position · 播放进度">',
     '<div class="times"><span data-ui="time">0:00</span><span data-ui="length">0:00</span></div>',

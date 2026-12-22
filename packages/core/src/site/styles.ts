@@ -134,7 +134,7 @@ ${TOPIC_GLYPHS}
   :root{--muted:var(--ink);--text:var(--ink);--line:var(--ink);--line-strong:var(--ink);--deck-muted:var(--deck-ink)}
 }
 *,::before,::after{box-sizing:border-box}
-html{scroll-padding-top:calc(var(--mast-h) + 56px)}
+html{scroll-padding-top:calc(var(--mast-h) + 56px + env(safe-area-inset-top));scroll-padding-bottom:92px}
 body{margin:0;background:var(--bg);color:var(--ink);font:1rem/1.6 var(--sans);overflow-wrap:break-word;-webkit-font-smoothing:antialiased}
 :lang(zh-Hans){font-family:var(--sans);text-autospace:normal}
 h1,h2,h3,h4,p,dl,dd,ul,fieldset{margin:0;padding:0}
@@ -152,7 +152,7 @@ summary::-webkit-details-marker{display:none}
 [hidden]{display:none!important}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 :root:not(.js) .js-only{display:none}
-.js .lc audio{display:none}
+.player .lc audio{display:none}
 .zh{display:none}
 
 .w{--p:16px;width:100%;max-width:76rem;margin-inline:auto;padding-left:max(var(--p),env(safe-area-inset-left));padding-right:max(var(--p),env(safe-area-inset-right))}
@@ -470,6 +470,7 @@ ${BOTH}{
 & .tx.zh{font-size:.97em}
 & .tx.zh .why{background:none;border-left:0;padding:0;font-weight:400}
 & .b .alt{display:none}
+& .eds+.dates::before{content:"Earlier · 更早"}
 }
 
 /* the Chinese tab: its words first, English underneath on request */
@@ -553,30 +554,32 @@ ${topicNames('zh').replace(/^/gm, '& ')}
   .eyebrow{min-width:0;gap:6px;letter-spacing:.04em}
   .dd{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .up{padding:0 9px;font-size:.75rem}
-  .lc{gap:0 10px;padding:10px}
+  .lc{gap:0 8px;padding:10px}
+  .lc b{font-size:.92rem;white-space:nowrap}
   .lc .play{width:44px;height:44px}
   .script{padding:0 10px}
 }
 @media (hover:hover) and (prefers-reduced-motion:no-preference){
   .lead,.feat,.more .row,.load{transition:box-shadow var(--t-fast) var(--ease)}
   .lead:hover,.feat:hover,.more .row:hover{box-shadow:0 0 0 1px var(--line-strong),0 4px 14px -10px var(--shade)}
-  .eds a::after{transition:var(--t-fast) var(--ease);transition-property:transform,color}
+  .eds a::after{transition:transform var(--t-fast) var(--ease),color var(--t-fast) var(--ease)}
 }
 @media (prefers-reduced-motion:no-preference){
-  .tabs label,.chips label,.sp,.up,.newer a,.from a,.ico,.script,.play,.skipb,.rate,.x,.views button,.alt,.dates a,.s h4,.eds a>span>b{transition:var(--t-fast) var(--ease);transition-property:background-color,color,box-shadow,transform}
+  .tabs label,.chips label,.sp,.up,.newer a,.from a,.ico,.script,.play,.skipb,.rate,.x,.views button,.alt,.dates a,.s h4,.eds a>span>b{transition:background-color var(--t-fast) var(--ease),color var(--t-fast) var(--ease),box-shadow var(--t-fast) var(--ease),transform var(--t-fast) var(--ease)}
   .play:active,.up:active{transform:scale(.97)}
   .load:active{transform:scale(.99)}
-  .s h4::after{transition:var(--t-fast) var(--ease);transition-property:transform,border-color,opacity}
+  .s h4::after{transition:transform var(--t-fast) var(--ease),border-color var(--t-fast) var(--ease),opacity var(--t-fast) var(--ease)}
   .dbar{transition:box-shadow var(--t-med) var(--ease)}
-  .dd,.mini{transition:var(--t-med) var(--ease);transition-property:opacity,transform}
-  .mini:not([hidden]),.pp[open]{--dy:14px;animation:in var(--t-med) var(--ease) both}
+  .dd,.mini{transition:opacity var(--t-med) var(--ease),transform var(--t-med) var(--ease)}
+  .mini:not([hidden]),.pp[open]{--dy:14px;animation:in var(--t-med) var(--ease) backwards}
   .pp[open]::backdrop{--dy:0px;animation:in var(--t-med) var(--ease) both}
   .menu[open] fieldset,details[open]>.b{--dy:-4px;animation:in var(--t-fast) var(--ease) both}
   details[open]>.b{animation-duration:var(--t-med)}
-  .scroll button{transition:var(--t-med) var(--ease);transition-property:background-color,border-color}
+  .scroll button{transition:background-color var(--t-med) var(--ease),border-color var(--t-med) var(--ease)}
   .fresh{animation:in var(--t-slow) var(--ease) both}
   .load[data-state=busy] .ar::before{animation:spin .8s linear infinite}
 }
-@media print{.mast,.mini,.topics,.lc,.older,.newer,.sp,.s h4::after,.alt{display:none}.lead,.feat,.list,.more .row{box-shadow:none;border:1px solid #ccc}}
+@media (forced-colors:active){.tabs label,.chips label,.alt,.menu label{border:1px solid ButtonText}:root[data-lang=en] label[for=l-en],:root[data-lang=zh] label[for=l-zh],:root[data-lang=both] label[for=l-both],.chips input:checked+label,.alt:has(:checked),.menu input:checked+label{outline:2px solid Highlight;outline-offset:-2px}}
+@media print{.mast,.mini,.dbar,.pp,.topics,.lc,.older,.newer,.sp,.s h4::after,.alt{display:none}.lead,.feat,.list,.more .row{box-shadow:none;border:1px solid #ccc}}
 @supports not selector(:has(a)){.zh{display:revert}}
 `;

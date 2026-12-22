@@ -51,7 +51,7 @@ describe('visual and motion principles', () => {
   const { guarded, unguarded } = splitMotionBlocks(SITE_CSS_SOURCE);
 
   test('motion grammar tokens are defined once on :root', () => {
-    for (const token of ['--ease:', '--t-fast:', '--t-med:', '--t-slow:']) {
+    for (const token of ['--ease:cubic-bezier(.22,1,.36,1)', '--t-fast:140ms', '--t-med:220ms', '--t-slow:300ms']) {
       expect(SITE_CSS_SOURCE).toContain(token);
     }
   });
@@ -65,6 +65,13 @@ describe('visual and motion principles', () => {
 
   test('no transition:all and no decorative card hover float', () => {
     expect(SITE_CSS_SOURCE).not.toMatch(/\btransition\s*:\s*all\b/);
+    expect(SITE_CSS_SOURCE).not.toMatch(/transition-property\s*:\s*all\b/);
+    // A shorthand with only duration/easing computes to transition:all; every
+    // shorthand must name its properties inline.
+    for (const [, value] of SITE_CSS_SOURCE.matchAll(/\btransition\s*:\s*([^;}]+)/g)) {
+      expect(value).toMatch(/^(opacity|transform|color|background-color|border-color|box-shadow|width)\b/);
+    }
+    expect(SITE_CSS_SOURCE).not.toContain('transition-property:');
     expect(SITE_CSS_SOURCE).not.toMatch(/\.lead:hover[^{]*\{[^}]*translateY\(/);
     expect(SITE_CSS_SOURCE).not.toMatch(/\.feat:hover[^{]*\{[^}]*translateY\(/);
     expect(SITE_CSS_SOURCE).not.toMatch(/\.more \.row:hover[^{]*\{[^}]*translateY\(/);
@@ -109,7 +116,9 @@ describe('visual and motion principles', () => {
   test('opening the player dialog hides the mini-player, sticky day bar watches the heading block, and language switches clear per-story alt toggles', () => {
     expect(SITE_CSS_SOURCE).toContain('body:has(.pp[open]) .mini{opacity:0;pointer-events:none;');
     expect(APP_JS_SOURCE).toContain("querySelectorAll('.day .dh')");
-    expect(APP_JS_SOURCE).toContain("rootMargin: '-102px 0px 0px 0px'");
+    expect(APP_JS_SOURCE).not.toContain('-102px');
+    expect(APP_JS_SOURCE).toContain('offsetHeight');
+    expect(APP_JS_SOURCE).toContain('rootMargin');
     expect(APP_JS_SOURCE).not.toContain("querySelectorAll('.day .dhead')");
     expect(APP_JS_SOURCE).toContain("querySelectorAll('.alt input')");
     expect(SITE_CSS_SOURCE).toContain('details[open]:has(.alt :checked) h4>span{display:block}');
@@ -124,6 +133,19 @@ describe('visual and motion principles', () => {
     const panel = readFileSync(join(ROOT, 'apps/console/app/components/edition-panel.tsx'), 'utf8');
     expect(panel).not.toContain('transition-all');
     expect(panel).toContain('motion-reduce:transition-none');
+    expect(panel).toContain('role="progressbar"');
+    for (const file of [
+      'apps/console/app/components/edition-panel.tsx',
+      'apps/console/app/components/deep-dive.tsx',
+      'apps/console/app/page.tsx',
+    ]) {
+      const source = readFileSync(join(ROOT, file), 'utf8');
+      expect(source).not.toContain('duration-150');
+      expect(source).toContain('duration-[140ms]');
+    }
+    expect(svg).not.toContain('daily or Saturday weekly');
+    expect(svg).not.toContain('Gemini TTS');
+    expect(svg).toContain('MiniMax (both languages)');
     const consoleCss = readFileSync(join(ROOT, 'apps/console/app/globals.css'), 'utf8');
     expect(consoleCss).toContain('@layer base');
   });

@@ -33,11 +33,23 @@ export default function DeepDive({ storyId, stored }: { storyId: number; stored:
   }, [storyId]);
 
   useEffect(() => {
-    void refresh();
-    const timer = setInterval(() => {
-      if (stateRef.current.kind === 'running') void refresh();
-    }, POLL_MS);
-    return () => clearInterval(timer);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      if (
+        stateRef.current.kind === 'running' ||
+        stateRef.current.kind === 'unreachable' ||
+        stateRef.current.kind === 'none'
+      ) {
+        await refresh();
+      }
+      if (!stopped) timer = setTimeout(tick, POLL_MS);
+    };
+    void tick();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   }, [refresh]);
 
   const start = async () => {
@@ -62,7 +74,7 @@ export default function DeepDive({ storyId, stored }: { storyId: number; stored:
           type="button"
           disabled={busy || state.kind === 'running'}
           onClick={() => startTransition(() => void start())}
-          className="rounded-full bg-zinc-900 px-4 py-1.5 text-sm font-medium text-white transition-colors duration-150 hover:bg-zinc-800 disabled:opacity-50 motion-reduce:transition-none dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+          className="rounded-full bg-zinc-900 px-4 py-1.5 text-sm font-medium text-white transition-colors duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-zinc-800 disabled:opacity-50 motion-reduce:transition-none dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
         >
           {busy ? 'Starting…' : state.kind === 'running' ? 'Deep dive running…' : 'Deep dive'}
         </button>
@@ -75,7 +87,11 @@ export default function DeepDive({ storyId, stored }: { storyId: number; stored:
         )}
         {state.kind === 'unreachable' && <span className="text-sm text-red-700 dark:text-red-400">{state.error}</span>}
       </div>
-      {message && <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">{message}</p>}
+      {message && (
+        <p role="status" className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
+          {message}
+        </p>
+      )}
       {briefing && (
         <div className="mt-3 text-sm leading-6 text-zinc-700 dark:text-zinc-300">
           <p className="font-semibold">Deep dive briefing</p>

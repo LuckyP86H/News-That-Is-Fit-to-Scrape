@@ -66,7 +66,7 @@ describe('edition page', () => {
     expect(html).toContain('<html lang="en">');
     expect(html).toContain('<input type="radio" name="lang" id="l-en" checked>');
     expect(html).toContain('<input type="radio" name="lang" id="l-zh">');
-    expect(count(html, '<label class="alt"><input type="checkbox">')).toBe(stories.length);
+    expect(count(html, '<label class="alt"><input type="checkbox" aria-label="EN/中文对照">')).toBe(stories.length);
     expect(count(html, '<audio controls preload="none"')).toBe(2);
   });
 

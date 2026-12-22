@@ -106,7 +106,7 @@ export function renderStory(story: RenderedStory, index: number, chapters: Story
   // The lead also shows why it matters while closed (the stylesheet shows it on wider screens).
   const why = rank === 'lead' ? leadWhy(story) : '';
   const headlineOnly = story.basis === 'headline' ? '<p class="note"></p>' : '';
-  const actions = `<label class="alt"><input type="checkbox"><b></b></label>${sources(story)}`;
+  const actions = `<label class="alt"><input type="checkbox" aria-label="EN/中文对照"><b></b></label>${sources(story)}`;
   return [
     `<article ${attributes}><details>`,
     `<summary>${storyKicker(story)}${storyHeadline(story)}${dek}${why}</summary>`,

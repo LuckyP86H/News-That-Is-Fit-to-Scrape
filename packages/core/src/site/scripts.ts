@@ -87,8 +87,11 @@ export const APP_JS_SOURCE = `
     if (!menu || !menu.open) return;
     if (!menu.contains(event.target)) { menu.open = false; return; }
     if (event.target.closest && event.target.closest('.menu label')) {
-      setTimeout(function () { menu.open = false; }, 0);
+      setTimeout(function () { menu.open = false; menu.querySelector('summary').focus(); }, 0);
     }
+  });
+  if (menu) menu.addEventListener('focusout', function (event) {
+    if (!menu.contains(event.relatedTarget)) menu.open = false;
   });
   document.addEventListener('keydown', function (event) {
     if (event.key === 'Escape' && menu && menu.open) {
@@ -264,20 +267,31 @@ export const APP_JS_SOURCE = `
   // The day bar: once the reader is past a day's heading, the bar under the
   // masthead names that day. Its "back up" link scrolls to the newer day when
   // that day is already on the page.
-  var below = window.IntersectionObserver
-    ? new IntersectionObserver(function (entries) {
-        entries.forEach(function (entry) {
-          var top = entry.rootBounds ? entry.rootBounds.top : 0;
-          var past = !entry.isIntersecting && entry.boundingClientRect.top < top;
-          entry.target.closest('.day').classList.toggle('past', past);
-        });
-      }, { rootMargin: '-102px 0px 0px 0px' })
-    : null;
+  var below = null;
+  var stack = 0;
   function watchDays(scope) {
     if (!below) return;
     scope.querySelectorAll('.day .dh').forEach(function (head) { below.observe(head); });
   }
-  watchDays(document);
+  function observeDays() {
+    if (!window.IntersectionObserver) return;
+    var mast = document.querySelector('.mast');
+    var bar = document.querySelector('.dbar');
+    var next = (mast ? mast.offsetHeight : 57) + (bar ? bar.offsetHeight : 45);
+    if (below && next === stack) return;
+    stack = next;
+    if (below) below.disconnect();
+    below = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        var top = entry.rootBounds ? entry.rootBounds.top : 0;
+        var past = !entry.isIntersecting && entry.boundingClientRect.top < top;
+        entry.target.closest('.day').classList.toggle('past', past);
+      });
+    }, { rootMargin: '-' + stack + 'px 0px 0px 0px' });
+    watchDays(document);
+  }
+  observeDays();
+  addEventListener('resize', observeDays);
   document.addEventListener('cicada:day', function (event) { watchDays(event.detail); });
   document.addEventListener('click', function (event) {
     var up = event.target.closest ? event.target.closest('.up') : null;
