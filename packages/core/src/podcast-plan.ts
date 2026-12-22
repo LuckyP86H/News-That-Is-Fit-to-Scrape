@@ -548,12 +548,17 @@ export function runningOrder(plan: Pick<EpisodePlan, 'deep' | 'brief' | 'connect
     }
   }
   if (quick.length > 0) {
+    // The segment's link is heard on its first item, so an item connected to the
+    // story before opens the round, and only that item's connection counts.
+    const before = order.at(-1)?.storyIds ?? [];
+    const opener = quick.findIndex((q) => connected(before, [q.storyId]));
+    if (opener > 0) quick.unshift(...quick.splice(opener, 1));
     order.push({
       kind: 'brief',
       storyIds: quick.map((q) => q.storyId),
       role: 'quick-round',
       link: link(
-        quick.map((q) => q.storyId),
+        quick.slice(0, 1).map((q) => q.storyId),
         undefined,
         false,
       ),

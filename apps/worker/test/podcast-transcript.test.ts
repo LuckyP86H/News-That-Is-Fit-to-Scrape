@@ -16,6 +16,7 @@ import {
   ProducerPlan,
   parseTargetedProblems,
   repeatedRejections,
+  runningOrder,
   type ScriptTurn,
   scriptMinutes,
   scrubUnkeptLinks,
@@ -1009,6 +1010,31 @@ describe('prompt lines written by code', () => {
     expect(signoffLine(dailyMaterial('2026-12-14'), 'en')).toContain('without promising when the next show is');
     expect(signoffLine(weeklyMaterial(), 'en')).toContain('never say "tomorrow"');
     expect(signoffLine(weeklyMaterial(), 'zh')).toContain('一周的道别');
+  });
+
+  test('(2026-12-22 PR 72 review) a one-day episode is told the weekly bible wording does not apply', () => {
+    for (const language of ['en', 'zh'] as const) {
+      const daily = contextFor(language, dailyMaterial('2026-12-14'));
+      expect(writerPrompt(daily, none)).toContain('This is a one-day episode, not the weekly show');
+      expect(producerPrompt(daily)).toContain('This is a one-day episode, not the weekly show');
+      expect(writerPrompt(contextFor(language), none)).not.toContain('This is a one-day episode');
+    }
+  });
+
+  test('(2026-12-22 PR 72 review) the quick round is connected only through the item that opens it', () => {
+    const brief = (storyId: number) => ({ ...(none.brief[0] as EpisodePlan['brief'][number]), storyId, with: null });
+    const deep = none.deep.slice(0, 1);
+    const last = (deep[0] as EpisodePlan['deep'][number]).storyId;
+    const link = {
+      ...(kept.connections?.[0] as NonNullable<EpisodePlan['connections']>[number]),
+      storyIds: [last, 903],
+    };
+    const plan = { deep, brief: [901, 902, 903].map(brief), connections: [link] };
+    expect(runningOrder(plan).at(-1)).toMatchObject({ storyIds: [903, 901, 902], link: 'connected' });
+    expect(runningOrder({ ...plan, connections: [] }).at(-1)).toMatchObject({
+      storyIds: [901, 902, 903],
+      link: 'new-subject',
+    });
   });
 
   test('a story block carries both "why" lines and its concepts', () => {

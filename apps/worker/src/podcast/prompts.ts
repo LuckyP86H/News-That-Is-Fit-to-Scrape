@@ -259,6 +259,7 @@ function dayFacts(context: ShowContext): string {
       : [
           `date: ${material.date} (if you say it: "${spokenDate(material.date, language)}")`,
           `stories in today's edition: ${material.stories.length}; usable for the show: ${usable(material).length}`,
+          'This is a one-day episode, not the weekly show: where the show bible says "week" or "weekly", it means this day, and its goodbye ("back next week") does not apply. Follow the prompt\'s sign-off rule instead.',
         ]),
     ...(material.recentEpisodes.length > 0
       ? [
