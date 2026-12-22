@@ -230,6 +230,24 @@ offers no control over that beyond a mood setting that moves one host 3 to 8 sem
 - What is left to try changes the engine or the format: one that voices both hosts in the same
   request, or a show with one narrator. Neither has been tested, and the choice is the owner's.
 
+**Paused 2026-12-22 by the owner**, who is not yet confident this is the right direction. The
+prototypes are in [`podcast-experiments/`](podcast-experiments/README.md). What is known, right or wrong, so nobody starts over:
+
+- *Measured, holds:* the pitch and pace mismatch between the hosts, and the questions left
+  unanswered. Both are fixed and gated. Neither made the show sound like a conversation.
+- *Believed, not proven:* that the cause is each line being voiced alone. It fits every render, but
+  no engine that voices both hosts together has been heard, so it could be wrong; the script's own
+  shape may matter as much.
+- *Planned, never run:* the same two full scripts through ElevenLabs' two-host dialogue endpoint
+  (`/v1/text-to-dialogue`, `eleven_v4`), whole segments per request (up to 1,900 characters in English
+  and 950 in Mandarin; the docs advise 2,000 at most), without the scripted backchannels, about
+  $0.80 at list price. Voices were shortlisted from descriptions and preview pitch, not by ear:
+  Jessica and Chris in English, Yating Lin and Xin in Mandarin.
+- *Its one obstacle was the key:* it must be saved for the host `api.elevenlabs.io` alone, with the
+  header `xi-api-key`. Entries saved with a path or as `Authorization` never reached the endpoint.
+- *To resume:* run that test, have the owner hear both full episodes, and only then choose between
+  a new engine, one narrator, or leaving it. The December 13 to 19 backfill waits for that.
+
 ## Not yet validated
 
 - Any engine that voices both hosts in one request, and a one-narrator show (above).
