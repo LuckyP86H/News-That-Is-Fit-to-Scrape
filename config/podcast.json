@@ -17,6 +17,7 @@
         {
           "name": "Leo",
           "voiceId": "English_DecentYoungMan",
+          "speed": 0.9,
           "style": "clear and friendly, explaining to a friend, easily delighted, never lecturing"
         }
       ]
@@ -35,7 +36,7 @@
         },
         {
           "name": "阿哲",
-          "voiceId": "Chinese (Mandarin)_Straightforward_Boy",
+          "voiceId": "Chinese (Mandarin)_Gentle_Youth",
           "apiName": "Azhe",
           "style": "自然口语的普通话，耐心讲解，像跟朋友解释，不要播音腔"
         }

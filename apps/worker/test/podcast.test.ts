@@ -324,15 +324,17 @@ describe.skipIf(!hasFfmpeg)('synthesis and export (fake voice)', () => {
   function countingVoice(failOn: number[] = [], model?: string) {
     const base = fakeVoice(model ? { model } : {});
     let requests = 0;
+    let speeds: (number | undefined)[] = [];
     const voice: DialogueVoice = {
       ...base,
       async synthesize(req) {
         requests++;
+        speeds = Object.values(req.cast).map((c) => c.speed);
         if (failOn.includes(requests)) throw new Error('the connection dropped');
         return base.synthesize(req);
       },
     };
-    return { voice, requests: () => requests };
+    return { voice, requests: () => requests, speeds: () => speeds };
   }
 
   const config = (cap: number, price: number) => {
@@ -353,6 +355,8 @@ describe.skipIf(!hasFfmpeg)('synthesis and export (fake voice)', () => {
     const ref = { editionDate: DATE, language: 'en' as const, scriptVersion };
 
     await expect(new MockActivityEnvironment().run(acts.synthesizeEpisode, ref)).rejects.toThrow('dropped');
+    // The speed each host is cast at in podcast.json reaches the voice.
+    expect(counting.speeds()).toEqual(deps.podcastConfig?.languages.en.hosts.map((h) => h.speed));
     const second = await new MockActivityEnvironment().run(acts.synthesizeEpisode, ref);
 
     expect(second).toMatchObject({ reused: 2, synthesized: 1 });

@@ -26,6 +26,8 @@ export function turnKey(input: {
   language: Language;
   voiceId: string;
   instructions: string;
+  /** Left out at the voice's own pace, so lines made before hosts had a speed keep their key. */
+  speed?: number;
   text: string;
   /** The rate the line was decoded at: a line made at another rate is another file. */
   sampleRate: number;

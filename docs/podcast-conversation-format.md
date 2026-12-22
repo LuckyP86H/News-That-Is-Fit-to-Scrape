@@ -149,9 +149,9 @@ explainer answers once, and the goodbye says back next week, with no day or time
   other host, a separate check must quote the words that answer each one, and code looks those
   words up near the start of the reply. A dodge named only in the checker's prose was let
   through: 6 of 8 questions in the published 12-19 English episode had no direct answer.
-- **The cast as a pair** (`voice-cast.test.ts`): both voices measured, 4 to 12 semitones apart,
-  neither moving more than 1.5 times as much as the other. The limits are a judgement from one
-  rejected pair, not a standard.
+- **The cast as a pair** (`voice-cast.test.ts`): both voices measured on the same lines, 4 to 12 semitones
+  apart, neither moving more than 1.5 times as much as the other or reading more than 1.1 times
+  as fast. The limits are a judgement from one rejected pair, not a standard.
 - **The model checker**: unsupported claims, and a transition that claims more
   than a shared subject.
 - **Not checked, on purpose:** particle density, written-register words, and filler counts.
@@ -164,31 +164,35 @@ Three causes, each measured or read from the code:
 
 1. **The engine stopped hearing the other host.** Until 2026-12-01 Gemini's two-speaker speech
    rendered a whole exchange in one request. MiniMax reads one line per request and gets no
-   style, mood or earlier line. In four rendered episodes a line's pitch, melody, pace and
+   style, mood or earlier line. In six rendered episodes a line's pitch, melody, pace and
    level had no measurable relation to the line before it (correlation at most 0.23 over about 50 pairs each,
    within chance). Reading the earlier line to MiniMax first, then cutting it off, changed the
    first half second of the answer and little else.
-2. **The English voices did not fit.** 245 and 104 Hz, 14.8 semitones apart, one voice moving
-   1.7 times as much as the other. Leo is now `English_DecentYoungMan` (138 Hz).
+2. **The voices did not fit.** The English pair sat 14.8 semitones apart, one voice moving 1.7
+   times as much as the other. Leo is now `English_DecentYoungMan` at speed 0.9: at his own speed
+   he read the same words 10 to 15% faster than Mia. The Mandarin pair had the opposite problem,
+   3.5 semitones apart, so 阿哲 is now `Chinese (Mandarin)_Gentle_Youth` (7.4 semitones, same pace).
 3. **Replies did not answer.** See the check above.
 
-Causes 2 and 3 are fixed and gated. Cause 1 is not: only an engine that renders both hosts
-together fixes it.
+Causes 2 and 3 are fixed and gated. Cause 1 is not.
 
-### Engines compared (documentation read 2026-12-22)
+### Staying on MiniMax (owner's decision, 2026-12-22)
 
-| | Two hosts in one request | Direction per line | About 7 minutes |
-|---|---|---|---|
-| MiniMax `speech-2.8-turbo` (now) | no | one fixed emotion, speed and pitch a line | $0.40 (measured) |
-| Google `gemini-3.8-flash-tts` | yes, two prebuilt voices | a `style` per turn | $0.10, then $0.19 from 2027-01-01 |
-| Google Gemini 4 (Neon, Carbon, Hydrogen, Argon) | cannot produce speech: text output only | | |
+No Gemini 4 model produces speech, and the owner chose not to go back to
+`gemini-3.8-flash-tts`, which renders both hosts in one request. It was never compared with
+MiniMax on the same script. What MiniMax offers per line was measured on seven real lines, four of them Leo's:
 
-Not yet compared by ear on the same script: that needs a Google key. The published
-`2026-11-30-zh` episode is the last one made with Gemini's two-speaker speech.
+| Control | Effect | Used |
+|---|---|---|
+| `speed` | the only one that did what it says every time | yes, once per host |
+| `emotion` happy, surprised | Mia barely changes; Leo jumps 3 to 7 semitones (happy) or 7 to 8 (surprised), so he would sound like someone else | no |
+| `emotion` calm, fluent | close to what two readings of the same line differ by, except that fluent is faster | no |
+| the previous line in the same request | the first half second of the reply moves, the rest does not | no |
+
+So the pair is matched as a pair, and each line is still read on its own.
 
 ## Not yet validated
 
-- A listener has to confirm the new English pair and the new scripts.
-- The same script through both engines, judged blind.
+- A listener has to confirm both new pairs and the new scripts.
 - Whether standalone backchannel clips ("Mm-hmm.", "嗯。") sound like reactions or like read
   words. If they sound read, turn them off (`backchannels: false` in `lineByLineVoice`).

@@ -408,6 +408,7 @@ export function podcastActivities(deps: ActivityDeps) {
             h.name,
             {
               voiceId: h.voiceId,
+              ...(h.speed !== undefined ? { speed: h.speed } : {}),
               ...(h.style ? { style: h.style } : {}),
               ...(h.apiName ? { apiName: h.apiName } : {}),
             },

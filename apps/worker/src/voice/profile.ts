@@ -11,6 +11,12 @@ export const VoiceProfile = z.object({
   hz: z.number().positive(),
   /** Semitones between the 10th and 90th percentile of pitch, averaged over lines. */
   melody: z.number().positive(),
+  /**
+   * Words (en) or characters (zh) a second of actual speech, pauses left out, over the audition's lines. Every
+   * voice reads all of them: two hosts timed on their own lines came out 3% apart when one was over
+   * 10% faster on the same words (2026-12-22).
+   */
+  pace: z.number().positive(),
 });
 export type VoiceProfile = z.infer<typeof VoiceProfile>;
 
@@ -70,13 +76,29 @@ export function pitchTrack(audio: PcmAudio): number[] {
   return track;
 }
 
-/** One voice over several of its lines, or undefined when none has enough voiced speech to say. */
-export function voiceProfile(lines: readonly PcmAudio[]): VoiceProfile | undefined {
+/** Seconds with sound in them: 20 ms steps within 35 dB of the loudest one. */
+function speakingSeconds(audio: PcmAudio): number {
+  const samples = new Int16Array(audio.pcm.buffer.slice(audio.pcm.byteOffset, audio.pcm.byteOffset + audio.pcm.length));
+  const step = Math.round(audio.sampleRate * 0.02);
+  const power: number[] = [];
+  for (let s = 0; s + step <= samples.length; s += step) {
+    let sum = 0;
+    for (let i = s; i < s + step; i++) sum += (samples[i] as number) ** 2;
+    power.push(sum);
+  }
+  const loudest = Math.max(0, ...power);
+  return power.filter((p) => p > 0 && p >= loudest * 10 ** -3.5).length * 0.02;
+}
+
+/** One voice over lines holding `units` words or characters, or undefined with too little voiced speech to say. */
+export function voiceProfile(lines: readonly PcmAudio[], units: number): VoiceProfile | undefined {
   const tracks = lines.map((l) => pitchTrack(l).sort((a, b) => a - b)).filter((t) => t.length >= 30);
   if (tracks.length === 0) return undefined;
   const all = tracks.flat().sort((a, b) => a - b);
   const spans = tracks.map((t) => semitones(percentile(t, 0.1), percentile(t, 0.9)));
+  const seconds = lines.reduce((sum, l) => sum + speakingSeconds(l), 0);
   return {
+    pace: Math.round((units / seconds) * 100) / 100,
     hz: Math.round(percentile(all, 0.5)),
     melody: Math.round((spans.reduce((a, b) => a + b, 0) / spans.length) * 10) / 10,
   };
@@ -88,6 +110,8 @@ export const MIN_PITCH_GAP = 4;
 export const MAX_PITCH_GAP = 12;
 /** The livelier voice may move at most this much more than the flatter one. */
 export const MAX_MELODY_RATIO = 1.5;
+/** On the same words, at the speeds they are cast at, one host may read at most this much faster. */
+export const MAX_PACE_RATIO = 1.1;
 
 /** Why two voices do not belong in one conversation, by measurement. An empty list still needs a listener. */
 export function castProblems(a: VoiceProfile, b: VoiceProfile): string[] {
@@ -97,5 +121,7 @@ export function castProblems(a: VoiceProfile, b: VoiceProfile): string[] {
   if (gap > MAX_PITCH_GAP) problems.push(`${gap.toFixed(1)} semitones apart: more than an octave`);
   const ratio = Math.max(a.melody, b.melody) / Math.min(a.melody, b.melody);
   if (ratio > MAX_MELODY_RATIO) problems.push(`one voice moves ${ratio.toFixed(2)} times as much as the other`);
+  const pace = Math.max(a.pace, b.pace) / Math.min(a.pace, b.pace);
+  if (pace > MAX_PACE_RATIO) problems.push(`one voice reads the same words ${pace.toFixed(2)} times as fast`);
   return problems;
 }

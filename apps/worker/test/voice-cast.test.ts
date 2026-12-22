@@ -20,7 +20,7 @@ function hum(hz: number, swing: number, seconds = 2) {
 }
 
 const profiles = z
-  .object({ about: z.string(), voices: z.record(z.string(), VoiceProfile) })
+  .object({ about: z.string(), voices: z.record(z.string(), VoiceProfile.extend({ speed: z.number() })) })
   .parse(JSON.parse(readFileSync(new URL('../../../config/voice-profiles.json', import.meta.url), 'utf8'))).voices;
 
 describe('voice profile', () => {
@@ -29,7 +29,8 @@ describe('voice profile', () => {
     [138, 8],
     [241, 10],
   ])('finds %i Hz and a %i-semitone swing', (hz, swing) => {
-    const p = voiceProfile([hum(hz, swing)]) as VoiceProfile;
+    const p = voiceProfile([hum(hz, swing)], 6) as VoiceProfile;
+    expect(p.pace).toBe(3);
     expect(Math.abs(semitones(hz, p.hz))).toBeLessThan(0.5);
     // The 10th to 90th percentile of a sine swing covers 95% of it.
     expect(Math.abs(p.melody - swing * 0.95)).toBeLessThan(0.6);
@@ -37,19 +38,29 @@ describe('voice profile', () => {
 
   test('silence and noise have no pitch', () => {
     expect(pitchTrack({ pcm: Buffer.alloc(RATE * 2), sampleRate: RATE })).toEqual([]);
-    expect(voiceProfile([{ pcm: Buffer.alloc(200), sampleRate: RATE }])).toBeUndefined();
+    expect(voiceProfile([{ pcm: Buffer.alloc(200), sampleRate: RATE }], 1)).toBeUndefined();
   });
 });
 
 describe('(2026-12-22 the hosts sound like two separate narrations) the cast fits together', () => {
   test('the pair the owner rejected fails: over an octave apart, one voice nearly flat', () => {
-    const problems = castProblems({ hz: 245, melody: 10.2 }, { hz: 104, melody: 6 });
+    const problems = castProblems({ hz: 244, melody: 9.8, pace: 2.88 }, { hz: 102, melody: 5.5, pace: 3.06 });
     expect(problems).toHaveLength(2);
-    expect(problems.join(' ')).toMatch(/more than an octave.*1\.70 times/);
+    expect(problems.join(' ')).toMatch(/more than an octave.*1\.78 times/);
   });
 
   test('two voices at nearly the same pitch fail too', () => {
-    expect(castProblems({ hz: 200, melody: 8 }, { hz: 180, melody: 8 }).join()).toContain('hard to tell apart');
+    expect(castProblems({ hz: 200, melody: 8, pace: 3 }, { hz: 180, melody: 8, pace: 3 }).join()).toContain(
+      'hard to tell apart',
+    );
+  });
+
+  test('one host rushing the same words fails: Leo read 15% faster than Mia until his speed was set', () => {
+    const [mia, leo] = [
+      { hz: 244, melody: 9.8, pace: 2.88 },
+      { hz: 137, melody: 9.9, pace: 3.31 },
+    ] as const;
+    expect(castProblems(mia, leo)).toEqual(['one voice reads the same words 1.15 times as fast']);
   });
 
   // A new voice, or a new engine's voice, has no entry until someone auditions it as a pair.
@@ -57,8 +68,10 @@ describe('(2026-12-22 the hosts sound like two separate narrations) the cast fit
     const [a, b] = show.hosts.map((h) => {
       const profile = profiles[h.voiceId];
       if (!profile) throw new Error(`${h.voiceId} is cast but not measured: run podcast-audition.ts and listen first`);
+      // The pace was measured at one speed; another speed is another pace.
+      expect(profile.speed, `${h.voiceId}: cast at a speed it was not measured at`).toBe(h.speed ?? 1);
       return profile;
-    }) as [VoiceProfile, VoiceProfile];
+    }) as unknown as [VoiceProfile, VoiceProfile];
     expect(castProblems(a, b)).toEqual([]);
   });
 });

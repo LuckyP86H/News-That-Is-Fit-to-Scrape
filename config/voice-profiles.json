@@ -1,14 +1,11 @@
 {
-  "about": "Measured with apps/worker/scripts/podcast-audition.ts (three invented lines a voice). hz: median pitch. melody: semitones between the 10th and 90th percentile of pitch in a line. A voice needs an entry here before it can be cast in podcast.json.",
+  "about": "Measured with apps/worker/scripts/podcast-audition.ts: twelve invented lines a voice, the same lines for both hosts. speed: the speed it was measured at. pace: words (en) or characters (zh) a second of speech. hz: median pitch. melody: semitones between the 10th and 90th percentile of pitch in a line. A voice needs an entry here, at the speed it is cast at, before podcast.json may cast it.",
   "voices": {
-    "English_Upbeat_Woman": { "hz": 245, "melody": 10.2 },
-    "English_DecentYoungMan": { "hz": 138, "melody": 8.6 },
-    "English_magnetic_voiced_man": { "hz": 132, "melody": 9.2 },
-    "English_Persuasive_Man": { "hz": 160, "melody": 9 },
-    "English_Diligent_Man": { "hz": 169, "melody": 10.2 },
-    "English_Trustworth_Man": { "hz": 104, "melody": 6 },
-    "Chinese (Mandarin)_Warm_Bestie": { "hz": 234, "melody": 7.2 },
-    "Chinese (Mandarin)_Straightforward_Boy": { "hz": 183, "melody": 9.6 },
-    "Chinese (Mandarin)_Gentle_Youth": { "hz": 140, "melody": 9.4 }
+    "English_Upbeat_Woman": { "speed": 1, "pace": 3.62, "hz": 238, "melody": 10.4 },
+    "English_DecentYoungMan": { "speed": 0.9, "pace": 3.7, "hz": 141, "melody": 10.4 },
+    "English_magnetic_voiced_man": { "speed": 1, "pace": 3.67, "hz": 132, "melody": 9 },
+    "Chinese (Mandarin)_Warm_Bestie": { "speed": 1, "pace": 5.69, "hz": 215, "melody": 7.2 },
+    "Chinese (Mandarin)_Straightforward_Boy": { "speed": 1, "pace": 5.51, "hz": 176, "melody": 9.9 },
+    "Chinese (Mandarin)_Gentle_Youth": { "speed": 1, "pace": 5.53, "hz": 140, "melody": 9.7 }
   }
 }

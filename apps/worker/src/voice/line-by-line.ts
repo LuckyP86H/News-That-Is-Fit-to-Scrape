@@ -147,6 +147,7 @@ export function lineByLineVoice(options: {
         language: req.language,
         voiceId: member.voiceId,
         instructions,
+        ...(member.speed !== undefined && member.speed !== 1 ? { speed: member.speed } : {}),
         text,
         sampleRate: SAMPLE_RATE,
       });
@@ -203,6 +204,7 @@ export function lineByLineVoice(options: {
               model,
               text,
               voice: member.voiceId,
+              ...(member.speed !== undefined ? { speed: member.speed } : {}),
               ...(instructions ? { instructions } : {}),
               ...(sendLanguage ? { language: req.language } : {}),
               abortSignal: req.abortSignal ? AbortSignal.any([req.abortSignal, timeout]) : timeout,

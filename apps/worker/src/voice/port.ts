@@ -9,6 +9,8 @@ export interface CastMember {
   voiceId: string;
   /** Standing delivery direction for this host. */
   style?: string;
+  /** Reading speed, 1 (the default) being the voice's own pace. Only a line-by-line provider applies it. */
+  speed?: number;
   /** A name the provider accepts when it cannot take the host's own (e.g. Chinese names). */
   apiName?: string;
 }
