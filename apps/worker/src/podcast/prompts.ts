@@ -11,6 +11,7 @@ import {
   numberContextLines,
   type PodcastLanguage,
   type ProducerPlan,
+  type QuestionPair,
   runningOrder,
   type ScriptRepairTarget,
   type ShowShape,
@@ -20,13 +21,14 @@ import {
 import type { LanguageConfig } from './config.ts';
 
 /** Bump when a prompt here changes: scripts are keyed on it and the show bible's version. */
-export const PODCAST_PROMPT_VERSION = 'p7';
+export const PODCAST_PROMPT_VERSION = 'p8';
 
 export const PRODUCER_MARKER = 'podcast producer';
 export const LINKS_MARKER = 'podcast link finder';
 export const WRITER_MARKER = 'podcast scriptwriter';
 export const REPAIR_MARKER = 'podcast script editor';
 export const CHECKER_MARKER = 'podcast script checker';
+export const ANSWERS_MARKER = 'podcast question checker';
 
 export interface ShowContext {
   language: PodcastLanguage;
@@ -385,6 +387,8 @@ export function writerPrompt(
     '- The "close" segment has at least one "reflect" turn (recap plus the closing strategy), may have the other host answer it, and ends with a "signoff" turn.',
     `- The open is a welcome to the ${span(material).show} briefing in ${a.name}'s own words with useful context (what kind of ${material.fromDate ? 'week' : 'day'} it was, or the two or three things coming up and why they matter); ${b.name} joins and leads into the first story. Three to five short turns. Never a cold read of a statistic, never the same sentence as an earlier welcome.`,
     '- Every turn answers or builds on the one before. Every question is answered in the very next turn by the other host: from the material, or as an opinion that sounds like one. Never defer ("we\'ll get to that") or dodge ("that\'s one I\'d want answered").',
+    '- A reply opens with the exact thing the question asked for, then the context: yes or no to a yes-or-no question, a name to "who", the figure to "how fast", the reason to "why". "Who runs it now?" is answered "Contoso does, since May", not "The project started in 2019 as a side tool". Before writing a question, know the words that will answer it; if neither the material nor an honest guess can, do not ask it.',
+    "- Each line is written to the line before it: it picks up that line's actual point (agrees with a reason, corrects it, takes it one step further), so no reply would make sense after a different question. Match its energy too: a surprised question gets a lively answer, a grave one a quiet one.",
     `- It is a conversation, not an interview: at most half of ${a.name}'s turns in a story are questions. In between, ${a.name} reacts, finishes the thought, puts it in plainer words or doubts it, and ${b.name} goes on to the next fact without being asked.`,
     '- A story ends at its landing line: when the point is made, move on. Leave out facts that change nothing for the listener (counts of files, a second benchmark, another price tier), even if the show comes out shorter.',
     '- Say each thing once: never tell a fact again later as if it were new, and an answer that only repeats the words of the question is no answer. Word every transition differently, and land each story differently ("the part to watch" once in a show at most).',
@@ -634,5 +638,26 @@ export function checkerPrompt(
           ...numberContexts,
         ]
       : []),
+  ].join('\n');
+}
+
+/**
+ * The question check, on its own so it cannot be skipped: every question put to
+ * the other host, and the words in the reply that answer it (`answerProblems`).
+ */
+export function answersPrompt(pairs: readonly QuestionPair[], language: PodcastLanguage): string {
+  return [
+    `Role: ${ANSWERS_MARKER}. Below are the questions one host asks the other in ${language === 'en' ? 'an English' : 'a Mandarin'} podcast, each with the reply that follows it.`,
+    '',
+    'For every question, in order:',
+    '- "asks": what exactly it asks for, in a few words: yes or no, who, what, which, how much, how, why. When a turn asks two things, the last question counts.',
+    '- "answer": the words of the reply that give exactly that, copied character for character, starting where the answer starts. Use "" when the reply does not give it.',
+    '',
+    'These do not answer: background on the topic; a definition of a word in the question when the question asked something else; repeating the words of the question; another question; a true statement about something nearby; a circular reply that names the thing only by the question\'s own description ("who pays?" "whoever gets the bill").',
+    'These do answer: a plain yes or no, or an equivalent ("right", "not quite", "对", "不能"); a guess or opinion that fills in exactly the thing asked; saying plainly that it is not known.',
+    'A yes-or-no question answered only by a fact that settles it counts, with that fact as the answer.',
+    '',
+    ...pairs.flatMap((p) => [`Turn ${p.turn}, ${p.asker}: ${p.question}`, `Reply, ${p.replier}: ${p.reply}`, '']),
+    `Return exactly ${pairs.length} entries, one for each of turns ${pairs.map((p) => p.turn).join(', ')}.`,
   ].join('\n');
 }

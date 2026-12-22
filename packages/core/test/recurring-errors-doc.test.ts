@@ -20,7 +20,7 @@ test('every file and function a gate names still exists', () => {
   const topLevel = readdirSync(ROOT, { withFileTypes: true })
     .filter((e) => e.isFile())
     .map((e) => e.name);
-  const files = [...topLevel, ...['apps', 'packages', 'evals', 'scripts', 'docs', 'ops'].flatMap(repoFiles)];
+  const files = [...topLevel, ...['apps', 'packages', 'config', 'evals', 'scripts', 'docs', 'ops'].flatMap(repoFiles)];
   const names = new Set(files.map((f) => basename(f)));
   const isTest = (f: string) => f.includes('/test/') || f.endsWith('.test.ts');
   const source = files

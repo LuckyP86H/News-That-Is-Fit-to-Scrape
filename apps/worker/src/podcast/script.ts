@@ -2,6 +2,8 @@
 // the configured chains; everything decided in code is decided here.
 import { createHash } from 'node:crypto';
 import {
+  answerProblems,
+  answerVerdictFor,
   applyScriptPatch,
   bibleExampleLines,
   ConnectionProposals,
@@ -13,6 +15,7 @@ import {
   ProducerPlan,
   type ProposedConnection,
   parseTargetedProblems,
+  questionPairs,
   SCRIPT_MODEL_TIMEOUT_MS,
   ScriptDraft,
   ScriptPatch,
@@ -32,6 +35,7 @@ import { generateStructured, type ModelChoice, thinkingOptions } from '../models
 import { loadShowBible, type PodcastConfig } from './config.ts';
 import { loadEpisodeMaterial } from './material.ts';
 import {
+  answersPrompt,
   checkerPrompt,
   linksPrompt,
   PODCAST_PROMPT_VERSION,
@@ -341,13 +345,38 @@ export async function checkScript(
   plan: Pick<EpisodePlan, 'deep' | 'connections'> | undefined,
 ): Promise<string[]> {
   const problems = guardProblems(context, script, plan);
+  const chain = checkChain(deps, config);
   const { object } = await generateStructured({
     db: deps.db,
-    chain: checkChain(deps, config),
+    chain,
     schema: ScriptVerdict,
     prompt: checkerPrompt(context, script, plan),
     purpose: 'episode-check',
     temperature: 0,
   });
-  return [...problems, ...verdictProblems(object)];
+  return [
+    ...problems,
+    ...verdictProblems(object),
+    ...(await unansweredQuestions(deps, chain, context.language, script)),
+  ];
+}
+
+/** Every question the script asks, judged one by one against the reply it got (`podcast-answers.ts`). */
+export async function unansweredQuestions(
+  deps: ActivityDeps,
+  chain: readonly ModelChoice[],
+  language: PodcastLanguage,
+  script: EpisodeScript,
+): Promise<string[]> {
+  const pairs = questionPairs(script);
+  if (pairs.length === 0) return [];
+  const { object } = await generateStructured({
+    db: deps.db,
+    chain,
+    schema: answerVerdictFor(pairs),
+    prompt: answersPrompt(pairs, language),
+    purpose: 'episode-answers',
+    temperature: 0,
+  });
+  return answerProblems(pairs, object, language);
 }

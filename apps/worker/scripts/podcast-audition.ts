@@ -2,8 +2,10 @@
 // rhythm) rendered through the real line-by-line mixer for each candidate voice
 // paired with the first host's voice, so two voices can be judged together by
 // ear before one goes into config/podcast.json. Prints, per pair, each voice's
-// speaking rate over its own lines (the gaps between turns left out): a pair
-// whose rates differ a lot sounds mismatched however good each voice is alone.
+// speaking rate over its own lines (the gaps between turns left out), its pitch
+// and how far its melody moves, then why the two do not fit, if they don't
+// (`castProblems`): a pair can be mismatched however good each voice is alone.
+// Copy the numbers of a voice you cast into config/voice-profiles.json.
 // No level is printed: the mixer levels every line to the same target, so a
 // level read back from its output would say nothing about the voice.
 //
@@ -18,7 +20,9 @@ import type { PodcastLanguage } from '@newsroom/core';
 import { decodeToPcm, renderMp3 } from '../src/podcast/audio.ts';
 import { loadPodcastConfig } from '../src/podcast/config.ts';
 import { resolveFfmpeg } from '../src/podcast/ffmpeg.ts';
+import { castProblems, type VoiceProfile, voiceProfile } from '../src/voice/profile.ts';
 import { createVoice } from '../src/voice/registry.ts';
+import type { PcmAudio } from '../src/voice/wav.ts';
 
 const EXCHANGE: Record<PodcastLanguage, [0 | 1, string][]> = {
   en: [
@@ -56,6 +60,7 @@ async function main() {
     const cast = { [host.name]: { voiceId: host.voiceId }, [explainer.name]: { voiceId: candidate } };
     const turns = EXCHANGE[language].map(([who, text]) => ({ speaker: who === 0 ? host.name : explainer.name, text }));
     const rates: string[] = [];
+    const profiles: (VoiceProfile | undefined)[] = [];
     // Each voice's own lines first, one at a time, for its speaking rate. The
     // lines come from the same cache the pair below uses, so this buys nothing
     // twice; timing them singly keeps the mixer's gaps out of the rate.
@@ -65,6 +70,7 @@ async function main() {
     ] as const) {
       const mine = turns.filter((t) => t.speaker === name);
       let seconds = 0;
+      const clips: PcmAudio[] = [];
       for (const turn of mine) {
         const solo = await voice.synthesize({
           language,
@@ -73,14 +79,22 @@ async function main() {
           cacheDir: join(dir, 'cache'),
         });
         seconds += solo.pcm.length / 2 / solo.sampleRate;
+        clips.push(solo);
       }
       const units = mine
         .map((t) => t.text.replace(/<[^<>]*>|\|[^|]*\|/g, ''))
         .join(' ')
         .match(language === 'en' ? /\S+/g : /\p{Script=Han}/gu)?.length;
+      const profile = voiceProfile(clips);
+      profiles.push(profile);
       rates.push(
-        `${name} (${voiceId}): ${((units ?? 0) / seconds).toFixed(2)} ${language === 'en' ? 'words' : 'chars'}/s`,
+        `${name} (${voiceId}): ${((units ?? 0) / seconds).toFixed(2)} ${language === 'en' ? 'words' : 'chars'}/s, ${profile?.hz ?? '?'} Hz, melody ${profile?.melody ?? '?'} semitones`,
       );
+    }
+    const [first, second] = profiles;
+    if (first && second) {
+      const problems = castProblems(first, second);
+      rates.push(problems.length > 0 ? `mismatch: ${problems.join('; ')}` : 'pitch and melody fit; listen to decide');
     }
     const audio = await voice.synthesize({ language, cast, turns, cacheDir: join(dir, 'cache') });
     const outputPath = join(dir, `${language}-${candidate.replace(/[^\w-]+/g, '_')}.mp3`);

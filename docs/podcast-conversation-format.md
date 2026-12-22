@@ -145,24 +145,50 @@ explainer answers once, and the goodbye says back next week, with no day or time
   at a segment's end or answered with a question, the host reading more facts than the
   explainer, numbers per turn, list length, the close's shape, and a weekly goodbye that never
   says next week.
-- **The model checker**: dodged questions, unsupported claims, and a transition that claims more
+- **Each question gets its answer** (`podcast-answers.ts`): code lists every question put to the
+  other host, a separate check must quote the words that answer each one, and code looks those
+  words up near the start of the reply. A dodge named only in the checker's prose was let
+  through: 6 of 8 questions in the published 12-19 English episode had no direct answer.
+- **The cast as a pair** (`voice-cast.test.ts`): both voices measured, 4 to 12 semitones apart,
+  neither moving more than 1.5 times as much as the other. The limits are a judgement from one
+  rejected pair, not a standard.
+- **The model checker**: unsupported claims, and a transition that claims more
   than a shared subject.
 - **Not checked, on purpose:** particle density, written-register words, and filler counts.
   These are word lists, which recurring error 17 forbids, and their thresholds are unmeasured.
   The bible guides them; listening decides.
 
+## Why the hosts sounded like two narrations (2026-12-22)
+
+Three causes, each measured or read from the code:
+
+1. **The engine stopped hearing the other host.** Until 2026-12-01 Gemini's two-speaker speech
+   rendered a whole exchange in one request. MiniMax reads one line per request and gets no
+   style, mood or earlier line. In the rendered weekly episodes a line's pitch, melody, pace and
+   level had no measurable relation to the line before it (|r| at most 0.23 over about 50 pairs,
+   within chance). Reading the earlier line to MiniMax first, then cutting it off, changed the
+   first half second of the answer and little else.
+2. **The English voices did not fit.** 245 and 104 Hz, 14.8 semitones apart, one voice moving
+   1.7 times as much as the other. Leo is now `English_DecentYoungMan` (138 Hz).
+3. **Replies did not answer.** See the check above.
+
+Causes 2 and 3 are fixed and gated. Cause 1 is not: only an engine that renders both hosts
+together fixes it.
+
+### Engines compared (documentation read 2026-12-22)
+
+| | Two hosts in one request | Direction per line | About 7 minutes |
+|---|---|---|---|
+| MiniMax `speech-2.8-turbo` (now) | no | one fixed emotion, speed and pitch a line | $0.33 |
+| Google `gemini-3.8-flash-tts` | yes, two prebuilt voices | a `style` per turn | $0.10, then $0.19 from 2027-01-01 |
+| Google Gemini 4 (Neon, Carbon, Hydrogen, Argon) | cannot produce speech: text output only | | |
+
+Not yet compared by ear on the same script: that needs a Google key. The published
+`2026-11-30-zh` episode is the last one made with Gemini's two-speaker speech.
+
 ## Not yet validated
 
-None of this has been heard yet. A real episode needs the production writer (DeepSeek) and voice
-(MiniMax) keys or the Mac, and this work was done without either. Before calling it done:
-
-1. Render one existing week's script, unchanged, with the new mixer. That separates the audio
-   change from the script change.
-2. Write and render the same week in English and in Mandarin with the new prompts, and compare
-   them with the published episodes. Listen for conversational feel, clarity and factual
-   grounding.
-3. Run `apps/worker/scripts/podcast-audition.ts` for the male voices. Pick by ear, using the
-   printed speaking rates and levels.
-4. Listen for whether standalone backchannel clips ("Mm-hmm.", "嗯。") sound like reactions or
-   like read words. If they sound read, turn them off (`backchannels: false` in
-   `lineByLineVoice`) and keep the rest.
+- A listener has to confirm the new English pair and the new scripts.
+- The same script through both engines, judged blind.
+- Whether standalone backchannel clips ("Mm-hmm.", "嗯。") sound like reactions or like read
+  words. If they sound read, turn them off (`backchannels: false` in `lineByLineVoice`).

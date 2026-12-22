@@ -1,0 +1,14 @@
+{
+  "about": "Measured with apps/worker/scripts/podcast-audition.ts (three invented lines a voice). hz: median pitch. melody: semitones between the 10th and 90th percentile of pitch in a line. A voice needs an entry here before it can be cast in podcast.json.",
+  "voices": {
+    "English_Upbeat_Woman": { "hz": 245, "melody": 10.2 },
+    "English_DecentYoungMan": { "hz": 138, "melody": 8.6 },
+    "English_magnetic_voiced_man": { "hz": 132, "melody": 9.2 },
+    "English_Persuasive_Man": { "hz": 160, "melody": 9 },
+    "English_Diligent_Man": { "hz": 169, "melody": 10.2 },
+    "English_Trustworth_Man": { "hz": 104, "melody": 6 },
+    "Chinese (Mandarin)_Warm_Bestie": { "hz": 234, "melody": 7.2 },
+    "Chinese (Mandarin)_Straightforward_Boy": { "hz": 183, "melody": 9.6 },
+    "Chinese (Mandarin)_Gentle_Youth": { "hz": 140, "melody": 9.4 }
+  }
+}

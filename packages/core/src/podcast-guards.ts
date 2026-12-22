@@ -162,7 +162,7 @@ const phrasesOf = (text: string, language: PodcastLanguage): Set<string> => {
   return phrases;
 };
 
-const isQuestion = (text: string): boolean =>
+export const isQuestion = (text: string): boolean =>
   /[?？]\s*$/.test(
     text
       .replace(/<[^<>]*>|\|[^|]*\|/g, ' ')

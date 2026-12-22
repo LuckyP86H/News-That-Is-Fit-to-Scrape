@@ -1118,7 +1118,7 @@ describe('prompt lines written by code', () => {
   });
 
   test('versions moved with the meaning', () => {
-    expect(PODCAST_PROMPT_VERSION).toBe('p7');
+    expect(PODCAST_PROMPT_VERSION).toBe('p8');
     expect(loadShowBible('en').version).toBe('11');
     expect(loadShowBible('zh').version).toBe('16');
   });
