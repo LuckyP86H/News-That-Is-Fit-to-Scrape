@@ -47,6 +47,9 @@ describe('(2026-12-22 the hosts sound like two separate narrations) every questi
     expect(problems).toHaveLength(1);
     expect(problems[0]).toMatch(/^Turn 4: does not answer turn 3, which asks: whether four states sued/);
     expect(parseTargetedProblems(problems.join('\n'), 6)?.turns).toEqual([4]);
+    // The first weekly draft repaired with "say so" came back with "No answer on that yet", which the
+    // checker rejects as a claim about the reporting, so the two rules failed each other's fix.
+    expect(problems[0]).toContain('never with a claim that nobody has said');
   });
 
   test('words the reply does not contain are no answer; tags and punctuation do not matter', () => {

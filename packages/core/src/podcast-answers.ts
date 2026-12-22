@@ -94,7 +94,7 @@ export function answerProblems(
     const found = answer === '' ? -1 : reply.chars.indexOf(answer);
     if (found < 0) {
       problems.push(
-        `Turn ${pair.turn + 1}: does not answer turn ${pair.turn}, which asks: ${asks}. Say that first, in the opening words, then add the context; if the material does not give it, say so as this host's own guess about exactly that.`,
+        `Turn ${pair.turn + 1}: does not answer turn ${pair.turn}, which asks: ${asks}. Say that first, in the opening words, then add the context; if the material does not give it, open with this host's own guess about exactly that ('My guess is'), never with a claim that nobody has said.`,
       );
       continue;
     }

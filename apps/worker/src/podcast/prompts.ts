@@ -654,7 +654,7 @@ export function answersPrompt(pairs: readonly QuestionPair[], language: PodcastL
     '- "answer": the words of the reply that give exactly that, copied character for character, starting where the answer starts. Use "" when the reply does not give it.',
     '',
     'These do not answer: background on the topic; a definition of a word in the question when the question asked something else; repeating the words of the question; another question; a true statement about something nearby; a circular reply that names the thing only by the question\'s own description ("who pays?" "whoever gets the bill").',
-    'These do answer: a plain yes or no, or an equivalent ("right", "not quite", "对", "不能"); a guess or opinion that fills in exactly the thing asked; saying plainly that it is not known.',
+    'These do answer: a plain yes or no, or an equivalent ("right", "not quite", "对", "不能"); a guess or opinion that fills in exactly the thing asked; the host saying they do not know.',
     'A yes-or-no question answered only by a fact that settles it counts, with that fact as the answer.',
     '',
     ...pairs.flatMap((p) => [`Turn ${p.turn}, ${p.asker}: ${p.question}`, `Reply, ${p.replier}: ${p.reply}`, '']),
