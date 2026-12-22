@@ -1,0 +1,168 @@
+# The podcast as a conversation: English and Mandarin formats
+
+Why this exists: the owner heard the weekly show as "separate news readings rather than a
+coherent conversation" (2026-12-21). This note records what we measured, what the research
+supports for each language, the format each show bible now follows, and what is still unproven.
+The bibles (`content/podcast/show-bible.en.md`, `show-bible.zh.md`) are the rules the writer
+reads; this is the reasoning behind them.
+
+## What the published episodes showed
+
+Measured over every published episode (2026-11-27 to 2026-12-19, English and Mandarin), from
+the stored transcripts:
+
+- **No roles.** Both hosts read facts: in the 12-19 English episode, Mia had 10 news turns and
+  Leo 12. In one Mandarin daily, 小雨 had 9 and 阿哲 3.
+- **Opinions instead of answers.** 47–63% of all turns were `observe` (opinion) turns, often
+  six to eight in a row. Explanations were rare: one to six a show.
+- **Questions deferred or dodged** in both languages ("I'll get to that" and "I'd want that
+  answered" shapes, and the Mandarin equivalents).
+- **Openings on a statistic** before any welcome, and the date said the same way every time.
+- **Closings that list every story**, then a goodbye.
+- **Mandarin read like a script**: sentence-final particles in 0.02–0.19 of turns, and one
+  episode with a 51-character median turn.
+- **The audio threw away what the script did write.** Every pause, laugh and backchannel was
+  deleted before synthesis. Every line kept the provider's own silence, and lines were joined
+  with one of four fixed gaps.
+
+Replaying the new structural gates over two published episodes finds these problems without
+help. The 12-19 English episode gets seven findings: three opinion runs, two questions answered
+with a question, a nine-name list, and a goodbye with no "next week". The 11-29 Mandarin daily
+gets three: two opinion runs, and the host reading most of the facts. Dodged questions are left
+to the model checker (recurring error 17: no new word lists).
+
+## What the research supports (both languages)
+
+Strongly supported, with several independent sources:
+
+- **Asymmetric roles beat two co-equal readers.** One host is the listener's stand-in: they
+  guide, ask and check. The other explains. Examples: NPR two-ways, NotebookLM and NotebookLlama
+  (host plus expert), Podcastfy, MoonCast's Chinese prompt (the host controls the rhythm by
+  asking; the guest explains), and 豆包 AI播客 (the female host runs the rhythm and questions;
+  the male host carries the content).
+- **Spontaneous script style matters as much as the voice.** MoonCast's ablation measured
+  spontaneity 3.21 for a written script against 4.03 for a spontaneous one.
+- **Per-utterance synthesis loses cross-turn cues**, so it sounds like separate readings. The
+  dedicated podcast models all render the dialogue as a whole. With a line-by-line provider, the
+  mixer has to put back what it can: trimmed clips, gaps that follow the exchange, matched
+  levels, and backchannels from the listener's voice.
+
+Judgment, not measured: the exact gap lengths, the backchannel level, and how often a particle
+or backchannel should appear.
+
+## The format, by language
+
+The two shows share the roles and the shape: welcome, the week's stories in an order that tells
+the week, the quick round, and a deliberate close. They differ in how a turn is built.
+
+| | English | Mandarin |
+|---|---|---|
+| Turn length | counted in words; at least one in four ≤10, most <25 | counted in characters; at least one in four ≤16, most ≤40 |
+| Sentence shape | plain subject-first; contractions always | **topic first, then the point** ("Contoso 那个云函数啊，冷启动快了不少。"); break long 的-chains |
+| Questions | short, often a guess to confirm ("So one edit is cheap?") | elliptical **那……呢？**, confirming **……吧？**, an echo of a key word ("三百毫秒？") |
+| Restating | "so in other words…", varied | vary 也就是说 / 等于 / 那意思是 / a bare restatement; at most once a story |
+| Backchannels | about one every three or four turns | **fewer**: about one every four or five turns (Mandarin uses fewer reactive tokens than English: Clancy et al. 1996) |
+| Particles and fillers | light disfluency, rare | 啊/呢/吧 on questions, topic pauses and reactions, roughly every second or third turn; no 呃; no 省略号 or 破折号 (the voice misreads them) |
+| Register traps | announcer phrases, "welcome back to…", clichés | 书面语 and 翻译腔: 此外、然而、因此、值得注意的是、对于……来说、进行了/实现了 |
+| Explaining a term | Mia asks once, Leo answers in two or three short sentences | the same; one analogy at most, with where it stops ("差不多。不过……"); 小雨 may guess slightly wrong once an episode and 阿哲 corrects |
+
+### How a story is introduced
+
+English, rigid: Mia reads the headline, Leo reads the next fact, Mia reads the third.
+English, natural: Mia leads in with why it matters to the listener, and Leo gives the first
+fact in plain words. Mia's question is the listener's, and Leo answers.
+
+> **Rigid** (invented topic)
+> **Mia:** Contoso announced that its serverless functions now start in about 300 milliseconds, down from two seconds.
+> **Leo:** The improvement comes from keeping a pool of pre-warmed instances.
+> **Mia:** The feature is available only on paid plans.
+> **Leo:** This will improve latency for many applications.
+> **Mia:** Next, let's turn to Northwind.
+
+> **Natural**
+> **Mia:** If you've ever watched a function sit there on its first call, Contoso has news for you.
+> **Leo:** Cold starts. They used to take about two seconds, and now it's around three hundred milliseconds.
+> **Mia:** Cold start being that first call after nobody's used it for a while?
+> **Leo:** Right. The function gets packed away when it's idle, so the next request waits while it's set up again.
+> **Mia:** So where did the time go?
+> **Leo:** They keep a few instances warm and waiting, so a request lands on one that's already running.
+> **Mia:** On every plan?
+> **Leo:** Paid plans only.
+> **Mia:** Then on the free tier, that first call is as slow as ever.
+
+The rigid version has each host reading a separate fact, a promise of "many applications" that
+the material doesn't make, and an announcement as the transition. In the natural version the
+term comes up in Leo's fact, Mia asks a short confirming question, Leo explains in two
+sentences, and the consequence is drawn only from "paid plans only".
+
+Mandarin, the same facts:
+
+> **播报式**
+> **小雨：** 今天的第一条新闻，Contoso 宣布其云函数服务的冷启动时间从约 2 秒缩短至 300 毫秒。
+> **阿哲：** 是的。冷启动是指函数在长时间未被调用后，首次请求时需要重新初始化运行环境所产生的延迟。
+> **小雨：** 此外，据介绍，该改进是通过预先保留一批已预热的实例来实现的。
+> **阿哲：** 值得注意的是，该功能目前仅面向付费档用户开放。
+> **小雨：** 好的，接下来我们来看下一条新闻。
+
+> **对话式**
+> **小雨：** Contoso 那个云函数啊，冷启动这回快了不少。
+> **阿哲：** 以前第一下大概要等两秒，现在说是三百毫秒左右。
+> **小雨：** 冷启动，就是隔一阵没人调用，第一下特别慢那个？
+> **阿哲：** 对，就那个。函数闲久了，运行环境会被收回去，下一个请求进来得先重新搭一遍。
+> **小雨：** 那三百毫秒是从哪儿省出来的？
+> **阿哲：** 他们提前留着一批已经热好的实例，请求一来直接接上。
+> **小雨：** 等于门口一直有人候着。
+> **阿哲：** 差不多。不过这个只给付费档开。
+> **小雨：** 那用免费档的，第一下该慢还是慢。
+
+The 播报式 version has a definition read as a dictionary entry, 此外 / 据介绍 / 值得注意的是,
+and 报幕. In the 对话式 version the topic comes first with 啊, the follow-up is a short
+confirming guess, the explanation stays with 阿哲 in two sentences, and the one analogy is
+accepted with its limit (差不多。不过……). Particles fall on questions and reactions only.
+
+### Connecting two stories
+
+A transition says why the next story belongs. The plan licenses each one in code
+(`runningOrder`): a kept connection may be stated as a connection; two stories with the same
+topic may be bridged by naming that subject; otherwise the transition names the new subject or
+who it matters to and claims no link.
+
+> **Rigid:** "Moving on. Fabrikam is raising long-context prices." / "接下来我们来看下一条新闻。"
+> **Natural, same subject:** "Still on what AI costs: Fabrikam went the other way this week." / "还是钱的事，Fabrikam 这周倒是往另一个方向走了一步。"
+> **Natural, new subject:** "If you ship anything on Northwind, this one's for you." / "用 Northwind 的人，下面这条跟你有关。"
+
+### Opening and close
+
+The welcome is the host's own: it says this is the weekly briefing and gives the listener one
+useful piece of context about the week. A date appears only when it helps, and the writer sees
+the last two welcomes so it can open another way. The close is deliberate. The host signals the
+wrap, gives one takeaway with a short recap of the two or three stories that mattered, the
+explainer answers once, and the goodbye says back next week, with no day or time.
+
+## What is checked in code, and what isn't
+
+- **Structural gates** (`scriptProblems`, `flowProblems`): opinion runs, questions left hanging
+  at a segment's end or answered with a question, the host reading more facts than the
+  explainer, numbers per turn, list length, the close's shape, and a weekly goodbye that never
+  says next week.
+- **The model checker**: dodged questions, unsupported claims, and a transition that claims more
+  than a shared subject.
+- **Not checked, on purpose:** particle density, written-register words, and filler counts.
+  These are word lists, which recurring error 17 forbids, and their thresholds are unmeasured.
+  The bible guides them; listening decides.
+
+## Not yet validated
+
+None of this has been heard yet. A real episode needs the production writer (DeepSeek) and voice
+(MiniMax) keys or the Mac, and this work was done without either. Before calling it done:
+
+1. Render one existing week's script, unchanged, with the new mixer. That separates the audio
+   change from the script change.
+2. Write and render the same week in English and in Mandarin with the new prompts, and compare
+   them with the published episodes. Listen for conversational feel, clarity and factual
+   grounding.
+3. Run `apps/worker/scripts/podcast-audition.ts` for the male voices. Pick by ear, using the
+   printed speaking rates and levels.
+4. Listen for whether standalone backchannel clips ("Mm-hmm.", "嗯。") sound like reactions or
+   like read words. If they sound read, turn them off (`backchannels: false` in
+   `lineByLineVoice`) and keep the rest.

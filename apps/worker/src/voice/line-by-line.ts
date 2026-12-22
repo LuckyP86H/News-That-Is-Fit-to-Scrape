@@ -3,7 +3,7 @@
 // (conversation.ts): every line trimmed and levelled, gaps that follow what a
 // turn does, a low room tone between lines, and the other host's |backchannels|
 // voiced by that host, quietly, at a pause in the line.
-import { estimatedSeconds, spokenTextForDisplay, type TurnKind } from '@newsroom/core';
+import { estimatedSeconds, spokenTextForDisplay } from '@newsroom/core';
 import { APICallError, experimental_generateSpeech as generateSpeech, type SpeechModel } from 'ai';
 import { trimSilence } from '../podcast/audio.ts';
 import { audioOutOfBounds } from '../podcast/budget.ts';
