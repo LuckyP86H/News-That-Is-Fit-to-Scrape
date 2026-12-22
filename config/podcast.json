@@ -6,7 +6,7 @@
     "en": {
       "enabled": true,
       "feedTitle": "Cicada on the Commute",
-      "feedDescription": "Two hosts talk through the day's AI news. The hosts are AI voices reading an AI-written digest.",
+      "feedDescription": "Mia and Leo talk through the week in AI. The hosts are AI voices; the script is AI-written from the week's reporting.",
       "voice": { "adapter": "minimax", "model": "speech-2.8-turbo" },
       "hosts": [
         {
@@ -25,7 +25,7 @@
     "zh": {
       "enabled": true,
       "feedTitle": "Cicada 通勤版",
-      "feedDescription": "两位主播聊聊当天的 AI 消息。主播是 AI 合成的声音，内容基于 AI 整理的摘要。",
+      "feedDescription": "小雨和阿哲聊聊这一周的 AI 消息。主播是 AI 合成的声音，稿子由 AI 根据本周报道写成。",
       "voice": { "adapter": "minimax", "model": "speech-2.8-turbo" },
       "hosts": [
         {

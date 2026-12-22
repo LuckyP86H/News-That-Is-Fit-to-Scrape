@@ -133,7 +133,11 @@ export function lineByLineVoice(options: {
     });
   const estimateUsage = (req: DialogueRequest): Usage => ({
     unit: 'characters',
-    amount: lines(req).reduce((sum, l) => sum + billedCharacters(l.text), 0),
+    // The same line in the same voice is bought once, as in estimatePendingUsage.
+    amount: [...new Map(lines(req).map((l) => [`${l.turn.speaker}\0${l.text}`, l] as const)).values()].reduce(
+      (sum, l) => sum + billedCharacters(l.text),
+      0,
+    ),
   });
   /** Each spoken line with its cast, cache key, and the cached audio that may stand in for buying it. */
   const prepared = (req: DialogueRequest) =>

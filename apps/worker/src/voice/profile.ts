@@ -1,6 +1,6 @@
 // How a voice sounds in numbers: its usual pitch and how far its melody moves.
 // The English hosts were cast from two good solo voices and nobody compared
-// them (2026-12-22): Mia at 241 Hz over 10 semitones, Leo at 104 Hz over 6, so
+// them (2026-12-22): Mia at 245 Hz over 10.2 semitones, Leo at 104 Hz over 6, so
 // every lively question met a low, flat answer. The audition now prints this,
 // and `config/voice-profiles.json` keeps it for the cast check.
 import { z } from 'zod';
@@ -116,6 +116,9 @@ export const MAX_PACE_RATIO = 1.1;
 /** Why two voices do not belong in one conversation, by measurement. An empty list still needs a listener. */
 export function castProblems(a: VoiceProfile, b: VoiceProfile): string[] {
   const problems: string[] = [];
+  // A measurement that came back empty is not a fit: NaN comparisons are all false.
+  if (!(a.hz > 0 && b.hz > 0 && a.melody > 0 && b.melody > 0 && a.pace > 0 && b.pace > 0))
+    return ['a voice was not measured'];
   const gap = Math.abs(semitones(a.hz, b.hz));
   if (gap < MIN_PITCH_GAP) problems.push(`${gap.toFixed(1)} semitones apart: hard to tell apart`);
   if (gap > MAX_PITCH_GAP) problems.push(`${gap.toFixed(1)} semitones apart: more than an octave`);

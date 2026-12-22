@@ -53,7 +53,7 @@ let verdict = await env.run(activities.checkEpisodeScript, { ...ref, scriptVersi
 const rounds = [verdict.problems];
 // Two rewrites with every finding so far, as episodeWorkflow does.
 for (let rewrite = 0; rewrite < 2 && !verdict.ok; rewrite++) {
-  const earlier = rounds.flat().filter((p) => !verdict.problems.includes(p));
+  const earlier = [...new Set(rounds.flat())].filter((p) => !verdict.problems.includes(p));
   const feedback = [
     ...verdict.problems.map((p) => `- ${p}`),
     ...(earlier.length > 0

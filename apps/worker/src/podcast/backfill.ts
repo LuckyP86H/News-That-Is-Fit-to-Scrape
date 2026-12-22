@@ -39,8 +39,8 @@ export function missingEpisodes({ editions, episodes, languages, from, to }: Bac
 
 /** Gemini bills speech by the audio it returns, at about this many tokens a second. */
 const AUDIO_TOKENS_PER_SECOND = 25;
-/** Characters per spoken unit: an English word with its space; one Chinese character. Estimates. */
-const CHARS_PER_UNIT: Record<PodcastLanguage, number> = { en: 6, zh: 1 };
+/** Billed characters per spoken unit: an English word with its space; a Chinese character, which MiniMax bills double. Estimates. */
+const CHARS_PER_UNIT: Record<PodcastLanguage, number> = { en: 6, zh: 2 };
 
 /**
  * About what one episode's speech costs at the configured list price, for a show

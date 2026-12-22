@@ -1032,8 +1032,10 @@ describe('prompt lines written by code', () => {
   const none = tidyPlan(weeklyPlan(EN_HOSTS), context);
 
   test('connections: none, or each kept one with its evidence and its limit', () => {
-    expect(connectionLines(none, 'en')).toMatch(/^Connections: none today\. The stories are separate: don't link them/);
-    expect(connectionLines(none, 'zh')).toMatch(/^主线：今天没有/);
+    expect(connectionLines(none, 'en')).toMatch(
+      /^Connections: none in this episode\. The stories are separate: don't link them/,
+    );
+    expect(connectionLines(none, 'zh')).toMatch(/^主线：这一期没有/);
     expect(connectionLines(kept, 'en')).toContain('shared "price cuts", stories 101 and 102');
     expect(connectionLines(kept, 'en')).toContain('story 102: "Northwind is cutting the hourly price');
     expect(connectionLines(kept, 'en')).toContain(`${PRICE_CUTS.idea} Stay inside that limit`);
@@ -1104,7 +1106,7 @@ describe('prompt lines written by code', () => {
     expect(writer).toContain('does the material above state it');
     expect(writer).toContain('"my read is"');
     expect(writer).toContain('the other host asks about it once');
-    expect(writerPrompt(context, none)).toContain('Connections: none today');
+    expect(writerPrompt(context, none)).toContain('Connections: none in this episode');
   });
 
   test('repair and checker', () => {
@@ -1118,9 +1120,9 @@ describe('prompt lines written by code', () => {
   });
 
   test('versions moved with the meaning', () => {
-    expect(PODCAST_PROMPT_VERSION).toBe('p8');
-    expect(loadShowBible('en').version).toBe('11');
-    expect(loadShowBible('zh').version).toBe('16');
+    expect(PODCAST_PROMPT_VERSION).toBe('p9');
+    expect(loadShowBible('en').version).toBe('12');
+    expect(loadShowBible('zh').version).toBe('17');
   });
 });
 

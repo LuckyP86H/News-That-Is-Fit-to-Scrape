@@ -28,8 +28,8 @@ the stored transcripts:
 Replaying the new structural gates over two published episodes finds these problems without
 help. The 12-19 English episode gets seven findings: three opinion runs, two questions answered
 with a question, a nine-name list, and a goodbye with no "next week". The 11-29 Mandarin daily
-gets three: two opinion runs, and the host reading most of the facts. Dodged questions are left
-to the model checker (recurring error 17: no new word lists).
+gets three: two opinion runs, and the host reading most of the facts. Dodged questions are
+checked separately, question by question (below).
 
 ## What the research supports (both languages)
 
@@ -143,11 +143,11 @@ explainer answers once, and the goodbye says back next week, with no day or time
 
 - **Structural gates** (`scriptProblems`, `flowProblems`): opinion runs, questions left hanging
   at a segment's end or answered with a question, the host reading more facts than the
-  explainer, numbers per turn, list length, the close's shape, and a weekly goodbye that never
-  says next week.
-- **Each question gets its answer** (`podcast-answers.ts`): code lists every question put to the
-  other host, a separate check must quote the words that answer each one, and code looks those
-  words up near the start of the reply. A dodge named only in the checker's prose was let
+  explainer, an interview-shaped story, a transition frame reused, numbers per turn, list
+  length, the close's shape, and a weekly goodbye that never says next week.
+- **Each question gets its answer** (`podcast-answers.ts`): code lists each question put to the
+  other host outside the close, a separate check must quote the words that answer each one,
+  and code looks those words up near the start of the reply. A dodge named only in the checker's prose was let
   through: 6 of 8 questions in the published 12-19 English episode had no direct answer.
 - **The cast as a pair** (`voice-cast.test.ts`): both voices measured on the same lines, 4 to 12 semitones
   apart, neither moving more than 1.5 times as much as the other or reading more than 1.1 times
@@ -165,7 +165,7 @@ Three causes, each measured or read from the code:
 1. **The engine stopped hearing the other host.** Until 2026-12-01 Gemini's two-speaker speech
    rendered a whole exchange in one request. MiniMax reads one line per request and gets no
    style, mood or earlier line. In six rendered episodes a line's pitch, melody, pace and
-   level had no measurable relation to the line before it (correlation at most 0.23 over about 50 pairs each,
+   level had no measurable relation to the line before it (|r| at most 0.23 over about 50 pairs each,
    within chance). Reading the earlier line to MiniMax first, then cutting it off, changed the
    first half second of the answer and little else.
 2. **The voices did not fit.** The English pair sat 14.8 semitones apart, one voice moving 1.7

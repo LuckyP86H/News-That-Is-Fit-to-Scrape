@@ -56,26 +56,61 @@ export function answerVerdictFor(pairs: readonly QuestionPair[]) {
         }),
       ),
     })
-    .refine((v) => pairs.every((p) => v.answers.some((a) => a.turn === p.turn)), {
-      message: 'Every listed question needs an entry in "answers"',
-    });
+    .refine(
+      (v) =>
+        v.answers.length === pairs.length &&
+        pairs.every((p) => v.answers.filter((a) => a.turn === p.turn).length === 1) &&
+        v.answers.every((a) => a.asks.trim() !== ''),
+      { message: 'Exactly one entry per listed question, each saying what it asks' },
+    );
 }
 export type AnswerVerdict = z.infer<ReturnType<typeof answerVerdictFor>>;
 
 /** The most a reply may say before its answer begins: a short lead-in, not a sentence of context. */
 export const MAX_ANSWER_LEAD: Record<PodcastLanguage, number> = { en: 10, zh: 16 };
 
-/** Letters and digits only, lower-cased, each with its place in the original text. */
-function plain(text: string): { chars: string; at: number[] } {
+/** Letters and digits only, lower-cased, each with its place in the original text and whether a word starts/ends there. */
+function plain(text: string): { chars: string; at: number[]; startsWord: boolean[]; endsWord: boolean[] } {
   const spoken = text.replace(/<[^<>]*>|\|[^|]*\|/g, (tag) => ' '.repeat(tag.length));
   let chars = '';
   const at: number[] = [];
+  const startsWord: boolean[] = [];
+  const endsWord: boolean[] = [];
   for (const m of spoken.matchAll(/[\p{L}\p{N}]/gu)) {
     const lower = m[0].toLowerCase();
-    for (let i = 0; i < lower.length; i++) at.push(m.index);
+    const before = spoken[m.index - 1];
+    const after = spoken[m.index + m[0].length];
+    for (let i = 0; i < lower.length; i++) {
+      at.push(m.index);
+      startsWord.push(i === 0 && (before === undefined || !/[\p{L}\p{N}]/u.test(before)));
+      endsWord.push(i === lower.length - 1 && (after === undefined || !/[\p{L}\p{N}]/u.test(after)));
+    }
     chars += lower;
   }
-  return { chars, at };
+  return { chars, at, startsWord, endsWord };
+}
+
+/**
+ * Where the quoted answer starts in the reply, or -1. English matches on word
+ * boundaries, so "no" is not found inside "Northwind" and "yes" not inside
+ * "Yesterday"; a match may not cross a sentence end, which the replier never
+ * spoke as one phrase. Mandarin has no word spaces to
+ * align to, so its quote is a plain substring.
+ */
+function answerAt(replyText: string, answerText: string, language: PodcastLanguage): number {
+  const reply = plain(replyText);
+  const answer = plain(answerText).chars;
+  if (answer === '') return -1;
+  for (let from = 0; ; ) {
+    const found = reply.chars.indexOf(answer, from);
+    if (found < 0) return -1;
+    const end = found + answer.length - 1;
+    const span = replyText.slice(reply.at[found], (reply.at[end] as number) + 1);
+    const crosses = /[.!?。！？]/.test(span);
+    const bounded = language !== 'en' || (reply.startsWord[found] && reply.endsWord[end]);
+    if (!crosses && bounded) return reply.at[found] as number;
+    from = found + 1;
+  }
 }
 
 /** One finding per reply that does not answer its question, or that answers only after a preamble. */
@@ -89,16 +124,16 @@ export function answerProblems(
     const entry = verdict.answers.find((a) => a.turn === pair.turn);
     if (!entry) continue;
     const asks = entry.asks.replace(/["“”]/g, '').trim();
-    const reply = plain(pair.reply);
-    const answer = plain(entry.answer).chars;
-    const found = answer === '' ? -1 : reply.chars.indexOf(answer);
+    const found = answerAt(pair.reply, entry.answer, language);
     if (found < 0) {
+      const guess = language === 'zh' ? '我猜' : 'My guess is';
       problems.push(
-        `Turn ${pair.turn + 1}: does not answer turn ${pair.turn}, which asks: ${asks}. Say that first, in the opening words, then add the context; if the material does not give it, open with this host's own guess about exactly that ('My guess is'), never with a claim that nobody has said.`,
+        `Turn ${pair.turn + 1}: does not answer turn ${pair.turn}, which asks: ${asks}. Say that first, in the opening words, then add the context; if the material does not give it, open with this host's own guess about exactly that ('${guess}'), never with a claim that nobody has said.`,
       );
       continue;
     }
-    const lead = speechUnits(pair.reply.slice(0, reply.at[found]), language);
+    // The other host's backchannel is overlapped, not the replier's lead-in.
+    const lead = speechUnits(pair.reply.slice(0, found).replace(/\|[^|]*\|/g, ' '), language);
     if (lead > MAX_ANSWER_LEAD[language]) {
       problems.push(
         `Turn ${pair.turn + 1}: answers turn ${pair.turn} only after ${lead} ${language === 'en' ? 'words' : '字'} of context. It asks: ${asks}. Move the answer to the opening words and let the context follow.`,

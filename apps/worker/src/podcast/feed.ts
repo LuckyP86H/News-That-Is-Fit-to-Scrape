@@ -36,10 +36,10 @@ export function chapterTime(seconds: number): string {
 const NOTES: Record<PodcastLanguage, { stories: string; page: string; disclosure: string }> = {
   en: {
     stories: 'In this episode',
-    page: "Read today's edition",
-    disclosure: 'The hosts are AI voices reading an AI-written digest.',
+    page: 'Read the edition',
+    disclosure: 'The hosts are AI voices; the script is AI-written from the reporting.',
   },
-  zh: { stories: '本期内容', page: '阅读当天的新闻', disclosure: '主播是 AI 合成的声音，内容基于 AI 整理的摘要。' },
+  zh: { stories: '本期内容', page: '阅读本期新闻', disclosure: '主播是 AI 合成的声音，稿子由 AI 根据报道写成。' },
 };
 
 function showNotes(language: PodcastLanguage, { meta, stories }: FeedEpisode): { text: string; html: string } {

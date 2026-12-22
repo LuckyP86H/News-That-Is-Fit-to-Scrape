@@ -53,7 +53,7 @@ describe('making them', () => {
 
   test('the configured speech models have a price, so the estimate and the cap see spending', () => {
     const config = loadPodcastConfig();
-    // Gemini dialogue bills audio tokens: 9 minutes at 25 a second, at $12 per million (flash-lite-tts).
+    // Gemini dialogue bills audio tokens: the target minutes at 25 a second, at $12 per million (flash-lite-tts).
     const gemini = {
       ...config,
       languages: {
@@ -65,7 +65,7 @@ describe('making them', () => {
       },
     };
     expect(speechEstimateUsd(gemini, 'zh')).toBeCloseTo((config.show.targetMinutes * 60 * 25 * 12) / 1e6, 6);
-    // A line-by-line provider bills characters: 9 minutes of 165 words of about 6 characters.
+    // A line-by-line provider bills characters: the target minutes of 165 words of about 6 characters.
     const minimax = {
       ...config,
       languages: {
@@ -74,6 +74,8 @@ describe('making them', () => {
       },
     };
     expect(speechEstimateUsd(minimax, 'en')).toBeCloseTo((config.show.targetMinutes * 165 * 6 * 60) / 1e6, 6);
+    // Mandarin at the same provider: 260 characters a minute, billed double.
+    expect(speechEstimateUsd(config, 'zh')).toBeCloseTo((config.show.targetMinutes * 260 * 2 * 60) / 1e6, 6);
   });
 });
 

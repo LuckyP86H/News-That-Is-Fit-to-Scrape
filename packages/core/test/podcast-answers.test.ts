@@ -81,6 +81,25 @@ describe('(2026-12-22 the hosts sound like two separate narrations) every questi
     const schema = answerVerdictFor(pairs);
     expect(schema.safeParse(verdict([3, 'x', ''])).success).toBe(false);
     expect(schema.safeParse(verdict([3, 'x', ''], [5, 'y', 'z'])).success).toBe(true);
+    // Exactly one entry each: a duplicate or an unlisted turn is not a verdict.
+    expect(schema.safeParse(verdict([3, 'x', ''], [3, 'x', 'Yes'], [5, 'y', 'z'])).success).toBe(false);
+    expect(schema.safeParse(verdict([3, 'x', ''], [5, 'y', 'z'], [99, 'w', 'q'])).success).toBe(false);
+    expect(schema.safeParse(verdict([3, '', ''], [5, 'y', 'z'])).success).toBe(false);
+  });
+
+  test('a short answer inside another word is no answer', () => {
+    const no = questionPairs(script([turn('Mia', 'Does it ship Friday?'), turn('Leo', 'Northwind does, since May.')]));
+    expect(answerProblems(no, verdict([3, 'whether it ships', 'no']), 'en')).toHaveLength(1);
+    const yes = questionPairs(script([turn('Mia', 'Did it ship?'), turn('Leo', 'Yesterday it shipped, quietly.')]));
+    expect(answerProblems(yes, verdict([3, 'whether it shipped', 'yes']), 'en')).toHaveLength(1);
+    // Nor may the quote join words across a sentence the replier spoke separately.
+    const joined = questionPairs(script([turn('Mia', 'Who runs it?'), turn('Leo', 'North. Wind does the rest.')]));
+    expect(answerProblems(joined, verdict([3, 'who', 'Northwind does']), 'en')).toHaveLength(1);
+  });
+
+  test('a question ending ?! or 吗。 is still a question', () => {
+    expect(questionPairs(script([turn('Mia', 'Who runs it now?!'), turn('Leo', 'Northwind does.')]))).toHaveLength(1);
+    expect(questionPairs(script([turn('小雨', '标签能指出哪块被改过吗。'), turn('阿哲', '不能。')]))).toHaveLength(1);
   });
 
   test('the close may leave a question with the listener', () => {

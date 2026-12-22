@@ -49,6 +49,12 @@ describe('(2026-12-22 the hosts sound like two separate narrations) the cast fit
     expect(problems.join(' ')).toMatch(/more than an octave.*1\.78 times/);
   });
 
+  test('an unmeasured voice does not fit by NaN', () => {
+    expect(castProblems({ hz: 200, melody: 0, pace: 0 }, { hz: 120, melody: 0, pace: 0 })).toEqual([
+      'a voice was not measured',
+    ]);
+  });
+
   test('two voices at nearly the same pitch fail too', () => {
     expect(castProblems({ hz: 200, melody: 8, pace: 3 }, { hz: 180, melody: 8, pace: 3 }).join()).toContain(
       'hard to tell apart',

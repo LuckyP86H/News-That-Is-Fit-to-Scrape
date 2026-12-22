@@ -21,7 +21,7 @@ import {
 import type { LanguageConfig } from './config.ts';
 
 /** Bump when a prompt here changes: scripts are keyed on it and the show bible's version. */
-export const PODCAST_PROMPT_VERSION = 'p8';
+export const PODCAST_PROMPT_VERSION = 'p9';
 
 export const PRODUCER_MARKER = 'podcast producer';
 export const LINKS_MARKER = 'podcast link finder';
@@ -140,8 +140,8 @@ export function connectionLines(plan: Pick<EpisodePlan, 'connections'>, language
   const kept = plan.connections ?? [];
   if (kept.length === 0) {
     return language === 'en'
-      ? "Connections: none today. The stories are separate: don't link them, or give the day a theme, in the title, description, open, transitions or close."
-      : '主线：今天没有。几条消息各说各的：标题、简介、开场、过渡和结尾都不要把它们串起来，也不要给这一期定主题。';
+      ? "Connections: none in this episode. The stories are separate: don't link them, or give the episode a theme, in the title, description, open, transitions or close."
+      : '主线：这一期没有。几条消息各说各的：标题、简介、开场、过渡和结尾都不要把它们串起来，也不要给这一期定主题。';
   }
   const lines = kept.map((c) => {
     const evidence = c.evidence.map((e) => `story ${e.storyId}: "${e.quote}"`).join('; ');
@@ -295,7 +295,7 @@ export function producerPrompt(context: ShowContext): string {
     `3. For each deep story: the surprising way in; the questions a listener would ask that the material answers (what does it mean, what changed, who does it affect), with at most one it cannot answer, starting with "open:"; and where ${a.name} doubts or pushes back. If the story turns on an idea a listener may not know (often one of its "concept a listener may not know" lines), name that one concept in "explain": ${a.name} will ask about it once and ${b.name} answers in plain words built from the material, about what is new, why it matters and what it changes in practice. At most one per story, never a glossary; leave it empty when nothing needs explaining.`,
     '4. Write every note about its own story. Links between stories are a separate step after this plan, where each link is checked against the material: do not relate stories to each other anywhere in the prose of this plan (not in a "why", a tension, the cold open, the callbacks or the closing). The running order, the topics and "with" are the only relations you give.',
     `5. The closing strategy that ${when.periods} material actually supports, with its recap and idea: "question" only from a real tension inside one story; otherwise "takeaway". (A close on a link between stories is chosen in the links step.) No motivational lines, no predictions stated as fact. The recap names the two or three stories worth recalling, not every story.`,
-    '6. coldOpen: what the welcome tells the listener about the week, in one sentence. Not a list of every story, and not the same opening as an earlier episode.',
+    `6. coldOpen: what the welcome tells the listener about ${when.period}, in one sentence. Not a list of every story, and not the same opening as an earlier episode.`,
     '',
     'Use only what the material states. Do not add facts from your own knowledge about these events, companies or products.',
     language === 'zh' ? '用中文填写计划里的文字内容。' : '',
@@ -354,7 +354,7 @@ export function writerPrompt(
   const perMinute = UNITS_PER_MINUTE[language];
   const unit = language === 'en' ? 'words' : '个汉字';
   const total = Math.round(shape.targetMinutes * perMinute);
-  const briefCount = Math.max(plan.brief.length, 1);
+  const briefCount = plan.brief.length;
   const deepBudget = Math.round(
     (total - 0.9 * perMinute - briefCount * 0.3 * perMinute) / Math.max(plan.deep.length, 1),
   );
@@ -392,7 +392,7 @@ export function writerPrompt(
     `- It is a conversation, not an interview: at most half of ${a.name}'s turns in a story are questions. In between, ${a.name} reacts, finishes the thought, puts it in plainer words or doubts it, and ${b.name} goes on to the next fact without being asked.`,
     '- A story ends at its landing line: when the point is made, move on. Leave out facts that change nothing for the listener (counts of files, a second benchmark, another price tier), even if the show comes out shorter.',
     '- Say each thing once: never tell a fact again later as if it were new, and an answer that only repeats the words of the question is no answer. Word every transition differently, and land each story differently ("the part to watch" once in a show at most).',
-    "- Let the listener be heard: the other host's |backchannel| inside a longer turn, about one every four or five turns, and a voice tag where someone would really pause or laugh, a few in the show.",
+    `- Let the listener be heard: the other host's |backchannel| inside a longer turn, about one every ${language === 'zh' ? 'four or five' : 'three or four'} turns, and a voice tag where someone would really pause or laugh, a few in the show.`,
     '- Never more than three "observe" turns in a row: somebody answers, asks or adds the next fact. Most facts come from the explaining host, one fact a turn.',
     '- At most three numbers in a turn and no list of more than four things; keep secondary figures, version numbers and long lists of names for the reading site.',
     `- The close is deliberate: ${a.name} signals the wrap, then the closing strategy with a short recap of the two or three stories that mattered most, in a few vivid words and no numbers; ${b.name} answers or adds once; then the goodbye. At least three turns, both hosts speak.`,
@@ -654,7 +654,7 @@ export function answersPrompt(pairs: readonly QuestionPair[], language: PodcastL
     '- "answer": the words of the reply that give exactly that, copied character for character, starting where the answer starts. Use "" when the reply does not give it.',
     '',
     'These do not answer: background on the topic; a definition of a word in the question when the question asked something else; repeating the words of the question; another question; a true statement about something nearby; a circular reply that names the thing only by the question\'s own description ("who pays?" "whoever gets the bill").',
-    'These do answer: a plain yes or no, or an equivalent ("right", "not quite", "对", "不能"); a guess or opinion that fills in exactly the thing asked; the host saying they do not know.',
+    'These do answer: a plain yes or no, or an equivalent ("right", "not quite", "对", "不能"); a guess or opinion that fills in exactly the thing asked. Saying they do not know does not answer: the host owes a guess instead.',
     'A yes-or-no question answered only by a fact that settles it counts, with that fact as the answer.',
     '',
     ...pairs.flatMap((p) => [`Turn ${p.turn}, ${p.asker}: ${p.question}`, `Reply, ${p.replier}: ${p.reply}`, '']),

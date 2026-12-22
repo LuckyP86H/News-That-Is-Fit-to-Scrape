@@ -155,7 +155,9 @@ const phrasesOf = (text: string, language: PodcastLanguage): Set<string> => {
   const phrases = new Set<string>();
   // Phrases stay inside a clause, so punctuation never joins two halves.
   for (const clause of plain.split(/[,.;:!?—，。；：！？、]/)) {
-    const units = clause.match(language === 'en' ? /[\p{L}\p{N}'’]+/gu : /\p{Script=Han}/gu) ?? [];
+    // Mandarin units are Han characters, but a Latin name is one unit too: two transitions
+    // that differ only in the company they name are not the same frame.
+    const units = clause.match(language === 'en' ? /[\p{L}\p{N}'’]+/gu : /\p{Script=Han}|[\p{L}\p{N}]+/gu) ?? [];
     for (let k = 0; k + size <= units.length; k++)
       phrases.add(units.slice(k, k + size).join(language === 'en' ? ' ' : ''));
   }
@@ -163,7 +165,7 @@ const phrasesOf = (text: string, language: PodcastLanguage): Set<string> => {
 };
 
 export const isQuestion = (text: string): boolean =>
-  /[?？]\s*$/.test(
+  /(?:[?？][?!！？"'”’)]*|吗[。．.])\s*$/.test(
     text
       .replace(/<[^<>]*>|\|[^|]*\|/g, ' ')
       .replace(/\s+/g, ' ')

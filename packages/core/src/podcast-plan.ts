@@ -61,7 +61,7 @@ export const EpisodePlan = z.object({
   coldOpen: z
     .string()
     .describe(
-      'What the welcome tells the listener about the week in a sentence: the one concrete thing that makes it worth listening, not a list of every story',
+      'What the welcome tells the listener about the period in a sentence: the one concrete thing that makes it worth listening, not a list of every story',
     ),
   deep: z
     .array(

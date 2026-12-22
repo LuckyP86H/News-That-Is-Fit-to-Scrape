@@ -267,7 +267,11 @@ export async function repairScript(
 export function nameStorySegments(script: EpisodeScript, plan: Pick<EpisodePlan, 'deep'>): EpisodeScript {
   const planned = plan.deep.map((d) => d.storyId);
   const stories = script.segments.filter((s) => s.kind === 'story');
-  const inPlace = stories.every((s, i) => s.storyId === undefined || s.storyId === planned[i]);
+  const inPlace = stories.every(
+    (s, i) =>
+      (s.storyId === undefined || s.storyId === planned[i]) &&
+      s.turns.every((t) => t.storyId === undefined || t.storyId === planned[i]),
+  );
   if (stories.length !== planned.length || !inPlace) return script;
   let next = 0;
   return {
