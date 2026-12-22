@@ -164,8 +164,8 @@ Three causes, each measured or read from the code:
 
 1. **The engine stopped hearing the other host.** Until 2026-12-01 Gemini's two-speaker speech
    rendered a whole exchange in one request. MiniMax reads one line per request and gets no
-   style, mood or earlier line. In the rendered weekly episodes a line's pitch, melody, pace and
-   level had no measurable relation to the line before it (|r| at most 0.23 over about 50 pairs,
+   style, mood or earlier line. In four rendered episodes a line's pitch, melody, pace and
+   level had no measurable relation to the line before it (correlation at most 0.23 over about 50 pairs each,
    within chance). Reading the earlier line to MiniMax first, then cutting it off, changed the
    first half second of the answer and little else.
 2. **The English voices did not fit.** 245 and 104 Hz, 14.8 semitones apart, one voice moving
@@ -179,7 +179,7 @@ together fixes it.
 
 | | Two hosts in one request | Direction per line | About 7 minutes |
 |---|---|---|---|
-| MiniMax `speech-2.8-turbo` (now) | no | one fixed emotion, speed and pitch a line | $0.33 |
+| MiniMax `speech-2.8-turbo` (now) | no | one fixed emotion, speed and pitch a line | $0.40 (measured) |
 | Google `gemini-3.8-flash-tts` | yes, two prebuilt voices | a `style` per turn | $0.10, then $0.19 from 2027-01-01 |
 | Google Gemini 4 (Neon, Carbon, Hydrogen, Argon) | cannot produce speech: text output only | | |
 
