@@ -86,12 +86,12 @@ export const APP_JS_SOURCE = `
   document.addEventListener('click', function (event) {
     if (!menu || !menu.open) return;
     if (!menu.contains(event.target)) { menu.open = false; return; }
-    if (event.target.closest && event.target.closest('.menu label')) {
+    if (event.target.closest('label')) {
       setTimeout(function () { menu.open = false; menu.querySelector('summary').focus(); }, 0);
     }
   });
   if (menu) menu.addEventListener('focusout', function (event) {
-    if (!menu.contains(event.relatedTarget)) menu.open = false;
+    if (!menu.contains(event.relatedTarget || menu)) menu.open = false;
   });
   document.addEventListener('keydown', function (event) {
     if (event.key === 'Escape' && menu && menu.open) {

@@ -334,4 +334,18 @@ describe('daily feed: load previous day', () => {
     ]);
     expect(day?.classList.contains('past')).toBe(false);
   });
+
+  test('pressing a theme label with a mouse does not close the menu before the click lands (PR #73)', () => {
+    const { document, window } = boot();
+    const menu = document.querySelector('.menu') as unknown as { open: boolean; dispatchEvent(e: unknown): boolean };
+    const leave = (relatedTarget: unknown) =>
+      menu.dispatchEvent(Object.assign(new window.Event('focusout', { bubbles: true }), { relatedTarget }));
+    menu.open = true;
+    // A label takes no focus, so the press blurs the summary to nowhere.
+    leave(null);
+    expect(menu.open).toBe(true);
+    // Tabbing on to another control still closes it.
+    leave(document.querySelector('.brand'));
+    expect(menu.open).toBe(false);
+  });
 });
