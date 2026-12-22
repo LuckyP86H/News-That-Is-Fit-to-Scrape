@@ -10,11 +10,11 @@ import { audioOutOfBounds } from '../podcast/budget.ts';
 import { readCachedSegment, turnKey, writeCachedSegment } from '../podcast/cache.ts';
 import {
   BACKCHANNEL_GAIN,
+  backchannelAt,
   backchannelsOf,
   conversationGapMs,
   levelLine,
   overlay,
-  quietestNear,
   roomTone,
   seedOf,
 } from './conversation.ts';
@@ -248,9 +248,8 @@ export function lineByLineVoice(options: {
         let line = clips[i] as PcmAudio;
         spoken.forEach((reaction, j) => {
           if (reaction.at === undefined || reaction.index !== clip.index) return;
-          const samples = line.pcm.length / 2;
-          const at = quietestNear(line, Math.round(reaction.at * samples));
-          line = overlay(line, clips[j] as PcmAudio, at, BACKCHANNEL_GAIN);
+          const reactionClip = clips[j] as PcmAudio;
+          line = overlay(line, reactionClip, backchannelAt(line, reactionClip, reaction.at), BACKCHANNEL_GAIN);
         });
         if (previous) {
           parts.push(roomTone(gapBeforeMs(previous, clip.turn), SAMPLE_RATE, seedOf(clip.text)));

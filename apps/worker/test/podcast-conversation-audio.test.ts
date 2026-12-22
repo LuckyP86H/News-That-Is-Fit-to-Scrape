@@ -6,6 +6,7 @@
 import { describe, expect, test } from 'vitest';
 import {
   BACKCHANNEL_GAIN,
+  backchannelAt,
   backchannelsOf,
   conversationGapMs,
   levelLine,
@@ -118,6 +119,16 @@ describe('(2026-12-21) the listener’s backchannel is heard, in the listener’
     expect(at / RATE).toBeLessThan(0.6);
     const mixed = overlay(line, tone(150, 0.3), at, BACKCHANNEL_GAIN);
     expect(mixed.pcm.length).toBe(line.pcm.length);
+  });
+
+  test('a backchannel written at the very end is heard whole, not cut off at the line’s end', () => {
+    const line = tone(1000, 0.3);
+    const clip = tone(400, 0.3);
+    const at = backchannelAt(line, clip, 1);
+    expect(at + clip.pcm.length / 2).toBeLessThanOrEqual(line.pcm.length / 2);
+    // The whole clip lands inside the line: the mixed tail carries it at full length.
+    const mixed = overlay(line, clip, at, BACKCHANNEL_GAIN);
+    expect(rmsLevel({ pcm: mixed.pcm.subarray(at * 2), sampleRate: RATE })).toBeGreaterThan(rmsLevel(line));
   });
 
   test('end to end through the line-by-line voice: lines are bought, the backchannel in the other voice', async () => {

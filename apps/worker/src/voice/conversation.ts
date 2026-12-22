@@ -132,6 +132,19 @@ export function overlay(base: PcmAudio, clip: PcmAudio, at: number, gain: number
   return { pcm: out, sampleRate: base.sampleRate };
 }
 
+/**
+ * Where a backchannel clip starts in the speaker's line: the quietest moment
+ * near its written place, pulled back when that place is so near the end that
+ * the clip would run past it and be cut off mid-sound (`overlay` keeps the
+ * base's length). A reaction written at the very end ("... |mm|") is heard
+ * whole, over the line's last words, instead of losing most of itself.
+ */
+export function backchannelAt(line: PcmAudio, clip: PcmAudio, at: number): number {
+  const samples = line.pcm.length / 2;
+  const wanted = quietestNear(line, Math.round(at * samples));
+  return Math.max(0, Math.min(wanted, samples - clip.pcm.length / 2));
+}
+
 /** How loud a backchannel sits under the speaker: about 7 dB down. */
 export const BACKCHANNEL_GAIN = 0.45;
 
