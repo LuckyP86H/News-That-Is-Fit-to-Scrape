@@ -148,6 +148,7 @@ button{cursor:pointer;background:none;border:0;padding:0}
 summary{cursor:pointer;list-style:none}
 summary::-webkit-details-marker{display:none}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px;border-radius:8px}
+.lead summary:focus-visible,.feat summary:focus-visible{border-radius:var(--r-lg)}
 [hidden]{display:none!important}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 :root:not(.js) .js-only{display:none}
@@ -195,7 +196,7 @@ ${TOPIC_FILTERS}
 
 /* a day of the feed */
 .day{padding-top:8px}
-.dbar{top:calc(var(--mast-h) + env(safe-area-inset-top));z-index:15;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin:0 -16px;padding:4px 16px;box-shadow:0 1px 0 transparent}
+.dbar{top:calc(var(--mast-h) + env(safe-area-inset-top));z-index:15;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin:0 calc(var(--p) * -1);padding:4px var(--p);box-shadow:0 1px 0 transparent}
 .dd{display:inline;opacity:0;transform:translateY(4px);pointer-events:none;color:var(--ink)}
 /* past the day's heading (set by the script): the bar names the date and shows its edge */
 .day.past .dd{opacity:1;transform:none;pointer-events:auto}
@@ -319,11 +320,12 @@ details[open]>summary .wt{display:none}
 .s:has(.alt :checked) .tx{display:block}
 .s:has(.alt :checked) .tx.zh{font-size:.97em}
 .s:has(.alt :checked) .tx.zh .why{background:none;border-left:0;padding:0;font-weight:400}
-.s:has(.alt :checked) h4>span{display:block}
-.s:has(.alt :checked) h4>span+span{font-size:.82em;color:var(--muted)}
+details[open]:has(.alt :checked) h4>span{display:block}
+details[open]:has(.alt :checked) h4>span+span{font-size:.82em;color:var(--muted)}
 .note{font-size:.875rem;color:var(--warn)}
 .note::before{content:"No article text was available, so this rests on the headline alone."}
 .alt{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:999px;background:var(--sunk);font-size:.875rem;font-weight:650;cursor:pointer}
+.alt:hover{background:var(--wash)}
 .alt b{font-weight:650}
 .alt b::before{content:"中文对照"}
 .alt:has(:checked){background:var(--wash);box-shadow:inset 0 0 0 1px var(--accent)}
@@ -361,7 +363,7 @@ ${topicNames('en')}
 .load:not([data-state]) .idle,.load[data-state=idle] .idle,.load[data-state=busy] .busy,.load[data-state=fail] .fail{display:block}
 .tx2 small{font-size:.875rem;color:var(--muted)}
 .load[data-state=busy]{cursor:progress}
-.load[data-state=busy] .ar::before{width:22px;height:22px;border-radius:50%;border:3px solid currentColor;border-right-color:transparent;background:none;-webkit-mask:none;mask:none}
+.load[data-state=busy] .ar::before{width:22px;height:22px;border-radius:50%;border:3px solid currentColor;border-right-color:transparent;background:none;mask:none}
 .load[data-state=fail]{box-shadow:0 0 0 2px var(--warn)}
 .load[data-state=fail] .fail{color:var(--warn)}
 .all{display:inline-flex;align-items:center;min-height:44px;padding:0 12px;font-size:.9rem;font-weight:650}
@@ -406,7 +408,7 @@ footer .links a{display:inline-flex;align-items:center;min-height:44px;font-weig
 .mini{position:fixed;z-index:25;left:0;right:0;bottom:0;margin-inline:auto;max-width:44rem;padding:0 max(8px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(8px,env(safe-area-inset-left));background:var(--deck-solid);color:var(--deck-ink);border-radius:18px 18px 0 0;box-shadow:0 -8px 28px #0005,inset 0 1px 0 #ffffff1a}
 body:has(.pp[open]) .mini{opacity:0;pointer-events:none;transform:translateY(14px)}
 .mini .x{color:var(--deck-muted);font-size:1.35rem}
-.mini .x:hover{background:#ffffff1a;color:var(--deck-ink)}
+.mini .x:hover,.skipb:hover,.rate:hover,.pp .x:hover{background:#ffffff1a;color:var(--deck-ink)}
 .mini>progress{position:absolute;top:0;left:16px;width:calc(100% - 32px);height:3px}
 progress{appearance:none;border:0;background:#ffffff26}
 progress::-webkit-progress-bar{background:#ffffff26}
@@ -419,6 +421,7 @@ progress::-moz-progress-bar{background:var(--glow)}
 .now small{font-size:.75rem;color:var(--deck-muted)}
 .skipb,.rate{flex:none;min-width:44px;height:44px;border-radius:22px;font-size:.8rem;font-weight:700;font-variant-numeric:tabular-nums}
 .rate{border:1px solid #ffffff40}
+.mini .rate{display:none}
 .mini .play{width:46px;height:46px}
 .fail{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;margin-top:6px;border-radius:10px;background:#4a1f14;color:#ffe3da;font-size:.85rem}
 .fail button,.retry{flex:none;min-height:44px;padding:0 16px;border:1px solid;border-radius:22px;font-weight:700}
@@ -436,6 +439,7 @@ progress::-moz-progress-bar{background:var(--glow)}
 .ctl .play{width:60px;height:60px}
 .views{display:flex;border-bottom:1px solid var(--line)}
 .views button{flex:1;min-height:48px;font-weight:700;font-size:.9rem;color:var(--muted);border-bottom:3px solid transparent}
+.views button:hover{color:var(--ink)}
 .views button[aria-pressed=true]{color:var(--ink);border-bottom-color:var(--accent)}
 .scroll{position:relative;flex:1;overflow-y:auto;overscroll-behavior:contain;padding:10px 14px calc(24px + env(safe-area-inset-bottom))}
 .scroll button{display:flex;gap:12px;width:100%;min-height:48px;padding:10px 12px;border-left:3px solid transparent;border-radius:2px 10px 10px 2px;text-align:left;line-height:1.55}
@@ -454,8 +458,10 @@ ${PAPER}{
 
 /* both languages: English first, Chinese under it, nothing to open per story */
 ${BOTH}{
-& h4>span,& .tx{display:block}
+& h4>span,& .tx,& .eds b>span{display:block}
 & h4>.zh,& .dek>.zh{font-size:.82em;color:var(--muted)}
+& .dek>.zh{margin-top:4px}
+& .eds b>.zh{margin-top:2px;font-size:.86em;font-weight:500;color:var(--muted)}
 /* each language's sentence has its own safety cut: one shared cut would drop the Chinese */
 & .dek{-webkit-line-clamp:none}
 & .dek>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden}
@@ -477,8 +483,8 @@ ${ZH}{
 & .s:has(.alt :checked) .tx.zh .why{background:var(--wash);border-left:3px solid var(--accent);padding:12px 16px 13px;font-weight:500}
 & .s:has(.alt :checked) .tx.en{display:block;font-size:.97em}
 & .s:has(.alt :checked) .tx.en .why{background:none;border-left:0;padding:0;font-weight:400}
-& .s:has(.alt :checked) h4>.zh{font-size:1em;color:inherit}
-& .s:has(.alt :checked) h4>.en{font-size:.82em;color:var(--muted)}
+& details[open]:has(.alt :checked) h4>.zh{font-size:1em;color:inherit}
+& details[open]:has(.alt :checked) h4>.en{font-size:.82em;color:var(--muted)}
 & .s.read .k::after{content:"✓ 已读"}
 & .note::before{content:"没有取得正文，以下内容仅依据标题。"}
 & .alt b::before{content:"Show English"}
@@ -497,6 +503,7 @@ ${topicNames('zh').replace(/^/gm, '& ')}
   .w{--p:24px}
   .topics{margin-inline:-24px;padding-inline:24px}
   .top{grid-template-columns:1fr 1fr;gap:16px}
+  .top:has(.feat details[open]){align-items:start}
   .top .lead{grid-column:1/-1}
   .lead summary{padding:28px 30px 30px}
   .lead .b{padding:0 30px 30px}
@@ -515,15 +522,16 @@ ${topicNames('zh').replace(/^/gm, '& ')}
   .brief .row:nth-child(-n+2){border-top:0}
   .pp{margin-bottom:auto;border-radius:22px;height:min(86dvh,52rem)}
   .mini{bottom:12px;border-radius:18px;margin-bottom:env(safe-area-inset-bottom);padding-bottom:0}
+  .mini .rate{display:revert}
 }
 @media (min-width:64rem){
   .w{--p:32px}
   .topics{margin-inline:0;padding-inline:0}
+  .dbar{margin-inline:-1px;padding-inline:1px}
   .chips{flex-wrap:wrap;overflow:visible;-webkit-mask-image:none;mask-image:none}
   .day{padding-top:34px}
   .top{grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:18px}
   .top:has(.lead details[open]){grid-template-columns:1fr 1fr}
-  .top:has(.feat details[open]) .lead{align-self:start}
   .top .lead{grid-column:auto;grid-row:span 2}
   .lead summary{padding:24px 34px 30px;row-gap:14px}
   .feat summary{padding:24px 22px 22px}
@@ -533,19 +541,21 @@ ${topicNames('zh').replace(/^/gm, '& ')}
   .lead .dek{font-size:1.08rem}
   .top .lead:has(details[open]){grid-column:1/-1;grid-row:auto}
   .lead .wt{display:block;margin-top:8px}
-  /* top-aligned kicker and headline across both columns, with why-it-matters anchored calmly at the foot */
+  /* top-aligned across both columns so headline, summary and why-it-matters read as one cohesive unit */
   .top .lead>details:not([open]),.top .lead>details:not([open])>summary{height:100%}
-  .top .lead>details:not([open])>summary{grid-template-rows:auto auto 1fr auto;align-content:stretch}
-  .top .lead>details:not([open])>summary .dek{align-self:start}
+  .top .lead>details:not([open])>summary{align-content:start}
   .more .list{gap:16px}
 }
 @media (max-width:22.5rem){
   .brand span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   .tabs label{min-width:40px;padding:0 7px}
-  .eyebrow{min-width:0}
+  .dbar{gap:6px}
+  .eyebrow{min-width:0;gap:6px;letter-spacing:.04em}
   .dd{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .up{padding:0 9px;font-size:.75rem}
+  .lc{gap:0 10px;padding:10px}
+  .lc .play{width:44px;height:44px}
   .script{padding:0 10px}
-  .mini .rate{display:none}
 }
 @media (hover:hover) and (prefers-reduced-motion:no-preference){
   .lead,.feat,.more .row,.load{transition:box-shadow var(--t-fast) var(--ease)}
@@ -553,8 +563,9 @@ ${topicNames('zh').replace(/^/gm, '& ')}
   .eds a::after{transition:var(--t-fast) var(--ease);transition-property:transform,color}
 }
 @media (prefers-reduced-motion:no-preference){
-  .tabs label,.chips label,.sp,.up,.newer a,.from a,.ico,.script,.play,.mini .x,.dates a{transition:var(--t-fast) var(--ease);transition-property:background-color,color,box-shadow,transform}
-  .play:active,.up:active,.load:active{transform:scale(.97)}
+  .tabs label,.chips label,.sp,.up,.newer a,.from a,.ico,.script,.play,.skipb,.rate,.x,.views button,.alt,.dates a,.s h4,.eds a>span>b{transition:var(--t-fast) var(--ease);transition-property:background-color,color,box-shadow,transform}
+  .play:active,.up:active{transform:scale(.97)}
+  .load:active{transform:scale(.99)}
   .s h4::after{transition:var(--t-fast) var(--ease);transition-property:transform,border-color,opacity}
   .dbar{transition:box-shadow var(--t-med) var(--ease)}
   .dd,.mini{transition:var(--t-med) var(--ease);transition-property:opacity,transform}
@@ -566,6 +577,6 @@ ${topicNames('zh').replace(/^/gm, '& ')}
   .fresh{animation:in var(--t-slow) var(--ease) both}
   .load[data-state=busy] .ar::before{animation:spin .8s linear infinite}
 }
-@media print{.mast,.mini,.topics,.lc,.older,.newer{display:none}.lead,.feat,.list,.more .row{box-shadow:none;border:1px solid #ccc}}
+@media print{.mast,.mini,.topics,.lc,.older,.newer,.sp,.s h4::after,.alt{display:none}.lead,.feat,.list,.more .row{box-shadow:none;border:1px solid #ccc}}
 @supports not selector(:has(a)){.zh{display:revert}}
 `;

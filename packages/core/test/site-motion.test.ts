@@ -89,23 +89,34 @@ describe('visual and motion principles', () => {
     );
   });
 
-  test('desktop lead stays top-aligned, paper theme harmonizes its accent, and sibling cards expand in place', () => {
+  test('desktop lead stays top-aligned without middle gaps, paper theme harmonizes its accent, and sibling cards expand in place without stretching', () => {
     expect(SITE_CSS_SOURCE).not.toContain('align-content:end');
+    expect(SITE_CSS_SOURCE).not.toContain('grid-template-rows:auto auto 1fr auto');
+    expect(SITE_CSS_SOURCE).toContain('.top .lead>details:not([open])>summary{align-content:start}');
     expect(SITE_CSS_SOURCE).toContain('& .lead{--lead-c:var(--accent)}');
     expect(SITE_CSS_SOURCE).not.toContain('.top .s:has(details[open])');
     expect(SITE_CSS_SOURCE).not.toContain('.more .s:has(details[open])');
+    expect(SITE_CSS_SOURCE).toContain('.top:has(.feat details[open]){align-items:start}');
     expect(SITE_CSS_SOURCE).toContain('.top:has(.lead details[open]){grid-template-columns:1fr 1fr}');
     expect(SITE_CSS_SOURCE).toContain('.top .lead:has(details[open]){grid-column:1/-1;grid-row:auto}');
+    // Sticky day bar bleeds cleanly to --p on phone/tablet and sits flush with the card column on desktop.
+    expect(SITE_CSS_SOURCE).toContain('margin:0 calc(var(--p) * -1);padding:4px var(--p)');
+    expect(SITE_CSS_SOURCE).toContain('.dbar{margin-inline:-1px;padding-inline:1px}');
+    // Both-languages mode also renders bilingual headlines in /archive.html rows.
+    expect(SITE_CSS_SOURCE).toContain('& h4>span,& .tx,& .eds b>span{display:block}');
   });
 
-  test('opening the player dialog hides the mini-player, and sticky day bar watches the heading block', () => {
+  test('opening the player dialog hides the mini-player, sticky day bar watches the heading block, and language switches clear per-story alt toggles', () => {
     expect(SITE_CSS_SOURCE).toContain('body:has(.pp[open]) .mini{opacity:0;pointer-events:none;');
     expect(APP_JS_SOURCE).toContain("querySelectorAll('.day .dh')");
     expect(APP_JS_SOURCE).toContain("rootMargin: '-102px 0px 0px 0px'");
     expect(APP_JS_SOURCE).not.toContain("querySelectorAll('.day .dhead')");
+    expect(APP_JS_SOURCE).toContain("querySelectorAll('.alt input')");
+    expect(SITE_CSS_SOURCE).toContain('details[open]:has(.alt :checked) h4>span{display:block}');
+    expect(SITE_CSS_SOURCE).not.toContain('.s:has(.alt :checked) h4>span');
   });
 
-  test('pipeline figure and console align with shared tokens and reduced-motion discipline', () => {
+  test('pipeline figure and console align with shared tokens, Tailwind layers, and reduced-motion discipline', () => {
     const svg = readFileSync(join(ROOT, 'docs/overhaul-pipeline.svg'), 'utf8');
     for (const token of ['#f3f5f9', '#0a0f1d', '#a14600', '#ffb35c', 'prefers-color-scheme:dark']) {
       expect(svg).toContain(token);
@@ -113,5 +124,7 @@ describe('visual and motion principles', () => {
     const panel = readFileSync(join(ROOT, 'apps/console/app/components/edition-panel.tsx'), 'utf8');
     expect(panel).not.toContain('transition-all');
     expect(panel).toContain('motion-reduce:transition-none');
+    const consoleCss = readFileSync(join(ROOT, 'apps/console/app/globals.css'), 'utf8');
+    expect(consoleCss).toContain('@layer base');
   });
 });

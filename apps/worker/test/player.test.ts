@@ -82,10 +82,24 @@ function boot({ dialog = true, saved = {} as Record<string, string>, fetch = epi
     'matchMedia',
     String(SITE_ASSETS.player.body),
   );
+  Object.assign(window, {
+    MediaMetadata: class {
+      info: unknown;
+      constructor(info: unknown) {
+        this.info = info;
+      }
+    },
+  });
+  const mediaSession = {
+    playbackState: 'none',
+    metadata: null as unknown,
+    setActionHandler() {},
+    setPositionState() {},
+  };
   run(
     document,
     window,
-    {},
+    { mediaSession },
     {
       getItem: (k: string) => store.get(k) ?? null,
       setItem: (k: string, v: string) => void store.set(k, v),
@@ -102,7 +116,7 @@ function boot({ dialog = true, saved = {} as Record<string, string>, fetch = epi
   };
   const click = (selector: string) => emit($(selector), 'click');
   const mini = () => $('#mini') as HTMLElement & { hidden: boolean };
-  return { $, click, emit, audios, mini, panel, store, root: document.documentElement };
+  return { $, click, emit, audios, mini, panel, store, mediaSession, root: document.documentElement };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -201,19 +215,23 @@ describe('web player', () => {
     expect($('#panel [data-ui=list]').textContent).toContain(episodes.en.transcript[0]?.text);
   });
 
-  test('dismissing the mini player pauses playback, clears the dock and resets card buttons', () => {
-    const { click, audios, mini, root, $ } = boot();
+  test('dismissing the mini player pauses playback, clears the dock and resets card buttons and mediaSession', () => {
+    const { click, audios, mini, root, mediaSession, $ } = boot();
 
     click(EN_PLAY);
     expect(audios[0]?.paused).toBe(false);
     expect(mini().hidden).toBeFalsy();
     expect(root.classList.contains('listening')).toBe(true);
+    expect(mediaSession.playbackState).toBe('playing');
+    expect(mediaSession.metadata).not.toBeNull();
 
     click('#mini [data-act=dismiss]');
     expect(audios[0]?.paused).toBe(true);
     expect(mini().hidden).toBe(true);
     expect(root.classList.contains('listening')).toBe(false);
     expect($(EN_PLAY).getAttribute('aria-pressed')).toBe('false');
+    expect(mediaSession.playbackState).toBe('none');
+    expect(mediaSession.metadata).toBeNull();
   });
 
   test('the transcript panel opens with the lines from the episode file', async () => {

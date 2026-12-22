@@ -89,7 +89,7 @@ function boot(respond: Responder = page) {
   const status = () => $('#feed-status')?.textContent ?? '';
   /** The reader went to the opened page and came back: the browser restores this page as it was. */
   const restore = () => windowListeners.get('pageshow')?.({ persisted: true });
-  return { $, tap, days, status, requests, focused, shown, opened, restore };
+  return { $, tap, days, status, requests, focused, shown, opened, restore, document, window };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -271,5 +271,19 @@ describe('daily feed: load previous day', () => {
     tap();
     await settle();
     expect(days()).toEqual(['2026-11-27']);
+  });
+
+  test('switching the global language tab clears checked per-story alternate-language toggles', () => {
+    const { document, window } = boot();
+    const alt = document.querySelector('.alt input') as unknown as { checked: boolean };
+    const zh = document.getElementById('l-zh') as unknown as {
+      checked: boolean;
+      dispatchEvent(e: unknown): boolean;
+    };
+    alt.checked = true;
+    zh.checked = true;
+    zh.dispatchEvent(new window.Event('change', { bubbles: true }));
+    expect(document.documentElement.getAttribute('data-lang')).toBe('zh');
+    expect(alt.checked).toBe(false);
   });
 });

@@ -443,6 +443,7 @@ export const PLAYER_JS_SOURCE = `
     if (act === 'open') { activate(episode); open(); }
     if (act === 'close') panel.close();
     if (act === 'dismiss') {
+      if (panel.open) panel.close();
       episode.audio.pause();
       remember(episode);
       current = null;
@@ -452,6 +453,10 @@ export const PLAYER_JS_SOURCE = `
         button.classList.remove('on');
         button.setAttribute('aria-pressed', 'false');
       });
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.playbackState = 'none';
+        navigator.mediaSession.metadata = null;
+      }
       return;
     }
     if (act === 'back') seek(position(episode) - SKIP);

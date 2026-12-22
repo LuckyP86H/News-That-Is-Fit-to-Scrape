@@ -376,7 +376,7 @@ describe('assets and static files', () => {
 // its loader) took the first visit to about 109 KB / 28.9 KB, and the 2026-12-21
 // visual and motion craft iteration (whole-sentence teasers, motion tokens,
 // disclosure cues, dismissible player, two-zone lead expansion) brings the first
-// visit to about 107.7 KB / 29.9 KB gzipped — all in the cached, immutable
+// visit to about 108.4 KB / 30.1 KB gzipped — all in the cached, immutable
 // stylesheet and scripts downloaded once. What every further day costs is the
 // page alone, staying well under 52 KB / 13.5 KB gzipped. Ceilings sit just
 // above what was measured, to keep both from growing. Splitting the languages

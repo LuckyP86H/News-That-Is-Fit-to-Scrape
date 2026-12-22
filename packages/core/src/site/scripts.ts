@@ -67,6 +67,7 @@ export const APP_JS_SOURCE = `
       var lang = input.id.slice(2);
       root.setAttribute('data-lang', lang);
       store('lang', lang);
+      [].forEach.call(document.querySelectorAll('.alt input'), function (box) { box.checked = false; });
     }
     if (input.name === 'theme') {
       var theme = input.id.slice(3);

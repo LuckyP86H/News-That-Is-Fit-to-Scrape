@@ -46,7 +46,7 @@ narrow column on a laptop, a heavy strip of days, and badges everywhere.
 - Missed weekdays between editions are one quiet line. The full list of
   editions moved to `/archive.html` (months, newest first).
 
-**Weight.** First visit 107.7 KB / 29.9 KB gzipped (was 90 KB / 26.3 KB before the
+**Weight.** First visit 108.4 KB / 30.1 KB gzipped (was 90 KB / 26.3 KB before the
 redesign, 106.2 KB / 29.3 KB before the motion and layout polish pass); the growth
 is the cached stylesheet and scripts. Each further day costs its page alone,
 45.6 KB / 12.6 KB gzipped (was 49.5 KB / 14.0 KB). Ceilings in `site.test.ts` sit
