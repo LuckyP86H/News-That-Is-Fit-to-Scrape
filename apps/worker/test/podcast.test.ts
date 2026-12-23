@@ -45,6 +45,10 @@ const hasFfmpeg = (() => {
     return false;
   }
 })();
+// Without ffmpeg the audio tests skip on a developer's machine. In CI they run
+// and fail, so a missing ffmpeg cannot pass for green (row 24 of
+// docs/recurring-errors.md).
+const skipAudioTests = !hasFfmpeg && !process.env.CI;
 
 describe('episode workflows', () => {
   let env: TestWorkflowEnvironment;
@@ -319,7 +323,7 @@ function seedScript(deps: ReturnType<typeof testDeps>): { scriptVersion: string;
   return { scriptVersion, script };
 }
 
-describe.skipIf(!hasFfmpeg)('synthesis and export (fake voice)', () => {
+describe.skipIf(skipAudioTests)('synthesis and export (fake voice)', () => {
   /** The fake voice, counting requests and failing the numbered ones. */
   function countingVoice(failOn: number[] = [], model?: string) {
     const base = fakeVoice(model ? { model } : {});
@@ -493,7 +497,7 @@ function fakeMinimaxVoice(seconds: (text: string, call: number) => number) {
   return { voice, texts };
 }
 
-describe.skipIf(!hasFfmpeg)('line-by-line synthesis and its ledger (fake MiniMax)', () => {
+describe.skipIf(skipAudioTests)('line-by-line synthesis and its ledger (fake MiniMax)', () => {
   const synthesize = async (voice: DialogueVoice, lines = SEG2_LINES) => {
     const deps = testDeps({ voiceFor: () => voice });
     const { scriptVersion } = seedSegment(deps, lines);

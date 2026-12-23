@@ -257,7 +257,7 @@ The console's reader page (`/editions/[date]`) was built as an operator's view: 
 5. **ffmpeg, under launchd.**
    - **Install it.** ffmpeg is **not** installed on this Mac *(verified)*; install it with Homebrew in this step.
    - **Point to it absolutely.** The worker's LaunchAgent sets no `PATH` *(verified: `ops/launchd/com.newsroom.worker.plist`)*, so launchd's default path won't find `/opt/homebrew/bin/ffmpeg`. Set its absolute path as `NEWSROOM_FFMPEG` in the secrets file. A missing binary fails as `FfmpegNotFound`.
-   - **CI.** CI uses the `fake` provider and skips ffmpeg-dependent tests when ffmpeg is absent.
+   - **CI.** CI uses the `fake` provider and installs ffmpeg; the audio tests fail there without it, and skip only on a developer's machine.
 6. **A budget guard in code.**
    - Add a `tts_calls` table, like `llm_calls`: date, provider, voice, language, characters, milliseconds, ok.
    - Before every request to a paid provider, `synthesizeEpisode` sums this month's characters and refuses above the Decision 5 cap with `TtsBudgetExceeded` (non-retryable). The default cap is 900,000 characters, 90% of Chirp 3: HD's free allowance.
