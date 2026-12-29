@@ -132,7 +132,7 @@ export const SITE_CSS_SOURCE = `:root{
 :root:where(:not([data-theme]):has(#th-paper:checked)){color-scheme:light;--bg:var(--p0);--surface:var(--p1);--raised:var(--p2);--sunk:var(--p3);--ink:var(--p4);--text:var(--p5);--muted:var(--p6);--line:var(--p7);--line-strong:var(--p8);--accent:var(--p9);--on-accent:var(--p2);--wash:var(--pb);--warn:var(--pc);--deck:var(--pe);--deck-solid:var(--pf);--deck-ink:var(--pg);--deck-muted:var(--ph)}
 ${TOPIC_STYLES}
 @media (prefers-contrast:more){
-  :root{--muted:var(--ink);--text:var(--ink);--line:var(--ink);--line-strong:var(--ink);--deck-muted:var(--deck-ink)}
+  :root,:root[data-theme=paper]{--muted:var(--ink);--text:var(--ink);--line:var(--ink);--line-strong:var(--ink);--deck-muted:var(--deck-ink)}
 }
 *,::before,::after{box-sizing:border-box}
 html,body{overflow-x:clip}
