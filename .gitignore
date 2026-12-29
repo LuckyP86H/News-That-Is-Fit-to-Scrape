@@ -9,6 +9,10 @@ dist/
 *.db
 *.db-*
 
+# Design skill runtime artifacts (screenshots, logs, scratch builds)
+.taste-skill/
+.hallmark/
+
 # Secrets (Temporal Cloud API keys live in Temporal's own profile file, never here)
 .env*
 
