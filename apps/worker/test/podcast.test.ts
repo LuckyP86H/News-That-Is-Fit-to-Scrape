@@ -50,8 +50,9 @@ const hasFfmpeg = (() => {
 })();
 // Without ffmpeg the audio tests skip on a developer's machine. In CI they run
 // and fail, so a missing ffmpeg cannot pass for green (row 24 of
-// docs/recurring-errors.md).
-const skipAudioTests = !hasFfmpeg && !process.env.CI;
+// docs/recurring-errors.md). CI=false means not in CI.
+const inCi = Boolean(process.env.CI) && process.env.CI !== 'false';
+const skipAudioTests = !hasFfmpeg && !inCi;
 
 describe('episode workflows', () => {
   let env: TestWorkflowEnvironment;
