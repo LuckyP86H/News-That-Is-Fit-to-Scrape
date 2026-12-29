@@ -3,8 +3,8 @@
 // Step 10: the Deep dive button on one story of the edition page. Starting a
 // dive starts `deepDiveWorkflow` for the story (a server action); while it
 // runs, this component polls its progress query (stage, tools invoked,
-// steps) every 2 seconds, and shows the finished briefing — from the
-// workflow result, with the stored file as the reload path.
+// steps) every 2 seconds, and shows the finished briefing from the workflow
+// result, with the stored file as the reload path.
 import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import { getDeepDiveAction, readDeepDiveAction, startDeepDiveAction } from '@/app/actions';
 import type { DeepDiveState } from '@/lib/temporal';
@@ -68,34 +68,53 @@ export default function DeepDive({ storyId, stored }: { storyId: number; stored:
   const progress = state.kind === 'running' || state.kind === 'done' ? state.progress : undefined;
 
   return (
-    <div className="mt-4 rounded-lg bg-zinc-50 px-4 py-3 dark:bg-zinc-800/60">
-      <div className="flex flex-wrap items-center gap-3">
+    <div className="mt-5 rounded-part border-t border-rule bg-paper-2 px-4 py-3.5">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <button
           type="button"
           disabled={busy || state.kind === 'running'}
           onClick={() => startTransition(() => void start())}
-          className="rounded-full bg-zinc-900 px-4 py-1.5 text-sm font-medium text-white transition-colors duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-zinc-800 disabled:opacity-50 motion-reduce:transition-none dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+          className="inline-flex min-h-10 cursor-pointer items-center justify-center whitespace-nowrap rounded-pill bg-accent px-4 py-2 text-sm font-medium text-accent-ink transition-colors duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-accent/90 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-55 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none"
         >
           {busy ? 'Starting…' : state.kind === 'running' ? 'Deep dive running…' : 'Deep dive'}
         </button>
         {progress && (
-          <span className="text-sm tabular-nums text-zinc-600 dark:text-zinc-400">
-            Stage: <span data-testid="deep-dive-stage">{progress.stage}</span>
-            {progress.toolCalls.length > 0 && <> · Tools: {progress.toolCalls.join(', ')}</>}
-            {progress.steps > 0 && <> · Steps: {progress.steps}</>}
-          </span>
+          <dl className="flex flex-wrap items-baseline gap-x-5 gap-y-1 text-xs tabular-nums text-muted">
+            <div className="flex items-baseline gap-1.5">
+              <dt className="font-medium text-muted">Stage</dt>
+              <dd className="text-ink-2">
+                <span data-testid="deep-dive-stage">{progress.stage}</span>
+              </dd>
+            </div>
+            {progress.toolCalls.length > 0 && (
+              <div className="flex items-baseline gap-1.5">
+                <dt className="font-medium text-muted">Tools</dt>
+                <dd className="text-ink-2">{progress.toolCalls.join(', ')}</dd>
+              </div>
+            )}
+            {progress.steps > 0 && (
+              <div className="flex items-baseline gap-1.5">
+                <dt className="font-medium text-muted">Steps</dt>
+                <dd className="font-mono font-normal text-ink-2">{progress.steps}</dd>
+              </div>
+            )}
+          </dl>
         )}
-        {state.kind === 'unreachable' && <span className="text-sm text-red-700 dark:text-red-400">{state.error}</span>}
+        {state.kind === 'unreachable' && (
+          <p role="alert" className="rounded-part bg-status-err-bg px-3 py-1.5 text-sm text-status-err">
+            {state.error}
+          </p>
+        )}
       </div>
       {message && (
-        <p role="status" className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
+        <p role="status" className="mt-2.5 text-sm leading-relaxed text-ink-2">
           {message}
         </p>
       )}
       {briefing && (
-        <div className="mt-3 text-sm leading-6 text-zinc-700 dark:text-zinc-300">
-          <p className="font-semibold">Deep dive briefing</p>
-          <p className="mt-1 whitespace-pre-wrap">{briefing}</p>
+        <div className="mt-3.5 border-t border-rule pt-3 text-sm leading-relaxed text-ink-2">
+          <p className="font-semibold text-ink">Deep dive briefing</p>
+          <p className="mt-1.5 whitespace-pre-wrap text-pretty">{briefing}</p>
         </div>
       )}
     </div>
