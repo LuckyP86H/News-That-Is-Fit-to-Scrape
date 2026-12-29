@@ -34,7 +34,7 @@ function deckOf(block: string) {
     surfaces: [token('solid'), ...[...gradient.matchAll(/#\w{6}/g)].map((m) => m[0])],
   };
 }
-const topics = [...SITE_CSS_SOURCE.matchAll(/\[data-c=\w+\]\{--cat:light-dark\((#\w+),(#\w+)\)\}/g)];
+const topics = [...SITE_CSS_SOURCE.matchAll(/--cat-\w+:light-dark\((#\w+),(#\w+)\)/g)];
 
 describe.each([
   ['light', light, 1, deckOf(SITE_CSS_SOURCE)],

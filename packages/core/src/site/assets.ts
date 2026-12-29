@@ -14,11 +14,17 @@ export interface SiteFile {
 }
 
 /**
- * Drops comments and layout whitespace. Spaces inside selectors and values
- * stay, and quoted strings (the labels written by the stylesheet) are untouched.
+ * Drops regular comments and layout whitespace while preserving /*! ... *\/ banner
+ * comments (such as the Hallmark stamp) at the top of the emitted stylesheet.
+ * Spaces inside selectors and values stay, and quoted strings are untouched.
  */
 export function minifyCss(css: string): string {
-  return css
+  const banners: string[] = [];
+  const body = css
+    .replace(/\/\*![\s\S]*?\*\//g, (comment) => {
+      banners.push(`/*${comment.slice(3)}`);
+      return '';
+    })
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .split(/("[^"\n]*")/)
     .map((part, i) =>
@@ -32,6 +38,7 @@ export function minifyCss(css: string): string {
     )
     .join('')
     .trim();
+  return banners.length === 0 ? body : `${banners.join('\n')}\n${body}`;
 }
 
 /** Drops indentation, blank lines and whole-line comments; line breaks stay, so the meaning cannot change. */

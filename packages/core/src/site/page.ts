@@ -82,13 +82,13 @@ function masthead(): string {
     `<a class="skip" href="#main">${bi('Skip to the news', '跳到新闻正文')}</a>`,
     '<header class="mast"><div class="w">',
     `<a class="brand" href="/">${LOGO}<span>${BRAND}</span></a>`,
-    `<a class="ico arch" href="${ARCHIVE_PATH}" title="All editions · 全部期刊"><span class="sr">${bi('All editions', '全部期刊')}</span></a>`,
-    '<fieldset class="tabs"><legend class="sr">Language · 语言</legend>',
+    `<a class="ico arch" href="${ARCHIVE_PATH}" title="All editions / 全部期刊"><span class="sr">${bi('All editions', '全部期刊')}</span></a>`,
+    '<fieldset class="tabs"><legend class="sr">Language / 语言</legend>',
     radio('lang', 'l-en', 'EN', true, ' title="English"'),
     radio('lang', 'l-zh', '中文', false, ' lang="zh-Hans"'),
-    radio('lang', 'l-both', '对照', false, ' lang="zh-Hans" title="Both languages · 中英对照"'),
+    radio('lang', 'l-both', '对照', false, ' lang="zh-Hans" title="Both languages / 中英对照"'),
     '</fieldset>',
-    '<details class="menu"><summary class="ico" aria-label="Theme · 主题"></summary><fieldset><legend class="sr">Theme · 主题</legend>',
+    '<details class="menu"><summary class="ico" aria-label="Theme / 主题"></summary><fieldset><legend class="sr">Theme / 主题</legend>',
     radio('theme', 'th-auto', bi('Auto', '自动'), true),
     radio('theme', 'th-light', bi('Light', '浅色'), false),
     radio('theme', 'th-paper', bi('Reading', '阅读'), false),
@@ -118,9 +118,10 @@ function htmlDocument(input: { title: string; body: string[]; player: boolean })
     '<head>',
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
+    '<meta name="description" content="Daily bilingual AI news digest.">',
     '<meta name="color-scheme" content="light dark">',
-    '<meta name="theme-color" content="#f3f5f9" media="(prefers-color-scheme: light)">',
-    '<meta name="theme-color" content="#0a0f1d" media="(prefers-color-scheme: dark)">',
+    '<meta name="theme-color" content="#f8f5ef" media="(prefers-color-scheme: light)">',
+    '<meta name="theme-color" content="#0b101d" media="(prefers-color-scheme: dark)">',
     `<meta name="apple-mobile-web-app-title" content="${BRAND}">`,
     `<title>${escapeHtml(input.title)}</title>`,
     script(SITE_ASSETS.boot.key, false),
@@ -148,7 +149,7 @@ function htmlDocument(input: { title: string; body: string[]; player: boolean })
  */
 function topicBar(): string {
   return [
-    '<div class="topics"><fieldset class="chips"><legend class="sr">Topic · 主题分类</legend>',
+    '<div class="topics"><fieldset class="chips"><legend class="sr">Topic / 主题分类</legend>',
     radio('cat', 'c-all', bi('All', '全部'), true),
     ...STORY_CATEGORIES.map((c) =>
       radio('cat', `c-${c}`, bi(CATEGORY_LABELS[c].en, CATEGORY_LABELS[c].zh), false, ` data-c="${c}"`),
@@ -213,7 +214,7 @@ function daySection(input: PublishedEditionInput): string {
     `<section class="day" id="d-${date_}" data-date="${date_}"${input.previousDate ? ` data-prev="${escapeHtml(input.previousDate)}"` : ''} aria-labelledby="h-${date_}">`,
     // The day's bar sticks under the masthead while the reader is in this day:
     // which day it is, and the way back up to the newer one.
-    `<div class="dbar"><p class="eyebrow">${latest}${bi(d.weekdayEn, d.weekdayZh)}<span class="dd" aria-hidden="true">${bi(d.monthDayEn, d.monthDayZh)}</span></p>${upLink(input.nextDate)}</div>`,
+    `<div class="dbar"><p class="folio">${latest}${bi(d.weekdayEn, d.weekdayZh)}<span class="dd" aria-hidden="true">${bi(d.monthDayEn, d.monthDayZh)}</span></p>${upLink(input.nextDate)}</div>`,
     `<div class="dhead${listening ? ' has-pod' : ''}"><header class="dh">`,
     // The weekday and year are on screen around the heading; a screen reader's
     // list of headings gets them in the heading itself.
@@ -269,15 +270,15 @@ function daySection(input: PublishedEditionInput): string {
  */
 function olderDays(previousDate: string | undefined, previousStoryCount: number | undefined): string {
   if (!previousDate) {
-    return `<nav class="older end" aria-label="Earlier days · 更早的新闻"><p>${bi("That's the first edition.", '这是第一期。')}</p><a class="all" href="${ARCHIVE_PATH}">${bi('All editions', '全部期刊')}</a></nav>`;
+    return `<nav class="older end" aria-label="Earlier days / 更早的新闻"><p>${bi("That's the first edition.", '这是第一期。')}</p><a class="all" href="${ARCHIVE_PATH}">${bi('All editions', '全部期刊')}</a></nav>`;
   }
   const d = dateLabels(previousDate);
   const count =
     previousStoryCount === undefined
       ? ['', '']
-      : [` · ${previousStoryCount} ${previousStoryCount === 1 ? 'story' : 'stories'}`, ` · ${previousStoryCount} 条`];
+      : [`, ${previousStoryCount} ${previousStoryCount === 1 ? 'story' : 'stories'}`, `，${previousStoryCount} 条`];
   return [
-    '<nav class="older" aria-label="Earlier days · 更早的新闻">',
+    '<nav class="older" aria-label="Earlier days / 更早的新闻">',
     `<a class="load" href="${editionPath(previousDate)}" data-next="${escapeHtml(previousDate)}">`,
     '<span class="ar" aria-hidden="true"></span>',
     '<span class="tx2">',
@@ -295,7 +296,7 @@ function olderDays(previousDate: string | undefined, previousStoryCount: number 
 function newerDays(nextDate: string | undefined): string {
   if (!nextDate) return '';
   const d = dateLabels(nextDate);
-  return `<nav class="newer" aria-label="Newer days · 更新的新闻"><a href="${editionPath(nextDate)}" rel="next">${bi(`Newer: ${d.shortEn}`, `较新：${d.shortZh}`)}</a><a href="/">${bi('Latest', '最新')}</a></nav>`;
+  return `<nav class="newer" aria-label="Newer days / 更新的新闻"><a href="${editionPath(nextDate)}" rel="next">${bi(`Newer: ${d.shortEn}`, `较新：${d.shortZh}`)}</a><a href="/">${bi('Latest', '最新')}</a></nav>`;
 }
 
 /** A feed page that opens on one day. */
@@ -307,7 +308,7 @@ function feedPage(input: PublishedEditionInput, title: string): string {
     player: true,
     body: [
       '<main id="main" class="w feed">',
-      `<h1 class="sr">${BRAND} · ${bi('AI news, newest first', 'AI 新闻，最新在前')}</h1>`,
+      `<h1 class="sr">${BRAND}: ${bi('AI news, newest first', 'AI 新闻，最新在前')}</h1>`,
       newerDays(input.nextDate),
       // Only when the opening day has two topics to choose between: on a day
       // without topics (older editions) every chip would empty the page.
@@ -325,7 +326,7 @@ function feedPage(input: PublishedEditionInput, title: string): string {
 /** One edition's page: the feed, opening on that day. */
 export function renderEditionPage(input: PublishedEditionInput): string {
   const labels = dateLabels(input.date);
-  return feedPage(input, `${BRAND} — ${labels.shortEn}${labels.year ? `, ${labels.year}` : ''}`);
+  return feedPage(input, `${BRAND}: ${labels.shortEn}${labels.year ? `, ${labels.year}` : ''}`);
 }
 
 /** Archive dates, newest first; a date listed twice collapses to its first entry. */
@@ -346,7 +347,7 @@ function archiveRow(entry: PublishedIndexEntry): string {
   const missing =
     entry.missingSources.length === 0
       ? ''
-      : bi(` · Unavailable: ${sourceNames(entry.missingSources)}`, ` · 缺少：${sourceNames(entry.missingSources)}`);
+      : `<span class="miss">${bi(`Unavailable: ${sourceNames(entry.missingSources)}`, `缺少：${sourceNames(entry.missingSources)}`)}</span>`;
   const day = /-(\d{2})$/.exec(entry.date)?.[1] ?? '';
   return `<li><a href="${editionPath(entry.date)}"><time datetime="${escapeHtml(entry.date)}"><b>${escapeHtml(String(Number(day) || day))}</b><small>${bi(d.weekdayEn.slice(0, 3), d.weekdayZh.replace('星期', '周'))}</small></time><span>${headline}<small>${storyCount(entry.storyCount)}${missing}</small></span></a></li>`;
 }
@@ -386,7 +387,7 @@ function archiveBody(editions: PublishedIndexEntry[]): string[] {
 export function renderArchivePage(entries: PublishedIndexEntry[]): string {
   const editions = indexEntriesDescending(entries);
   return htmlDocument({
-    title: `${BRAND} — All editions`,
+    title: `${BRAND}: All editions`,
     player: false,
     body: [
       '<main id="main" class="w archive">',

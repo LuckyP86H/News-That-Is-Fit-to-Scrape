@@ -28,7 +28,7 @@ export const BOOT_JS_SOURCE = `
   root.className = 'js';
   if (theme !== 'auto') {
     var metas = document.querySelectorAll('meta[name=theme-color]');
-    for (var i = 0; i < metas.length; i++) metas[i].content = theme === 'dark' ? '#0a0f1d' : theme === 'paper' ? '#f1e8d5' : '#f3f5f9';
+    for (var i = 0; i < metas.length; i++) metas[i].content = theme === 'dark' ? '#0b101d' : theme === 'paper' ? '#f1e8d6' : '#f8f5ef';
   }
 })();
 `;
@@ -77,7 +77,7 @@ export const APP_JS_SOURCE = `
       var metas = document.querySelectorAll('meta[name=theme-color]');
       for (var i = 0; i < metas.length; i++) {
         var shown = theme !== 'auto' ? theme : /dark/.test(metas[i].media) ? 'dark' : 'light';
-        metas[i].content = shown === 'dark' ? '#0a0f1d' : shown === 'paper' ? '#f1e8d5' : '#f3f5f9';
+        metas[i].content = shown === 'dark' ? '#0b101d' : shown === 'paper' ? '#f1e8d6' : '#f8f5ef';
       }
     }
   });

@@ -116,7 +116,7 @@ describe('edition page', () => {
     // A real link: without the script it opens that day's page.
     expect(html).toContain('<a class="load" href="/editions/2026-11-26/" data-next="2026-11-26">');
     expect(html).toContain('Load previous day');
-    expect(html).toContain('Thursday, November 26 · 16 stories');
+    expect(html).toContain('Thursday, November 26, 16 stories');
     for (const state of ['st idle', 'st busy', 'st fail']) expect(html).toContain(`class="${state}"`);
     // Outside the control, which is swapped after each load, so it is announced from one place.
     expect(html).toContain('<p class="sr" id="feed-status" role="status" aria-live="polite"></p>');
@@ -138,7 +138,7 @@ describe('edition page', () => {
     expect(html).toContain('Unavailable this day: 量子位');
     expect(html).toContain('<span class="sr">Friday, </span>November 27');
     expect(html).toContain(
-      '<p class="eyebrow"><span class="en">Friday</span><span class="zh" lang="zh-Hans">星期五</span>',
+      '<p class="folio"><span class="en">Friday</span><span class="zh" lang="zh-Hans">星期五</span>',
     );
   });
 

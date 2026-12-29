@@ -64,7 +64,7 @@ describe('edition page for a reader', () => {
     expect(page).not.toContain('aria-current="page"');
     expect(page).toContain('href="/editions/2026-11-30/" rel="next"');
     expect(page).toContain('<a class="load" href="/editions/2026-11-26/" data-next="2026-11-26">');
-    expect(page).toContain('Thursday, November 26 · 4 stories');
+    expect(page).toContain('Thursday, November 26, 4 stories');
   });
 
   test('the both-languages choice shows the Chinese teaser too, not only the body', () => {
@@ -85,7 +85,7 @@ describe('edition page for a reader', () => {
       previousStoryCount: 1,
     });
     expect(front).toContain('data-next="2026-11-26"');
-    expect(front).toContain('Thursday, November 26 · 1 story');
+    expect(front).toContain('Thursday, November 26, 1 story');
     expect(front).not.toContain('class="listen"');
   });
 });
