@@ -41,7 +41,10 @@ const hasFfmpeg = (() => {
   try {
     execFileSync(resolveFfmpeg(process.env), ['-version'], { stdio: 'ignore' });
     return true;
-  } catch {
+  } catch (error) {
+    // An explicit NEWSROOM_FFMPEG that cannot run is a misconfiguration, not
+    // a missing tool (see resolveFfmpeg): fail loudly instead of skipping.
+    if (process.env.NEWSROOM_FFMPEG) throw error;
     return false;
   }
 })();
