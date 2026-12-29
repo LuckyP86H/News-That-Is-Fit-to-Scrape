@@ -159,7 +159,7 @@ describe('retryText', () => {
   });
 });
 
-describe('storyDropCause (2026-12-29 story-520: a dropped story was listed only as "failed")', () => {
+describe('storyDropCause (2026-12-29 story-520: a dropped story reason said nothing about why)', () => {
   // The shapes a story child's rejection has on the parent side: a child
   // failure around an activity failure around the provider's error.
   const chain = (inner: Record<string, unknown>) => ({

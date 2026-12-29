@@ -176,7 +176,7 @@ const UNINFORMATIVE_FAILURE_TYPES = new Set(['Error', 'ApplicationFailure', 'Sum
  * names its story itself ("story 520: summary failed…"); that prefix is
  * dropped, since the list already says which story. Duck-typed and guarded
  * like storyFailureCause, since it runs inside the workflow: any internal
- * throw gives undefined. 2026-12-29: story-520 was listed as just "failed"
+ * throw gives undefined. 2026-12-29: story-520 was listed as "summary check failed"
  * by the console, `edition:report` and `pnpm status`; the reason was only in
  * the child's Temporal history.
  */

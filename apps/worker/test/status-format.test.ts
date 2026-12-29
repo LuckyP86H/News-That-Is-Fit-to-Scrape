@@ -69,7 +69,7 @@ describe('pnpm status', () => {
     expect(dropsText([])).toBe('');
   });
 
-  test('(2026-12-29 story-520) the failed group says why; the summary-check group already does', () => {
+  test('(2026-12-29 story-520) each reason group says its most common cause', () => {
     expect(
       dropsText([
         { reason: 'summary-check-failed', storyIds: [1, 2], causes: [{ cause: 'summary failed…', storyIds: [1, 2] }] },
@@ -83,7 +83,7 @@ describe('pnpm status', () => {
         },
       ]),
     ).toBe(
-      'dropped 4: 2 summary check failed, 2 failed (story 520: summarizeStory: AI_APICallError: Synthetic provider error; 1 other cause)',
+      'dropped 4: 2 summary check failed (stories 1, 2: summary failed…), 2 failed (story 520: summarizeStory: AI_APICallError: Synthetic provider error; 1 other cause)',
     );
     expect(
       dropsText([{ reason: 'failed', storyIds: [4, 5], causes: [{ cause: `x${'y'.repeat(300)}`, storyIds: [4, 5] }] }]),
