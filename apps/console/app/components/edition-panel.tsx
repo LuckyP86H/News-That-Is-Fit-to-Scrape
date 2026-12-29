@@ -71,6 +71,7 @@ export default function EditionPanel({
   const [state, setState] = useState<ProgressState>(initial);
   const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const busyRef = useRef<string | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -139,6 +140,8 @@ export default function EditionPanel({
   }, [refresh, checkRollover]);
 
   const act = async (name: string, action: (d: string) => Promise<ActionOutcome>) => {
+    if (busyRef.current !== null) return;
+    busyRef.current = name;
     setBusy(name);
     try {
       const result = await action(date);
@@ -147,6 +150,7 @@ export default function EditionPanel({
     } catch (err) {
       setOutcome({ ok: false, message: err instanceof Error ? err.message : String(err) });
     } finally {
+      busyRef.current = null;
       setBusy(null);
     }
   };
@@ -158,7 +162,7 @@ export default function EditionPanel({
   const stage = stageLabel(state);
   const isRunning = state.kind === 'running';
   const isFinished = state.kind === 'finished';
-  const displayPct = isFinished && state.result.stage === 'published' ? 100 : pct;
+  const displayPct = Math.min(100, Math.max(0, isFinished && state.result.stage === 'published' ? 100 : pct));
   // Approve/Reject are only accepted in awaiting-approval; anywhere else the
   // workflow's validator refuses them, so the buttons stay disabled until
   // then instead of offering a click that is guaranteed to fail (PR #16 nit).
@@ -183,6 +187,12 @@ export default function EditionPanel({
     hasDecision ||
     hasExportStatus ||
     isScheduled;
+  const hasBodyAboveEvidence =
+    state.kind === 'unreachable' ||
+    state.kind === 'failed' ||
+    state.kind === 'no-worker' ||
+    Boolean(progress) ||
+    state.kind === 'not-running';
 
   return (
     <section className="rounded-card border border-rule bg-gradient-to-b from-panel-hi to-paper-2 p-6 shadow-panel">
@@ -200,7 +210,7 @@ export default function EditionPanel({
         </div>
         <Link
           href={`/editions/${date}`}
-          className="-ml-2.5 inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-part px-2.5 py-1.5 text-sm font-medium text-accent transition-colors duration-[140ms] ease-[var(--ease)] hover:bg-accent-soft active:translate-y-px motion-reduce:transition-none sm:ml-0 sm:-mr-2.5"
+          className="-ml-2.5 inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-part px-2.5 py-1.5 text-sm font-medium text-accent transition-colors duration-[140ms] ease-[var(--ease)] hover:bg-accent-soft motion-safe:active:translate-y-px motion-reduce:transition-none sm:ml-0 sm:-mr-2.5"
         >
           <span>Open edition</span>
           <svg
@@ -219,19 +229,29 @@ export default function EditionPanel({
       </div>
 
       {state.kind === 'unreachable' && (
-        <p className="mt-4 rounded-part border border-status-err/30 bg-status-err-bg px-4 py-3 text-sm text-status-err">
+        <p
+          role="alert"
+          aria-atomic="true"
+          className="mt-4 break-words rounded-part border border-status-err/30 bg-status-err-bg px-4 py-3 text-sm leading-relaxed text-status-err"
+        >
           Temporal is unreachable: {state.error}
         </p>
       )}
       {state.kind === 'failed' && (
-        <p className="mt-4 rounded-part border border-status-err/30 bg-status-err-bg px-4 py-3 text-sm text-status-err">
+        <p
+          role="alert"
+          aria-atomic="true"
+          className="mt-4 break-words rounded-part border border-status-err/30 bg-status-err-bg px-4 py-3 text-sm leading-relaxed text-status-err"
+        >
           {failedRunText(state)}
         </p>
       )}
       {state.kind === 'no-worker' && (
         <p
+          role="status"
+          aria-atomic="true"
           data-testid="no-worker"
-          className="mt-4 rounded-part border border-status-warn/30 bg-status-warn-bg px-4 py-3 text-sm text-status-warn"
+          className="mt-4 break-words rounded-part border border-status-warn/30 bg-status-warn-bg px-4 py-3 text-sm leading-relaxed text-status-warn"
         >
           {noWorkerText(state.error)}
         </p>
@@ -258,6 +278,7 @@ export default function EditionPanel({
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={displayPct}
+            aria-valuetext={`${done} of ${total} stories (${displayPct}%)`}
             className="mt-2 h-2.5 w-full overflow-hidden rounded-pill bg-sunk"
           >
             <div
@@ -271,18 +292,24 @@ export default function EditionPanel({
       )}
 
       {state.kind === 'not-running' && !state.editionStatus && (
-        <p className="mt-5 text-sm text-ink-2">No edition for this date yet.</p>
+        <p className="mt-5 text-sm leading-relaxed text-ink-2">No edition for this date yet.</p>
       )}
       {state.kind === 'not-running' && state.editionStatus && (
-        <p className="mt-5 text-sm text-ink-2">Not running. Stored edition status: {state.editionStatus}.</p>
+        <p className="mt-5 text-sm leading-relaxed text-ink-2">
+          Not running. Stored edition status: {state.editionStatus}.
+        </p>
       )}
 
       {hasEvidence && (
-        <dl className="mt-5 divide-y divide-rule border-t border-rule text-sm tabular-nums">
+        <dl
+          className={`divide-y divide-rule text-sm tabular-nums ${
+            hasBodyAboveEvidence ? 'mt-5 border-t border-rule' : 'mt-1'
+          }`}
+        >
           {state.kind === 'retrying' && (
             <div className="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4">
               <dt className="font-medium text-muted">Retry</dt>
-              <dd data-testid="retry-line" className="min-w-0 text-status-warn">
+              <dd data-testid="retry-line" className="min-w-0 break-words leading-relaxed text-status-warn">
                 {sentence(state.text)}
               </dd>
             </div>
@@ -290,7 +317,7 @@ export default function EditionPanel({
           {progress && progress.stage === 'waiting-for-wake' && progress.wakeWait && (
             <div className="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4">
               <dt className="font-medium text-muted">Wake gate</dt>
-              <dd data-testid="wake-wait" className="min-w-0 text-status-warn">
+              <dd data-testid="wake-wait" className="min-w-0 break-words leading-relaxed text-status-warn">
                 {formatWakeWait(progress.wakeWait, timeZone)}
               </dd>
             </div>
@@ -298,31 +325,39 @@ export default function EditionPanel({
           {progress && progress.missingSources.length > 0 && (
             <div className="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4">
               <dt className="font-medium text-muted">Missing sources</dt>
-              <dd className="min-w-0 text-status-warn">{progress.missingSources.join(', ')}</dd>
+              <dd className="min-w-0 break-words leading-relaxed text-status-warn">
+                {progress.missingSources.join(', ')}
+              </dd>
             </div>
           )}
           {progress && progress.droppedStories.length > 0 && (
             <div className="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4">
               <dt className="font-medium text-muted">Dropped stories</dt>
-              <dd className="min-w-0 text-status-warn">{formatDroppedStories(progress.droppedStories)}</dd>
+              <dd className="min-w-0 break-words leading-relaxed text-status-warn">
+                {formatDroppedStories(progress.droppedStories)}
+              </dd>
             </div>
           )}
           {progress?.droppedVocabulary && progress.droppedVocabulary.length > 0 && (
             <div className="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4">
               <dt className="font-medium text-muted">Dropped vocabulary</dt>
-              <dd className="min-w-0 text-status-warn">{formatDroppedVocabulary(progress.droppedVocabulary)}</dd>
+              <dd className="min-w-0 break-words leading-relaxed text-status-warn">
+                {formatDroppedVocabulary(progress.droppedVocabulary)}
+              </dd>
             </div>
           )}
           {progress?.pageExcerpts && Object.keys(progress.pageExcerpts).length > 0 && (
             <div className="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4">
               <dt className="font-medium text-muted">Page excerpts</dt>
-              <dd className="min-w-0 text-ink-2">{formatPageExcerpts(progress.pageExcerpts)}</dd>
+              <dd className="min-w-0 break-words leading-relaxed text-ink-2">
+                {formatPageExcerpts(progress.pageExcerpts)}
+              </dd>
             </div>
           )}
           {progress?.decision && (
             <div className="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4">
               <dt className="font-medium text-muted">Decision</dt>
-              <dd className="min-w-0 text-ink-2">{progress.decision}</dd>
+              <dd className="min-w-0 break-words leading-relaxed text-ink-2">{progress.decision}</dd>
             </div>
           )}
           {state.kind === 'finished' && state.result.exportStatus && (
@@ -330,7 +365,9 @@ export default function EditionPanel({
               <dt className="font-medium text-muted">Web export</dt>
               <dd
                 className={
-                  state.result.exportStatus === 'exported' ? 'min-w-0 text-status-ok' : 'min-w-0 text-status-warn'
+                  state.result.exportStatus === 'exported'
+                    ? 'min-w-0 break-words leading-relaxed text-status-ok'
+                    : 'min-w-0 break-words leading-relaxed text-status-warn'
                 }
               >
                 {state.result.exportStatus === 'exported' ? 'exported' : 'failed (edition still published)'}
@@ -340,7 +377,7 @@ export default function EditionPanel({
           {isScheduled && (
             <div className="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4">
               <dt className="font-medium text-muted">Schedule</dt>
-              <dd data-testid="edition-source" className="min-w-0 text-ink-2">
+              <dd data-testid="edition-source" className="min-w-0 break-words leading-relaxed text-ink-2">
                 This run was started by the daily schedule.
               </dd>
             </div>
@@ -349,7 +386,10 @@ export default function EditionPanel({
       )}
 
       {awaitingApproval && (
-        <p className="mt-5 rounded-part bg-accent-soft px-4 py-3 text-sm text-ink">
+        <p
+          id="edition-approval-note"
+          className="mt-5 rounded-part border border-accent/25 bg-accent-soft px-4 py-3 text-sm leading-relaxed text-ink"
+        >
           Approve publishes this edition and Reject leaves it unpublished. Unanswered approvals auto-publish after the
           timeout.
         </p>
@@ -360,9 +400,10 @@ export default function EditionPanel({
           {canRunNow(state) && (
             <button
               type="button"
-              disabled={busy !== null}
+              aria-disabled={busy !== null}
+              aria-busy={busy === 'run'}
               onClick={() => startTransition(() => void act('run', runNowAction))}
-              className="inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-pill bg-accent px-5 py-2 text-sm font-medium text-accent-ink shadow-part transition-colors duration-[140ms] ease-[var(--ease)] hover:opacity-90 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-55 motion-reduce:transition-none"
+              className="inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-pill bg-accent px-5 py-2 text-sm font-medium text-accent-ink shadow-part transition-colors duration-[140ms] ease-[var(--ease)] not-aria-disabled:hover:opacity-90 not-aria-disabled:motion-safe:active:translate-y-px aria-disabled:cursor-not-allowed aria-disabled:opacity-55 motion-reduce:transition-none"
             >
               {busy === 'run' ? 'Starting…' : 'Run now'}
             </button>
@@ -371,17 +412,23 @@ export default function EditionPanel({
             <>
               <button
                 type="button"
-                disabled={busy !== null || !awaitingApproval}
+                disabled={!awaitingApproval}
+                aria-disabled={busy !== null || !awaitingApproval}
+                aria-busy={busy === 'approve'}
+                aria-describedby={awaitingApproval ? 'edition-approval-note' : 'edition-approval-wait'}
                 onClick={() => startTransition(() => void act('approve', approveAction))}
-                className="inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-pill bg-status-ok px-5 py-2 text-sm font-medium text-accent-ink shadow-part transition-colors duration-[140ms] ease-[var(--ease)] hover:opacity-90 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-55 motion-reduce:transition-none"
+                className="inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-pill bg-status-ok px-5 py-2 text-sm font-medium text-accent-ink shadow-part transition-colors duration-[140ms] ease-[var(--ease)] enabled:not-aria-disabled:hover:opacity-90 enabled:not-aria-disabled:motion-safe:active:translate-y-px disabled:cursor-not-allowed disabled:opacity-55 aria-disabled:cursor-not-allowed aria-disabled:opacity-55 motion-reduce:transition-none"
               >
                 {busy === 'approve' ? 'Approving…' : 'Approve'}
               </button>
               <button
                 type="button"
-                disabled={busy !== null || !awaitingApproval}
+                disabled={!awaitingApproval}
+                aria-disabled={busy !== null || !awaitingApproval}
+                aria-busy={busy === 'reject'}
+                aria-describedby={awaitingApproval ? 'edition-approval-note' : 'edition-approval-wait'}
                 onClick={() => startTransition(() => void act('reject', rejectAction))}
-                className="inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-pill border border-status-err bg-status-err-bg px-5 py-2 text-sm font-medium text-status-err shadow-part transition-colors duration-[140ms] ease-[var(--ease)] hover:bg-status-err hover:text-accent-ink active:translate-y-px disabled:cursor-not-allowed disabled:opacity-55 motion-reduce:transition-none"
+                className="inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-pill border border-status-err bg-status-err-bg px-5 py-2 text-sm font-medium text-status-err shadow-part transition-colors duration-[140ms] ease-[var(--ease)] enabled:not-aria-disabled:hover:bg-status-err enabled:not-aria-disabled:hover:text-accent-ink enabled:not-aria-disabled:motion-safe:active:translate-y-px disabled:cursor-not-allowed disabled:opacity-55 aria-disabled:cursor-not-allowed aria-disabled:opacity-55 motion-reduce:transition-none"
               >
                 {busy === 'reject' ? 'Rejecting…' : 'Reject'}
               </button>
@@ -391,7 +438,7 @@ export default function EditionPanel({
       )}
 
       {isRunning && !awaitingApproval && (
-        <p className="mt-4 text-sm text-muted">
+        <p id="edition-approval-wait" className="mt-4 text-sm leading-relaxed text-muted">
           Approve and Reject become available at{' '}
           <code className="rounded-sm bg-sunk px-1.5 py-0.5 font-mono text-xs text-ink">awaiting-approval</code>. The
           edition is {stage} right now, so the workflow would refuse an update.
@@ -400,9 +447,10 @@ export default function EditionPanel({
 
       {outcome && (
         <p
-          role="status"
+          role={outcome.ok ? 'status' : 'alert'}
+          aria-atomic="true"
           data-testid="action-outcome"
-          className={`mt-4 rounded-part border px-4 py-3 text-sm ${
+          className={`mt-4 break-words rounded-part border px-4 py-3 text-sm leading-relaxed ${
             outcome.ok
               ? 'border-status-ok/30 bg-status-ok-bg text-status-ok'
               : 'border-status-err/30 bg-status-err-bg text-status-err'

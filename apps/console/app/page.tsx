@@ -12,7 +12,7 @@ export default async function Home() {
   const editions = listEditionRows();
 
   return (
-    <main id="main" className="mx-auto w-full max-w-6xl flex-1 px-6 py-8">
+    <main id="main" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-6 py-8 focus:outline-none">
       <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(21rem,0.92fr)_minmax(0,1.25fr)]">
         <div className="min-w-0 lg:sticky lg:top-8">
           <div className="flex items-baseline lg:min-h-8 lg:items-end">
@@ -53,7 +53,7 @@ export default async function Home() {
                   <li key={e.date} className={isToday ? 'bg-accent-soft/45' : undefined}>
                     <Link
                       href={`/editions/${e.date}`}
-                      className="group flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3 transition-colors duration-[140ms] ease-[var(--ease)] hover:bg-paper-3 active:translate-y-px motion-reduce:transition-none"
+                      className="group flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3 transition-colors duration-[140ms] ease-[var(--ease)] hover:bg-paper-3 motion-safe:active:translate-y-px focus-visible:relative focus-visible:z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none"
                     >
                       <span className="inline-flex items-center gap-2 whitespace-nowrap">
                         <time
@@ -75,13 +75,13 @@ export default async function Home() {
                         strokeWidth="1.5"
                         strokeLinecap="round"
                         strokeLinejoin="round"
-                        className="h-4 w-4 shrink-0 text-muted transition-transform duration-[140ms] ease-[var(--ease)] group-hover:translate-x-0.5 group-hover:text-accent motion-reduce:transition-none"
+                        className="h-4 w-4 shrink-0 text-muted transition-transform duration-[140ms] ease-[var(--ease)] motion-safe:group-hover:translate-x-0.5 group-hover:text-accent motion-reduce:transition-none"
                         aria-hidden="true"
                       >
                         <path d="M6 3.5L10.5 8 6 12.5" />
                       </svg>
                       {e.status === 'rejected' && e.rejectionReason && (
-                        <span className="min-w-0 basis-full truncate text-xs text-status-err" title={e.rejectionReason}>
+                        <span className="min-w-0 basis-full line-clamp-2 break-words text-xs leading-relaxed text-status-err">
                           {e.rejectionReason}
                         </span>
                       )}

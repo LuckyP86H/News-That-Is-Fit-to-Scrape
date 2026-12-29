@@ -5,6 +5,7 @@ body {
 
 html {
   scrollbar-color: var(--color-rule-strong) var(--color-paper);
+  scroll-padding-top: 2rem;
 }
 
 body {
@@ -48,15 +49,4 @@ strong {
 button:disabled,
 [aria-disabled="true"] {
   cursor: not-allowed;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms;
-    animation-iteration-count: 1;
-    transition-duration: 0.01ms;
-    scroll-behavior: auto;
-  }
 }

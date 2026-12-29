@@ -40,7 +40,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body className="flex min-h-full flex-col bg-paper text-ink">
         <a
           href="#main"
-          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-pill focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-accent-ink"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-pill focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-accent-ink focus:shadow-part"
         >
           Skip to main content
         </a>
@@ -48,7 +48,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <div className="mx-auto flex w-full max-w-6xl items-center px-6 py-3">
             <Link
               href="/"
-              className="inline-flex min-h-11 items-center gap-2.5 whitespace-nowrap rounded-part font-display text-base font-medium tracking-tight text-ink transition-colors duration-[140ms] ease-[var(--ease)] hover:text-accent active:translate-y-px motion-reduce:transition-none"
+              className="inline-flex min-h-11 items-center gap-2.5 whitespace-nowrap rounded-part font-display text-base font-medium tracking-tight text-ink transition-colors duration-[140ms] ease-[var(--ease)] hover:text-accent motion-safe:active:translate-y-px motion-reduce:transition-none"
             >
               <svg viewBox="0 0 32 32" className="h-6 w-6 shrink-0" aria-hidden="true">
                 <path
