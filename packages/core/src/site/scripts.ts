@@ -36,12 +36,12 @@ export const BOOT_JS_SOURCE = `
 /** Every page: remembers the tab and theme, marks stories as read, loads earlier days, opens a linked story. */
 export const APP_JS_SOURCE = `
 (function () {
-  var root = document.documentElement;
+  var d = document, root = d.documentElement;
   function store(key, value) {
     try { localStorage.setItem(key, value); } catch (e) {}
   }
   function check(id) {
-    var input = document.getElementById(id);
+    var input = d.getElementById(id);
     if (input) input.checked = true;
   }
   check('l-' + root.getAttribute('data-lang'));
@@ -49,32 +49,32 @@ export const APP_JS_SOURCE = `
 
   // The tab icon sits on the shown theme's background. An installed home-screen
   // icon is fixed by the operating system and does not follow.
-  var icon = document.querySelector('link[rel=icon]');
-  var prefersDark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  var icon = d.querySelector('link[rel=icon]');
+  var dark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   function tabIcon() {
     var theme = root.getAttribute('data-theme');
     if (theme !== 'light' && theme !== 'paper' && theme !== 'dark') {
-      theme = prefersDark && prefersDark.matches ? 'dark' : 'light';
+      theme = dark && dark.matches ? 'dark' : 'light';
     }
     if (icon) icon.setAttribute('href', '/pub/static/tab-' + theme + '.png');
   }
   tabIcon();
-  if (prefersDark && prefersDark.addEventListener) prefersDark.addEventListener('change', tabIcon);
+  if (dark && dark.addEventListener) dark.addEventListener('change', tabIcon);
 
-  document.addEventListener('change', function (event) {
-    var input = event.target;
+  d.addEventListener('change', function (e) {
+    var input = e.target;
     if (input.name === 'lang') {
       var lang = input.id.slice(2);
       root.setAttribute('data-lang', lang);
       store('lang', lang);
-      [].forEach.call(document.querySelectorAll('.alt input'), function (box) { box.checked = false; });
+      [].forEach.call(d.querySelectorAll('.alt input'), function (box) { box.checked = false; });
     }
     if (input.name === 'theme') {
       var theme = input.id.slice(3);
       root.setAttribute('data-theme', theme);
       store('theme', theme);
       tabIcon();
-      var metas = document.querySelectorAll('meta[name=theme-color]');
+      var metas = d.querySelectorAll('meta[name=theme-color]');
       for (var i = 0; i < metas.length; i++) {
         var shown = theme !== 'auto' ? theme : /dark/.test(metas[i].media) ? 'dark' : 'light';
         metas[i].content = shown === 'dark' ? '#0b101d' : shown === 'paper' ? '#f1e8d6' : '#f8f5ef';
@@ -82,21 +82,21 @@ export const APP_JS_SOURCE = `
     }
   });
 
-  var menu = document.querySelector('.menu');
-  document.addEventListener('click', function (event) {
+  var menu = d.querySelector('.menu');
+  d.addEventListener('click', function (e) {
     if (!menu || !menu.open) return;
-    if (!menu.contains(event.target)) { menu.open = false; return; }
-    if (event.target.closest('label')) {
+    if (!menu.contains(e.target)) { menu.open = false; return; }
+    if (e.target.closest('label')) {
       setTimeout(function () { menu.open = false; menu.querySelector('summary').focus(); }, 0);
     }
   });
-  if (menu) menu.addEventListener('focusout', function (event) {
-    if (!menu.contains(event.relatedTarget || menu)) menu.open = false;
+  if (menu) menu.addEventListener('focusout', function (e) {
+    if (!menu.contains(e.relatedTarget || menu)) menu.open = false;
   });
-  document.addEventListener('keydown', function (event) {
+  d.addEventListener('keydown', function (e) {
     if (!menu || !menu.open) return;
-    if (event.key === 'Enter' && event.target.name === 'theme') event.preventDefault();
-    else if (event.key !== 'Escape') return;
+    if (e.key === 'Enter' && e.target.name === 'theme') e.preventDefault();
+    else if (e.key !== 'Escape') return;
     menu.open = false;
     menu.querySelector('summary').focus();
   });
@@ -109,7 +109,7 @@ export const APP_JS_SOURCE = `
     try { list = JSON.parse(localStorage.getItem(readKey(day))) || []; } catch (e) {}
     return Array.isArray(list) ? list : [];
   }
-  function countRead(day) {
+  function tally(day) {
     var box = day.querySelector('[data-read]');
     if (!box) return;
     var n = day.querySelectorAll('.s.read').length;
@@ -119,14 +119,14 @@ export const APP_JS_SOURCE = `
     spans[0].textContent = n + ' read';
     spans[1].textContent = '已读 ' + n;
   }
-  function restoreRead(day) {
+  function restore(day) {
     readList(day).forEach(function (id) {
-      var story = document.getElementById(id);
+      var story = d.getElementById(id);
       if (story && day.contains(story)) story.classList.add('read');
     });
-    countRead(day);
+    tally(day);
   }
-  [].forEach.call(document.querySelectorAll('.day[data-date]'), restoreRead);
+  [].forEach.call(d.querySelectorAll('.day[data-date]'), restore);
   var last = null;
   function mark(story) {
     var day = story && story.closest('.day[data-date]');
@@ -135,42 +135,42 @@ export const APP_JS_SOURCE = `
     var list = readList(day);
     list.push(story.id);
     store(readKey(day), JSON.stringify(list));
-    countRead(day);
+    tally(day);
   }
   // "toggle" does not bubble, so listen on the way down.
-  document.addEventListener('toggle', function (event) {
-    var story = event.target.parentNode;
+  d.addEventListener('toggle', function (e) {
+    var story = e.target.parentNode;
     if (!story || !story.classList || !story.classList.contains('s')) return;
-    if (!event.target.open) return mark(story);
+    if (!e.target.open) return mark(story);
     if (last && last !== story) mark(last);
     last = story;
   }, true);
 
   // The feed: "Load previous day" appends the day before, taken from that
   // day's own page. One request at a time, and a day already shown is never
-  // added twice. A request that hangs fails after LOAD_TIMEOUT_MS, so the
+  // added twice. A request that hangs fails after TIMEOUT, so the
   // control never stays busy. After two failures in a row the control is
   // followed as a plain link, so a lapsed sign-in goes through the login page;
   // a page that answers but is not a feed day (a sign-in page, or a day
   // exported before the feed existed) is opened as that day's own page.
-  var feed = document.querySelector('.feed');
-  var status = document.getElementById('feed-status');
+  var feed = d.querySelector('.feed');
+  var status = d.getElementById('feed-status');
   var busy = false;
-  var failures = 0;
-  var LOAD_TIMEOUT_MS = 15000;
+  var fails = 0;
+  var TIMEOUT = 15000;
   // Every request has a deadline (the player has the same helper): one that
   // never answers ends in the fail state instead of leaving the control busy.
-  function inTime(promise, ms, onLate) {
+  function inTime(p, ms, onLate) {
     var timer;
-    var late = new Promise(function (resolve, reject) {
+    var late = new Promise(function (ok, no) {
       timer = setTimeout(function () {
         if (onLate) onLate();
-        reject(new Error('timeout'));
+        no(new Error('timeout'));
       }, ms);
     });
-    return Promise.race([promise, late]).then(
-      function (value) { clearTimeout(timer); return value; },
-      function (error) { clearTimeout(timer); throw error; }
+    return Promise.race([p, late]).then(
+      function (v) { clearTimeout(timer); return v; },
+      function (err) { clearTimeout(timer); throw err; }
     );
   }
   function zh() { return root.getAttribute('data-lang') === 'zh'; }
@@ -192,20 +192,20 @@ export const APP_JS_SOURCE = `
     link.setAttribute('aria-disabled', 'true');
     nav.setAttribute('aria-busy', 'true');
     say((zh() ? '正在加载：' : 'Loading ') + label);
-    var controller = window.AbortController ? new AbortController() : null;
+    var ac = window.AbortController ? new AbortController() : null;
     // The deadline covers the body too: headers can arrive and the page
     // itself stall, which would leave the control busy just the same.
     inTime(
       fetch('/editions/' + date + '/', {
         credentials: 'same-origin',
         headers: { Accept: 'text/html' },
-        signal: controller ? controller.signal : undefined,
-      }).then(function (response) {
-        if (!response.ok) throw new Error('http ' + response.status);
-        return response.text();
+        signal: ac ? ac.signal : undefined,
+      }).then(function (res) {
+        if (!res.ok) throw new Error('http ' + res.status);
+        return res.text();
       }),
-      LOAD_TIMEOUT_MS,
-      function () { if (controller) controller.abort(); }
+      TIMEOUT,
+      function () { if (ac) ac.abort(); }
     )
       .then(function (html) {
         var page = new DOMParser().parseFromString(html, 'text/html');
@@ -216,25 +216,25 @@ export const APP_JS_SOURCE = `
           return;
         }
         var after = page.querySelector('.older');
-        var shownDay = document.getElementById(day.id);
-        if (!shownDay) {
-          shownDay = document.importNode(day, true);
-          shownDay.classList.add('fresh');
-          feed.insertBefore(shownDay, nav);
-          restoreRead(shownDay);
-          document.dispatchEvent(new CustomEvent('cicada:day', { detail: shownDay }));
+        var shown = d.getElementById(day.id);
+        if (!shown) {
+          shown = d.importNode(day, true);
+          shown.classList.add('fresh');
+          feed.insertBefore(shown, nav);
+          restore(shown);
+          d.dispatchEvent(new CustomEvent('cicada:day', { detail: shown }));
         }
-        if (after) nav.replaceWith(document.importNode(after, true));
+        if (after) nav.replaceWith(d.importNode(after, true));
         else nav.remove();
         busy = false;
-        failures = 0;
-        var heading = shownDay.querySelector('h2');
-        if (heading) heading.focus({ preventScroll: true });
+        fails = 0;
+        var h2 = shown.querySelector('h2');
+        if (h2) h2.focus({ preventScroll: true });
         say((zh() ? '已加载：' : 'Loaded ') + label);
       })
       .catch(function () {
         busy = false;
-        failures++;
+        fails++;
         link.setAttribute('data-state', 'fail');
         link.removeAttribute('aria-disabled');
         nav.removeAttribute('aria-busy');
@@ -243,11 +243,11 @@ export const APP_JS_SOURCE = `
   }
   // Opening a day as its own page leaves this page busy; coming back can
   // restore it exactly as it was (bfcache), so the control must not stay busy.
-  addEventListener('pageshow', function (event) {
-    if (!event.persisted || !busy) return;
+  addEventListener('pageshow', function (e) {
+    if (!e.persisted || !busy) return;
     busy = false;
-    failures = 0;
-    var link = document.querySelector('.load');
+    fails = 0;
+    var link = d.querySelector('.load');
     if (link) {
       link.removeAttribute('data-state');
       link.removeAttribute('aria-disabled');
@@ -256,12 +256,12 @@ export const APP_JS_SOURCE = `
     }
     say('');
   });
-  document.addEventListener('click', function (event) {
-    var link = event.target.closest ? event.target.closest('.load') : null;
+  d.addEventListener('click', function (e) {
+    var link = e.target.closest ? e.target.closest('.load') : null;
     if (!link || !feed || !window.DOMParser || !window.fetch) return;
     // A new tab, or a third try after two failures, follows the link itself.
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button > 0 || failures >= 2) return;
-    event.preventDefault();
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button > 0 || fails >= 2) return;
+    e.preventDefault();
     loadDay(link);
   });
 
@@ -270,14 +270,14 @@ export const APP_JS_SOURCE = `
   // that day is already on the page.
   var below = null;
   var stack = 0;
-  function watchDays(scope) {
+  function watch(scope) {
     if (!below) return;
     scope.querySelectorAll('.day .dh').forEach(function (head) { below.observe(head); });
   }
-  function observeDays() {
+  function observe() {
     if (!window.IntersectionObserver) return;
-    var mast = document.querySelector('.mast');
-    var bar = document.querySelector('.dbar');
+    var mast = d.querySelector('.mast');
+    var bar = d.querySelector('.dbar');
     var next = (mast ? mast.offsetHeight : 57) + (bar ? bar.offsetHeight : 45);
     if (below && next === stack) return;
     stack = next;
@@ -289,31 +289,31 @@ export const APP_JS_SOURCE = `
         entry.target.closest('.day').classList.toggle('past', past);
       });
     }, { rootMargin: '-' + stack + 'px 0px 0px 0px' });
-    watchDays(document);
+    watch(d);
   }
-  observeDays();
-  addEventListener('resize', observeDays);
-  document.addEventListener('cicada:day', function (event) { watchDays(event.detail); });
-  document.addEventListener('click', function (event) {
-    var up = event.target.closest ? event.target.closest('.up') : null;
-    if (!up || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    var newer = document.getElementById('d-' + up.getAttribute('data-up'));
+  observe();
+  addEventListener('resize', observe);
+  d.addEventListener('cicada:day', function (e) { watch(e.detail); });
+  d.addEventListener('click', function (e) {
+    var up = e.target.closest ? e.target.closest('.up') : null;
+    if (!up || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var newer = d.getElementById('d-' + up.getAttribute('data-up'));
     if (!newer) return;
-    event.preventDefault();
+    e.preventDefault();
     var still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     newer.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' });
-    var heading = newer.querySelector('h2');
-    if (heading) heading.focus({ preventScroll: true });
+    var h2 = newer.querySelector('h2');
+    if (h2) h2.focus({ preventScroll: true });
   });
 
-  function openLinked() {
-    var target = location.hash.length > 1 && document.getElementById(location.hash.slice(1));
+  function openHash() {
+    var target = location.hash.length > 1 && d.getElementById(location.hash.slice(1));
     if (!target || !target.classList.contains('s')) return;
     var details = target.querySelector('details');
     if (details) details.open = true;
     target.scrollIntoView();
   }
-  addEventListener('hashchange', openLinked);
-  openLinked();
+  addEventListener('hashchange', openHash);
+  openHash();
 })();
 `;

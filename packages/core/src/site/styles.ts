@@ -127,7 +127,13 @@ export const SITE_CSS_SOURCE = `/*! Hallmark · shape: broadsheet · genre: edit
 :root:where(:has(#th-dark:checked)),:root[data-theme=dark]{color-scheme:dark}
 :root[data-theme=auto]{color-scheme:light dark}
 /* the reading theme: warm parchment, a light scheme, so topic colours take their light values */
-:root[data-theme=paper],:root:where(:not([data-theme]):has(#th-paper:checked)){color-scheme:light;--bg:var(--p0);--surface:var(--p1);--raised:var(--p2);--sunk:var(--p3);--ink:var(--p4);--text:var(--p5);--muted:var(--p6);--line:var(--p7);--line-strong:var(--p8);--accent:var(--p9);--on-accent:var(--p2);--wash:var(--pb);--warn:var(--pc);--deck:var(--pe);--deck-solid:var(--pf);--deck-ink:var(--pg);--deck-muted:var(--ph)}
+:root[data-theme=paper]{
+  color-scheme:light;
+  --bg:#f1e8d6;--surface:#f8f2e4;--raised:#fcf8ee;--sunk:#e6dac2;--ink:#241b11;--text:#3c3021;--muted:#60503b;--line:#d9cbb0;--line-strong:#bfa985;
+  --accent:#7b390c;--on-accent:#fcf8ee;--wash:#eadcc0;--warn:#7a3e00;
+  --deck:linear-gradient(130deg,#261c13,#312419 55%,#3d2d1f);--deck-solid:#2d2117;--deck-ink:#fbf5e8;--deck-muted:#dcc8a7;
+}
+:root:where(:not([data-theme]):has(#th-paper:checked)){color-scheme:light;--bg:var(--p0);--surface:var(--p1);--raised:var(--p2);--sunk:var(--p3);--ink:var(--p4);--text:var(--p5);--muted:var(--p6);--line:var(--p7);--line-strong:var(--p8);--accent:var(--p9);--on-accent:var(--p2);--wash:var(--pb);--warn:var(--pc);--deck:var(--pe);--deck-solid:var(--pf);--deck-ink:var(--pg);--deck-muted:var(--ph)}
 ${TOPIC_STYLES}
 @media (prefers-contrast:more){
   :root{--muted:var(--ink);--text:var(--ink);--line:var(--ink);--line-strong:var(--ink);--deck-muted:var(--deck-ink)}
@@ -179,7 +185,7 @@ summary::-webkit-details-marker{display:none}
 .tabs input,.menu input,.chips input,.alt input{position:absolute;opacity:0;width:1px;height:1px}
 .tabs label{display:grid;place-items:center;min-height:36px;min-width:44px;padding:0 12px;border-radius:4px;font-size:.875rem;font-weight:500;color:var(--muted);cursor:pointer;white-space:nowrap}
 :root:not([data-lang]) .tabs input:checked+label,:root[data-lang=en] label[for=l-en],:root[data-lang=zh] label[for=l-zh],:root[data-lang=both] label[for=l-both]{color:var(--ink);font-weight:600;background:var(--raised);box-shadow:0 1px 2px var(--shade),0 0 0 1px var(--line)}
-input:focus-visible+label{outline:2px solid var(--accent);outline-offset:1px}
+input:focus-visible+label,.views button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .menu{position:relative}
 .menu>summary::before{content:"";width:18px;height:18px;border-radius:50%;border:2px solid;background:linear-gradient(90deg,currentColor 50%,transparent 0)}
 .menu fieldset{position:absolute;right:0;top:52px;z-index:30;width:12rem;background:var(--raised);border:1px solid var(--line-strong);border-radius:12px;padding:8px;box-shadow:0 12px 24px -8px var(--d0)}
@@ -193,9 +199,8 @@ input:focus-visible+label{outline:2px solid var(--accent);outline-offset:1px}
 .chips::-webkit-scrollbar{display:none}
 .chips input+label{display:flex;align-items:center;gap:8px;flex:none;min-height:44px;padding:0 12px;border-bottom:2px solid transparent;margin-bottom:-1px;font-size:.875rem;font-weight:500;white-space:nowrap;cursor:pointer;color:var(--muted)}
 .chips input+label:hover{color:var(--ink);border-bottom-color:var(--line-strong)}
-.chips label[data-c]::before{content:"";width:14px;height:14px;background:var(--cat);mask:var(--glyph) center/contain no-repeat}
+.chips label[data-c]::before{content:"";width:14px;height:14px;color:var(--cat);background:currentColor;mask:var(--glyph) center/contain no-repeat}
 .chips input:checked+label{color:var(--ink);font-weight:600;border-bottom-color:var(--accent)}
-.chips input:focus-visible+label,.views button:focus-visible{outline-offset:-2px}
 ${TOPIC_FILTERS}
 
 /* a day of the feed */
@@ -272,7 +277,7 @@ details[open]>summary .dek{display:none}
 
 /* the three top stories: hairline-ruled editorial front page */
 .top{display:grid;border-bottom:1px solid var(--line-strong)}
-.lead{margin-top:-1px;border-top:2px solid var(--accent)}
+.lead{--lead-c:var(--accent);margin-top:-1px;border-top:2px solid var(--lead-c)}
 .lead summary,.feat summary{padding:20px 0}
 .lead summary{gap:12px}
 .feat{border-top:1px solid var(--line)}
@@ -337,7 +342,6 @@ ${topicNames('en')}
 /* the podcast's per-story play button, centered on the exact same vertical axis as h4::after */
 .sp{position:absolute;color:var(--accent)}
 .sp::before{content:"";grid-area:1/1;width:32px;height:32px;background:var(--wash);border:1px solid var(--line);border-radius:50%}
-.sp:hover::before{border-color:var(--accent)}
 .sp::after{grid-area:1/1;position:relative;width:11px;height:11px}
 .lead .sp,.feat .sp{right:-6px;top:16px}
 .row .sp{right:-6px;top:8px}
@@ -346,7 +350,7 @@ ${topicNames('en')}
 /* the end of the feed: the way to the day before */
 .older{display:flex;flex-direction:column;align-items:center;gap:12px;margin-top:40px}
 .load{display:flex;align-items:center;gap:16px;width:100%;max-width:36rem;min-height:72px;padding:16px 20px;border-radius:12px;border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);text-decoration:none}
-.load:hover{border-color:var(--accent)}
+.load:hover,.sp:hover::before{border-color:var(--accent)}
 .ar{background:var(--wash);color:var(--accent)}
 .ar::before{content:"";width:10px;height:10px;border-right:2px solid;border-bottom:2px solid;transform:translateY(-2px) rotate(45deg)}
 .tx2{display:flex;flex-direction:column;min-width:0}
@@ -396,10 +400,10 @@ footer .links a{display:inline-flex;align-items:center;min-height:44px;font-weig
 
 /* mini player and panel */
 .mini,.pp{max-width:44rem;border-radius:12px 12px 0 0}
-.mini{position:fixed;z-index:25;left:0;right:0;bottom:0;margin-inline:auto;padding:0 max(8px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(8px,env(safe-area-inset-left));border:1px solid var(--d2);border-bottom:0;background:var(--deck-solid);color:var(--deck-ink);box-shadow:0 -6px 20px -6px var(--d0),inset 0 1px 0 var(--d1)}
+.mini{position:fixed;z-index:25;left:0;right:0;bottom:0;margin-inline:auto;padding:0 max(8px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(8px,env(safe-area-inset-left));border:1px solid var(--d2);background:var(--deck-solid);color:var(--deck-ink);box-shadow:0 -6px 20px -6px var(--d0),inset 0 1px 0 var(--d1)}
 body:has(.pp[open]) .mini{opacity:0;pointer-events:none;transform:translateY(14px)}
 .mini .x{color:var(--deck-muted);font-size:1.35rem}
-.x:hover,.skipb:hover,.rate:hover{background:var(--d1);color:var(--deck-ink)}
+.x:hover,.skipb:hover,.rate:hover,.fail button:hover{background:var(--d1);color:var(--deck-ink)}
 .mini>progress{position:absolute;top:0;left:16px;width:calc(100% - 32px);height:3px}
 progress{appearance:none;border:0;background:var(--d1)}
 progress::-webkit-progress-bar{background:var(--d1)}
@@ -416,8 +420,7 @@ progress::-moz-progress-bar{background:var(--glow)}
 .mini .play{width:46px;height:46px}
 .fail{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;margin:8px 0;border-radius:6px;background:var(--fbg);color:var(--fink);font-size:.875rem}
 .fail button,.retry{flex:none;min-height:44px;padding:0 16px;border:1px solid;border-radius:6px;font-weight:600;white-space:nowrap}
-.fail button:hover{background:var(--d1)}
-.pp{width:100%;height:min(92dvh,60rem);max-height:none;margin:auto auto 0;padding:0;border:1px solid var(--line-strong);border-bottom:0;background:var(--surface);color:var(--ink);overflow:hidden}
+.pp{width:100%;height:min(92dvh,60rem);max-height:none;margin:auto auto 0;padding:0;border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);overflow:hidden}
 .pp[open]{display:flex;flex-direction:column}
 .pp::backdrop{background:var(--bd)}
 .pp header{background:var(--deck);color:var(--deck-ink);padding:12px 16px}
@@ -441,8 +444,9 @@ progress::-moz-progress-bar{background:var(--glow)}
 .scroll h3{padding:16px 12px 4px;font-size:.82rem;font-weight:600;color:var(--muted)}
 .state{padding:32px 12px;text-align:center;color:var(--muted)}
 
-/* the reading theme sets an opened story's text like a page: serif, larger, more air */
+/* the reading theme sets an opened story's text like a page: serif, larger, more air, and warm lead accent */
 ${PAPER}{
+& .lead{--lead-c:var(--accent)}
 & .tx{font-family:var(--serif);font-size:1.12rem;line-height:1.75}
 & .tx:lang(zh-Hans){font-family:var(--serif-zh);line-height:1.9}
 }
@@ -508,7 +512,7 @@ ${topicNames('zh').replace(/^/gm, '& ')}
   .more .row{border-top:1px solid var(--line)}
   .more .row:nth-child(-n+2){border-top:0}
   .more .row:last-child:nth-child(odd){grid-column:1/-1;background:var(--bg)}
-  .pp,.mini{border-radius:12px;border-bottom-width:1px}
+  .pp,.mini{border-radius:12px}
   .pp{margin-bottom:auto;height:min(86dvh,52rem)}
   .mini{bottom:12px;margin-bottom:env(safe-area-inset-bottom);padding-bottom:0}
   .mini .rate{display:revert}
@@ -567,7 +571,7 @@ ${topicNames('zh').replace(/^/gm, '& ')}
   .fresh{animation:in var(--t-slow) var(--ease) both}
   .load[data-state=busy] .ar::before{animation:spin .8s linear infinite}
 }
-@media (forced-colors:active){.tabs label,.chips label,.alt,.menu label,.play,.mini,.pp,.fail,.mini>progress{border:1px solid ButtonText}.play::before,.sp::after,.menu>summary::before{forced-color-adjust:none;color:ButtonText}.arch::before,.k b::before,.chips label[data-c]::before{forced-color-adjust:none;background:CanvasText}.mini>progress{forced-color-adjust:none;--d1:Canvas;--glow:Highlight}.tabs input:checked+label,.chips input:checked+label,.alt:has(:checked),.menu input:checked+label,.scroll button[aria-current=true]{outline:2px solid Highlight;outline-offset:-2px}.views button[aria-pressed=true]{border-bottom-color:Highlight}}
+@media (forced-colors:active){.tabs label,.chips label,.alt,.menu label,.play,.mini,.pp,.fail,.mini>progress{border:1px solid ButtonText}.play::before,.sp::after,.menu>summary::before,.arch::before,.k b::before,.chips label[data-c]::before{forced-color-adjust:none;color:ButtonText}.mini>progress{forced-color-adjust:none;--glow:Highlight}.tabs input:checked+label,.chips input:checked+label,.alt:has(:checked),.menu input:checked+label,.scroll button[aria-current=true],.views button[aria-pressed=true]{outline:2px solid Highlight;outline-offset:-2px}}
 @media print{.mast,.mini,.dbar,.pp,.topics,.lc,.older,.newer,.sp,.s h4::after,.alt{display:none}.lead,.feat,.list,.more .row{box-shadow:none;border:1px solid var(--line-strong)}}
 @supports not selector(:has(a)){.zh{display:revert}}
 `;
