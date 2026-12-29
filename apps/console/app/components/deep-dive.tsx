@@ -66,15 +66,26 @@ export default function DeepDive({ storyId, stored }: { storyId: number; stored:
   };
 
   const progress = state.kind === 'running' || state.kind === 'done' ? state.progress : undefined;
+  const isActive =
+    busy ||
+    state.kind === 'running' ||
+    state.kind === 'unreachable' ||
+    Boolean(progress) ||
+    Boolean(message) ||
+    Boolean(briefing);
 
   return (
-    <div className="mt-5 rounded-part border-t border-rule bg-paper-2 px-4 py-3.5">
+    <div className={isActive ? 'mt-4 rounded-part border border-rule bg-paper-2 px-4 py-3.5' : 'mt-4'}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <button
           type="button"
           disabled={busy || state.kind === 'running'}
           onClick={() => startTransition(() => void start())}
-          className="inline-flex min-h-10 cursor-pointer items-center justify-center whitespace-nowrap rounded-pill bg-accent px-4 py-2 text-sm font-medium text-accent-ink transition-colors duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-accent/90 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-55 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none"
+          className={`inline-flex min-h-10 cursor-pointer items-center justify-center whitespace-nowrap rounded-pill border px-4 py-2 text-sm font-medium text-ink shadow-[var(--shadow-part,none)] transition-colors duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] active:translate-y-px disabled:cursor-not-allowed disabled:opacity-55 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none ${
+            isActive
+              ? 'border-rule-strong bg-paper-3 hover:bg-sunk'
+              : 'border-rule bg-paper-2 hover:border-rule-strong hover:bg-paper-3'
+          }`}
         >
           {busy ? 'Starting…' : state.kind === 'running' ? 'Deep dive running…' : 'Deep dive'}
         </button>
@@ -95,7 +106,7 @@ export default function DeepDive({ storyId, stored }: { storyId: number; stored:
             {progress.steps > 0 && (
               <div className="flex items-baseline gap-1.5">
                 <dt className="font-medium text-muted">Steps</dt>
-                <dd className="font-mono font-normal text-ink-2">{progress.steps}</dd>
+                <dd className="font-medium tabular-nums text-ink-2">{progress.steps}</dd>
               </div>
             )}
           </dl>

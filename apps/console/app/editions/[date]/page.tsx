@@ -59,7 +59,7 @@ function StoryIndexList({
                 compact ? 'min-h-11 hover:bg-paper-3 hover:text-ink' : 'min-h-10 hover:bg-paper-2 hover:text-ink'
               }`}
             >
-              <span className="w-5 shrink-0 pt-0.5 font-mono text-xs font-normal tabular-nums text-muted">{i + 1}</span>
+              <span className="w-5 shrink-0 pt-0.5 text-xs font-medium tabular-nums text-muted">{i + 1}</span>
               <span className="block min-w-0 flex-1">
                 <span className="line-clamp-2 leading-snug">{s.headlineEn}</span>
                 {hasDeepDive && (
@@ -96,7 +96,7 @@ export default async function EditionPage({ params }: { params: Promise<{ date: 
           <div className="mt-5">
             <Link
               href="/"
-              className="inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-pill border border-rule bg-paper-2 px-4 text-sm font-medium text-ink transition-colors duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-rule-strong hover:bg-paper-3 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none"
+              className="inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-pill border border-rule bg-paper-2 px-4 text-sm font-medium text-ink shadow-[var(--shadow-part,none)] transition-colors duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-rule-strong hover:bg-paper-3 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none"
             >
               <LeftChevron />
               <span>Back to today</span>
@@ -139,11 +139,11 @@ export default async function EditionPage({ params }: { params: Promise<{ date: 
         <dl className="mt-5 flex flex-wrap items-center gap-x-8 gap-y-2 border-y border-rule py-3 text-sm">
           <div className="flex items-baseline gap-2">
             <dt className="text-muted">Stories</dt>
-            <dd className="font-mono font-normal tabular-nums text-ink">{stories.length}</dd>
+            <dd className="font-medium tabular-nums text-ink">{stories.length}</dd>
           </div>
           <div className="flex items-baseline gap-2">
             <dt className="text-muted">Saved deep dives</dt>
-            <dd className="font-mono font-normal tabular-nums text-ink">{savedDeepDiveCount}</dd>
+            <dd className="font-medium tabular-nums text-ink">{savedDeepDiveCount}</dd>
           </div>
           {row.missingSources.length > 0 && (
             <div className="flex flex-wrap items-baseline gap-2">
@@ -213,11 +213,11 @@ export default async function EditionPage({ params }: { params: Promise<{ date: 
                 className="scroll-mt-6 py-7 first:pt-0"
               >
                 <div>
-                  <h2 className="flex min-w-0 items-baseline gap-2.5 break-words font-display text-lg font-medium leading-snug text-ink sm:text-xl">
-                    <span className="shrink-0 font-mono text-sm font-normal tabular-nums text-muted">{i + 1}.</span>{' '}
-                    <span className="min-w-0 text-balance">{s.headlineEn}</span>
+                  <h2 className="flex min-w-0 items-baseline gap-2 break-words font-display text-lg font-medium leading-snug text-ink sm:text-xl">
+                    <span className="w-7 shrink-0 font-body text-sm font-normal tabular-nums text-muted">{i + 1}.</span>{' '}
+                    <span className="min-w-0 flex-1 text-balance">{s.headlineEn}</span>
                   </h2>
-                  <p lang="zh-Hans" className="mt-1.5 text-base font-medium leading-snug text-ink-2">
+                  <p lang="zh-Hans" className="mt-1.5 pl-9 text-base font-medium leading-snug text-ink-2">
                     {s.headlineZh}
                   </p>
                 </div>
