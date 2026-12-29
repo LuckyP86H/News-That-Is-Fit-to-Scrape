@@ -69,11 +69,7 @@ const BOTH = ':is(:root[data-lang=both],:root:where(:not([data-lang]):has(#l-bot
 /** Matches <html> when the Chinese tab is chosen, with or without JavaScript. */
 const ZH = ':is(:root[data-lang=zh],:root:where(:not([data-lang]):has(#l-zh:checked)))';
 
-export const SITE_CSS_SOURCE = `/*! Hallmark · shape: broadsheet · genre: editorial · theme: Ribbon (dealt 3/3) · hero: Banner · posture: restrained · modes: light+reading+dark · redesign: full · v2.0.0 */
-/*! Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V4 · weakest: V, archive; hairlines · finish-review: subagent · 8 findings · 8 resolved · gap: none */
-/*! Hallmark · waive 59 · broadsheet · archive editions divide by hairlines */
-/*! Hallmark · reworded "ai news, newest first" to "cicada: ai news, newest first" · gate 63 removes mid dot */
-:root{
+export const SITE_CSS_SOURCE = `:root{
   color-scheme:light dark;
   --bg:light-dark(#f8f5ef,#0b101d);
   --surface:light-dark(#fdfbf7,#111829);
@@ -115,10 +111,10 @@ export const SITE_CSS_SOURCE = `/*! Hallmark · shape: broadsheet · genre: edit
   --t-slow:300ms;
   /* the masthead's height (.mast>div's min-height plus its border): where day bars stick */
   --mast-h:calc(3.5rem + 1px);
-  --sans:ui-sans-serif,system-ui,"PingFang SC","Noto Sans SC",sans-serif;
+  --sans:ui-sans-serif,system-ui,"Segoe UI Variable","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Noto Sans SC",sans-serif;
   --display:var(--sans);
-  --serif:ui-serif,Georgia,serif;
-  --serif-zh:"Songti SC","Noto Serif SC",serif;
+  --serif:ui-serif,Georgia,Charter,serif;
+  --serif-zh:"Songti SC","STSong","SimSun","Noto Serif CJK SC","Noto Serif SC",serif;
   text-size-adjust:100%;
   scrollbar-color:var(--line-strong) transparent;
   caret-color:var(--accent);
@@ -183,7 +179,7 @@ summary::-webkit-details-marker{display:none}
 .arch::before{content:"";width:20px;height:20px;background:currentColor;mask:var(--i-arch) center/contain no-repeat}
 .tabs{display:flex;padding:4px;border-radius:6px;background:var(--sunk)}
 .tabs input,.menu input,.chips input,.alt input{position:absolute;opacity:0;width:1px;height:1px}
-.tabs label{display:grid;place-items:center;min-height:36px;min-width:44px;padding:0 12px;border-radius:4px;font-size:.875rem;font-weight:500;color:var(--muted);cursor:pointer;white-space:nowrap}
+.tabs label{display:grid;place-items:center;min-height:44px;min-width:44px;padding:0 12px;border-radius:4px;font-size:.875rem;font-weight:500;color:var(--muted);cursor:pointer;white-space:nowrap}
 :root:not([data-lang]) .tabs input:checked+label,:root[data-lang=en] label[for=l-en],:root[data-lang=zh] label[for=l-zh],:root[data-lang=both] label[for=l-both]{color:var(--ink);font-weight:600;background:var(--raised);box-shadow:0 1px 2px var(--shade),0 0 0 1px var(--line)}
 input:focus-visible+label,.views button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .menu{position:relative}
@@ -212,7 +208,7 @@ ${TOPIC_FILTERS}
 .day.past .dbar{box-shadow:0 1px 0 var(--line)}
 .up,.newer a,.dates a{display:inline-flex;align-items:center;gap:8px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--ink);text-decoration:none;white-space:nowrap}
 .up:hover,.newer a:hover,.dates a:hover{border-color:var(--accent);color:var(--accent)}
-.up{flex:none;min-height:36px;padding:0 12px;font-size:.82rem;font-weight:500}
+.up{flex:none;min-height:44px;padding:0 12px;font-size:.82rem;font-weight:500}
 .up::before,.newer a[rel=next]::before,.eds a::after,.from a::after{content:"";width:7px;height:7px;border-top:2px solid var(--accent);transform:rotate(45deg);flex:none}
 .up::before,.newer a[rel=next]::before{border-left:2px solid var(--accent);transform:translateY(2px) rotate(45deg)}
 .feed>.day:first-of-type:not(.past) .up{display:none}
@@ -230,7 +226,7 @@ main:focus:not(:focus-visible),.dh h2:focus:not(:focus-visible){outline:none}
 .listen{flex:1 1 20rem;max-width:30rem}
 .mod+.mod{margin-top:24px}
 .mh{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding-bottom:12px;border-bottom:1px solid var(--line-strong)}
-.mh h3{font:500 1.12rem/1.3 var(--display);letter-spacing:-.015em;color:var(--ink)}
+.mh h3{font:600 1.12rem/1.3 var(--display);letter-spacing:-.015em;color:var(--ink)}
 .ct{display:grid;place-items:center;font-size:.82rem;font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums}
 .mh p{flex-basis:100%;font-size:.875rem;color:var(--muted)}
 :root:has(.chips input:not(#c-all):checked) .mh .ct{display:none}
@@ -281,7 +277,7 @@ details[open]>summary .dek{display:none}
 .lead summary,.feat summary{padding:20px 0}
 .lead summary{gap:12px}
 .feat{border-top:1px solid var(--line)}
-.lead h4{font:400 clamp(1.55rem,1.15rem + 1.6vw,2.45rem)/1.08 var(--display);letter-spacing:-.03em}
+.lead h4{font:500 clamp(1.55rem,1.15rem + 1.6vw,2.45rem)/1.08 var(--display);letter-spacing:-.03em}
 .lead h4::after{top:.38em}
 .feat h4{font:500 clamp(1.12rem,1rem + .45vw,1.38rem)/1.22 var(--display);letter-spacing:-.02em}
 .lead h4 [lang=zh-Hans],.feat h4 [lang=zh-Hans]{line-height:1.32;letter-spacing:0}
@@ -300,7 +296,7 @@ details[open]>summary .wt{display:none}
 .row .dek{font-size:.94rem;line-height:1.54}
 .row .b{padding:0 0 20px}
 .brief .row summary{padding:12px 0;gap:4px}
-.brief .row h4{font:400 .97rem/1.4 var(--sans)}
+.brief .row h4{font:500 .97rem/1.4 var(--sans)}
 
 /* an opened story */
 .b{display:flex;flex-direction:column;align-items:flex-start;gap:16px}

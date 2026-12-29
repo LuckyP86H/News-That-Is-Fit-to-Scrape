@@ -30,7 +30,9 @@
   --color-status-err-bg: oklch(90.5% 0.028 24.8);
 
   /* Fonts */
-  --font-display: var(--font-instrument-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-display:
+    var(--font-instrument-sans), ui-sans-serif, system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    sans-serif;
   --font-body:
     var(--font-figtree), ui-sans-serif, system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;

@@ -64,9 +64,8 @@ describe('site design-system regression gates', () => {
   const activeCss = stripCssComments(SITE_CSS_SOURCE);
   const rules = cssRules(SITE_CSS_SOURCE);
 
-  test('minified stylesheet preserves the Hallmark stamp on line 1 and stays self-contained', () => {
-    const firstLine = minifiedCss.split('\n')[0] ?? '';
-    expect(firstLine).toMatch(/^\/\* Hallmark /);
+  test('minified stylesheet ships no process banners and stays self-contained', () => {
+    expect(minifiedCss).not.toMatch(/Hallmark/);
     expect(minifiedCss).not.toMatch(/https?:\/\//i);
     expect(minifiedCss).not.toMatch(/@import\b/i);
 
