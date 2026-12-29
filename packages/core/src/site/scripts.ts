@@ -94,10 +94,11 @@ export const APP_JS_SOURCE = `
     if (!menu.contains(event.relatedTarget || menu)) menu.open = false;
   });
   document.addEventListener('keydown', function (event) {
-    if (event.key === 'Escape' && menu && menu.open) {
-      menu.open = false;
-      menu.querySelector('summary').focus();
-    }
+    if (!menu || !menu.open) return;
+    if (event.key === 'Enter' && event.target.name === 'theme') event.preventDefault();
+    else if (event.key !== 'Escape') return;
+    menu.open = false;
+    menu.querySelector('summary').focus();
   });
 
   // Read marks, kept per day: a story counts as read once it has been opened

@@ -307,7 +307,7 @@ function feedPage(input: PublishedEditionInput, title: string): string {
     // loaded on every feed page.
     player: true,
     body: [
-      '<main id="main" class="w feed">',
+      '<main id="main" tabindex="-1" class="w feed">',
       `<h1 class="sr">${BRAND}: ${bi('AI news, newest first', 'AI 新闻，最新在前')}</h1>`,
       newerDays(input.nextDate),
       // Only when the opening day has two topics to choose between: on a day
@@ -390,7 +390,7 @@ export function renderArchivePage(entries: PublishedIndexEntry[]): string {
     title: `${BRAND}: All editions`,
     player: false,
     body: [
-      '<main id="main" class="w archive">',
+      '<main id="main" tabindex="-1" class="w archive">',
       `<header class="ah"><h1>${bi('All editions', '全部期刊')}</h1><p>${bi(
         `${editions.length} ${editions.length === 1 ? 'edition' : 'editions'}, newest first`,
         `共 ${editions.length} 期，最新在前`,
@@ -413,7 +413,7 @@ export function renderIndexPage(entries: PublishedIndexEntry[], latest?: LatestE
     title: BRAND,
     player: false,
     body: [
-      '<main id="main" class="w archive">',
+      '<main id="main" tabindex="-1" class="w archive">',
       `<header class="ah"><h1>${BRAND}</h1></header>`,
       ...(editions.length === 0
         ? [`<p class="empty">${bi('No editions published yet.', '还没有发布任何一期。')}</p>`]
