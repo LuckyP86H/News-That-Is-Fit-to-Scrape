@@ -9,13 +9,21 @@ const STATUS_STYLES: Record<string, string> = {
 };
 const FALLBACK_STYLE = 'bg-sunk text-ink-2';
 
+const STATUS_LABELS: Record<string, string> = {
+  published: 'Published',
+  rejected: 'Rejected',
+  draft: 'Draft',
+};
+
 export default function EditionStatusBadge({ status }: { status: string }) {
+  const label = STATUS_LABELS[status] ?? status.replace(/-/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
   return (
     <span
       data-testid="edition-status"
+      data-status={status}
       className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-pill px-2.5 py-1 text-xs font-medium leading-none ${STATUS_STYLES[status] ?? FALLBACK_STYLE}`}
     >
-      {status}
+      {label}
     </span>
   );
 }

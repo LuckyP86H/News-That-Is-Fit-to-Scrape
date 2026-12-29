@@ -128,7 +128,7 @@ Dark mode disables drop shadows completely; depth comes strictly from stepped su
 
 - **4px spacing scale:** All spacing snaps to `4px` steps (`4, 8, 12, 16, 20, 24, 32, 40, 48, 64px` on site; Tailwind v4 `0.25rem = 4px` scale in console).
 - **Layout containers:**
-  - Site: `.w` max-width `76rem` (`--p: 16px` phone, `24px` at `>=40rem`, `32px` at `>=64rem`); `.tx` prose measure `65ch` (`42rem` inside expanded lead); `--mast-h: calc(3.5rem + 1px)`; `.mini`/`.pp` max-width `44rem`.
+  - Site: `.w` max-width `76rem` (`--p: 16px` phone, `24px` at `>=40rem`, `32px` at `>=64rem`); `.tx` prose measure `65ch` (`42rem` inside expanded lead); `--mast-h: calc(4rem + 1px)`; `.mini`/`.pp` max-width `44rem`.
   - Console: `--container: 72rem` (`max-w-6xl`, `px-6`), `--rule-hair: 1px`, `--tracking-display: -0.025em`.
 - **Radii:**
   - Site: `4px` (badges, active tab inner pill, source links, notices, focus rings, `.wt`/`.why` right corners `0 4px 4px 0`), `6px` (buttons, tab shell, menu rows, archive date tiles, skip link), `12px` (`.lc`, `.load`, `.menu fieldset`, `.mini`, `.pp`), `50%` (`.play`, `.sp`, `.ar`, `.x`).
@@ -145,20 +145,20 @@ Dark mode disables drop shadows completely; depth comes strictly from stepped su
 
 - **Hard constraints:** Strict CSP (`font-src 'self'`; `style-src 'self'`; zero external hosts; zero `@font-face url()` — only inline SVG mask data URIs) and `30.5 KB` gzipped first-visit page budget.
 - **Stacks (`styles.ts`):**
-  - `--sans: ui-sans-serif, system-ui, "PingFang SC", "Noto Sans SC", sans-serif`
+  - `--sans: ui-sans-serif, system-ui, "Segoe UI Variable", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif`
   - `--display: var(--sans)`
-  - `--serif: ui-serif, Georgia, serif` (Reading theme `.tx` only: `1.12rem / 1.75`)
-  - `--serif-zh: "Songti SC", "Noto Serif SC", serif` (Reading theme `.tx:lang(zh-Hans)` only: `line-height: 1.9`)
+  - `--serif: ui-serif, Georgia, Charter, serif` (Reading theme `.tx` only: `1.12rem / 1.75`)
+  - `--serif-zh: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", "Noto Serif SC", serif` (Reading theme `.tx:lang(zh-Hans)` only: `line-height: 1.9`)
 - **Weight discipline (strictly 3 running weights: `400`, `500`, `600`):**
-  - Display heads (`h1`, `h2`, `.lead h4`, `.month h2`) are upright `400` (`letter-spacing: -.03em`, `font-synthesis: none`, `text-wrap: balance`).
-  - Subheads and UI labels (`.brand span`, `.mh h3`, `.feat h4`, `.row h4`, buttons, tabs, chips) use `500`.
-  - `600` is reserved for `b`/`strong`, active tab/chip states, `Latest` pill, `"Why it matters"` caption, and player headings/controls.
+  - Display date & archive heads (`h1`, `h2`, `.month h2`) are upright `400` (`letter-spacing: -.03em`, `font-synthesis: none`, `text-wrap: balance`).
+  - Story heads and UI labels (`.brand span`, `.lead h4`, `.feat h4`, `.row h4`, `.brief .row h4`, buttons, tabs, chips) use `500`.
+  - `600` is reserved for section heads (`.mh h3`), `b`/`strong`, active tab/chip states, `Latest` pill, `"Why it matters"` caption, and player headings/controls.
   - CJK prose uses `:lang(zh-Hans)` with `text-autospace: normal`, `letter-spacing: 0` on display heads, and `1.85` line-height (`1.9` in Reading serif). Tabular figures (`font-variant-numeric: tabular-nums`) apply to all counts, dates, and durations.
 
 ### `apps/console` — Paired Editorial Grotesk + Technical Outlier
 
 - **Stacks (`apps/console/app/layout.tsx` & `tokens.css` via `next/font/google`, `display: 'swap'`):**
-  - `--font-display`: `Instrument Sans` (`400`, `500`, `600`) → `var(--font-instrument-sans), ui-sans-serif, system-ui, sans-serif`
+  - `--font-display`: `Instrument Sans` (`400`, `500`, `600`) → `var(--font-instrument-sans), ui-sans-serif, system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif`
   - `--font-body`: `Figtree` (`400`, `500`, `600`) → `var(--font-figtree), ui-sans-serif, system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif`
   - `--font-mono`: `JetBrains Mono` (`400` only) → `var(--font-jetbrains-mono), ui-monospace, monospace` — **outlier face strictly for `<code>`, ISO edition dates, and workflow identifiers**.
 - **Utility discipline:** Use Tailwind v4 `@theme static` semantic utilities exclusively (`bg-paper*`, `bg-sunk`, `text-ink*`, `text-muted`, `border-rule*`, `bg-accent*`, `text-status-*`, `bg-status-*-bg`, `rounded-card/part/pill`, `shadow-part/panel`). **Zero** stock Tailwind color palette classes (`zinc`, `slate`, `gray`, `blue`, `green`, `red`, `amber`, etc.).
@@ -195,17 +195,17 @@ Dark mode disables drop shadows completely; depth comes strictly from stepped su
 
 ### `apps/site` — Editorial Broadsheet Patterns
 
-1. **Masthead & Topic Desk Strip:** Sticky `3.5rem` translucent `.mast` with Cicada mark, archive link, zero-JS radio language tabs (`EN / 中文 / 对照`), and `<details>` theme menu (`Auto / Light / Reading / Dark`); flat hairline `.topics` strip with `2px` bottom rule and `14px` SVG-mask topic glyphs.
+1. **Masthead & Topic Desk Strip:** Sticky `4rem` translucent `.mast` with Cicada mark, archive link, zero-JS radio language tabs (`EN / 中文 / 对照`), and `<details>` theme menu (`Auto / Light / Reading / Dark`); flat hairline `.topics` strip with `2px` bottom rule and `14px` SVG-mask topic glyphs.
 2. **Frontispiece & Sticky Day Bar:** `.dbar` sticks beneath masthead (`--mast-h`), revealing `.dd` when `.dh` scrolls away (`IntersectionObserver`, visible without JS) and offering `.up` jump-back; `.dhead` pairs `.folio` (`Latest` + weekday), display `h2` date, tabular `.meta`, and `.listen` instrument.
-3. **Hairline Lead + Featured (`.top`):** Desktop `1.55fr / 1fr` broadsheet front page — lead carries a `2px solid var(--lead-c)` top rule, right `1px` hairline, extended first-sentence `.dek`, and `.wt` (`Why it matters`, `3px` left accent border on `--wash`). Opening the lead expands it to `1/-1` (`42rem` prose + right action rail) and drops the 2 featured stories into `1fr 1fr` beneath; featured items expand in place (`align-items: start`) with zero stretched empty slabs.
+3. **Hairline Lead + Featured (`.top`):** Desktop `1.55fr / 1fr` broadsheet front page — lead carries a `2px solid var(--lead-c)` top rule, right `1px` hairline, quiet `10%` `--cat` tinted topic tags (`.k b`, `4px` radius, `>= 5.0:1` AA contrast in all 3 themes), extended first-sentence `.dek`, and `.wt` (`Why it matters`, `3px` left accent border on `--wash`). Opening the lead expands it to `1/-1` (`42rem` prose + right action rail) and drops the 2 featured stories into `1fr 1fr` beneath; featured items expand in place (`align-items: start`) with zero stretched empty slabs.
 4. **Center-Divided `More stories` (`.more`):** Single hairline column on phone; 2-column grid (`column-gap: 48px`) with `1px` center vertical rule (`.list::before`) at `>=40rem`, odd last story spanning `1/-1` cleanly, expanding in place.
-5. **Single-Column `Headlines only` (`.brief`):** Compact single-column hairline ledger (`400 .97rem`, `12px 0` rows) for headline-only items with explanatory header note.
+5. **Single-Column `Headlines only` (`.brief`):** Compact single-column hairline ledger capped at `max-width: 46rem` (`500 .97rem`, `12px 0` rows) so headline-only items stay within comfortable editorial measure without two-column orphans.
 6. **Machined Studio Audio Deck & Transcript Sheet:** `.lc` listen instrument, fixed bottom `.mini` dock (hides `.rate` below `40rem`, fades away when `.pp[open]` is open), and `<dialog class="pp">` transcript/chapter sheet with `3px` left active-turn highlight.
 
 ### `apps/console` — Task-First Operator Workbench Patterns
 
-1. **Sticky Switchboard + Ledger (`/`):** `max-w-6xl` grid (`lg:grid-cols-[minmax(21rem,0.92fr)_minmax(0,1.25fr)]`) pairing the sticky Today's Edition switchboard (`from-panel-hi to-paper-2`, `shadow-panel`, stage pill, GPU `scaleX` progress bar, hairline `<dl>` live evidence, gated `Run now` / `Approve` / `Reject` actions) with the hairline-divided Recent Editions ledger (`bg-paper-2`, `divide-y divide-rule`, `min-h-12` rows, `bg-accent-soft/45` highlight on today, mono dates, `EditionStatusBadge`, trailing chevron).
-2. **Paired Bilingual Edition Audit Desk + Sticky Story Index (`/editions/[date]`):** Breadcrumb (`Today`), `Cicada: <date>` heading + status badge, hairline `<dl>` summary bar (`Stories`, `Saved deep dives`, optional `Unavailable today`), then `lg:grid-cols-[16rem_minmax(0,1fr)]` pairing a sticky left story index rail (collapsible `<details>` on mobile) with hairline-divided `<article>` rows featuring aligned EN/中文 headlines, side-by-side EN/中文 summaries (`xl:grid-cols-2` with hairline divider), `<dl>` `Vocabulary 词汇`, and inline `Sources`.
+1. **Sticky Switchboard + Ledger (`/`):** `max-w-6xl` grid (`lg:grid-cols-[minmax(21rem,0.92fr)_minmax(0,1.25fr)]`) pairing the sticky Today's Edition switchboard (`from-panel-hi to-paper-2`, `shadow-panel`, human-readable sentence-case stage pill, GPU `scaleX` progress bar, hairline `<dl>` live evidence, gated `Run now` / `Approve` / `Reject` actions) with the hairline-divided Recent Editions ledger (`bg-paper-2`, `divide-y divide-rule`, `min-h-12` rows, `bg-accent-soft/45` highlight on today, mono dates, `EditionStatusBadge`, trailing chevron).
+2. **Paired Bilingual Edition Audit Desk + Sticky Story Index (`/editions/[date]`):** Breadcrumb (`Today`), `Cicada: <date>` heading + status badge, hairline `<dl>` summary bar (`Stories`, `Saved deep dives`, optional `Unavailable today`), then `lg:grid-cols-[17rem_minmax(0,1fr)]` pairing a bilingual sticky left story index rail (showing EN + truncated ZH headlines, collapsible `<details>` on mobile) with hairline-divided `<article>` rows featuring aligned EN/中文 headlines, side-by-side EN/中文 summaries (`xl:grid-cols-2` with hairline divider), `<dl>` `Vocabulary 词汇`, inline `Sources`, and visible `:target` / `:focus-visible` jump landing.
 3. **Idle Secondary Pill vs Active Enclosed Deep Dive Panel (`DeepDive`):** When idle (no running workflow, telemetry, message, or saved briefing), render only a standalone secondary `rounded-pill` button (`border-rule bg-paper-2`) directly in flow with no wrapper box. Once active, promote into an enclosed `rounded-part border border-rule bg-paper-2 px-4 py-3.5` well with inline `<dl>` Stage/Tools/Steps telemetry and top-ruled briefing prose.
 
 ### Complementary Skill Governance (Non-Overlapping Boundaries)
@@ -222,11 +222,12 @@ Dark mode disables drop shadows completely; depth comes strictly from stepped su
 
 - [ ] **Contrast (WCAG 2.2 AA):** `>= 4.5:1` for all text, links, warnings, topic inks, and deck captions on every surface in Light, Reading (site), and Dark (`packages/core/test/site-themes.test.ts` green); `>= 3:1` for focus rings, borders, status indicators, and active controls.
 - [ ] **Token hygiene:** Zero pure `#000`/`#fff` literals; zero color literals outside token blocks; zero stock Tailwind palette classes (`zinc`, `slate`, `blue`, `green`, `red`, `amber`, etc.) in `apps/console`.
-- [ ] **Focus & keyboard:** Instant `:focus-visible` (`2px solid`, `outline-offset: 2px`, zero outline transition); skip link works on first Tab; `focus-not-obscured` honored (`scroll-padding-top: calc(var(--mast-h) + 56px + env(safe-area-inset-top))` and `scroll-padding-bottom: 92px` on site; `scroll-mt-6` on console stories).
-- [ ] **Targets & interactive states:** Touch targets `>= 44x44px` (`min-h-11`) on mobile and primary controls; explicit `:hover`, `:active` (`translateY(1px)`), and `:disabled` (`opacity: 0.55; cursor: not-allowed`) states; no horizontal overflow (`overflow-x: clip`) at `320px`/`375px`.
+- [ ] **Focus & keyboard:** Instant `:focus-visible` (`2px solid`, `outline-offset: 2px`, zero outline transition); skip link works on first Tab and lands visibly on `#main`; `focus-not-obscured` honored (`scroll-padding-top: calc(var(--mast-h) + 56px + env(safe-area-inset-top))` and `:root.listening` `scroll-padding-bottom: calc(104px + env(safe-area-inset-bottom))` on site; `scroll-mt-8` + visible `:target` / `:focus-visible` landing on console `#story-N`).
+- [ ] **Targets & interactive states:** Touch targets `>= 44x44px` (`min-h-11`, `.tabs label`, `.up`) on mobile and primary controls; explicit `:hover`, `:active` (`translateY(1px)`), and `:disabled` (`opacity: 0.55; cursor: not-allowed`) states; no horizontal overflow (`overflow-x: clip`) at `320px`/`375px`.
 - [ ] **Motion & GPU discipline:** `prefers-reduced-motion` disables transitions/animations cleanly; GPU-composited `transform`/`opacity` only (e.g. `scaleX` progress bar); zero `transition: all`, zero `transition-[width]`, zero hover card lift.
 - [ ] **Zero-JS & progressive enhancement (`apps/site`):** Language tabs, theme switcher, topic filters, `<details>` stories, `.dd` date fallback, native `<audio>`, and previous-day link all operate with JS disabled (`@supports not selector(:has(a))` intact).
-- [ ] **CSP & page-weight ceilings (`apps/site`):** Strict `font-src 'self'` / `style-src 'self'` with zero external hosts and zero `@font-face url()`; first visit `< 112 KB` raw and `< 30.5 KB` gzipped; further day HTML `< 52 KB` raw and `< 13.5 KB` gzipped (`packages/core/test/site.test.ts` green).
+- [ ] **CSP, hygiene & page-weight ceilings (`apps/site`):** Strict `font-src 'self'` / `style-src 'self'` with zero external hosts, zero `@font-face url()`, and zero shipped process banners in minified CSS; first visit `< 112 KB` raw and `< 30.5 KB` gzipped; further day HTML `< 52 KB` raw and `< 13.5 KB` gzipped (`packages/core/test/site.test.ts` green).
+- [ ] **Zero token drift:** `DESIGN.md` token tables match `packages/core/src/site/styles.ts` and `apps/console/app/tokens.css` verbatim (enforced by `site-design-system.test.ts` and `design-tokens.test.ts`).
 
 ---
 

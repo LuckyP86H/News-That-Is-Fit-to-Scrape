@@ -12,7 +12,11 @@ export default async function Home() {
   const editions = listEditionRows();
 
   return (
-    <main id="main" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-6 py-8 focus:outline-none">
+    <main
+      id="main"
+      tabIndex={-1}
+      className="mx-auto w-full max-w-6xl flex-1 px-6 py-8 rounded-part focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+    >
       <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(21rem,0.92fr)_minmax(0,1.25fr)]">
         <div className="min-w-0 lg:sticky lg:top-8">
           <div className="flex items-baseline lg:min-h-8 lg:items-end">

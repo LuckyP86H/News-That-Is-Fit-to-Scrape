@@ -28,18 +28,42 @@ import type { ActionOutcome, ProgressState } from '@/lib/temporal';
 
 const POLL_MS = 3_000;
 
-function stageLabel(state: ProgressState): string {
+const STAGE_LABELS: Record<string, string> = {
+  'not-started': 'Not started',
+  'waiting-for-wake': 'Waiting for wake',
+  fetching: 'Fetching',
+  deduping: 'Deduplicating',
+  clustering: 'Clustering',
+  enriching: 'Enriching',
+  summarizing: 'Summarizing',
+  rendering: 'Rendering',
+  'awaiting-approval': 'Awaiting approval',
+  publishing: 'Publishing',
+  published: 'Published',
+  rejected: 'Rejected',
+  draft: 'Draft',
+  failed: 'Failed',
+  retrying: 'Retrying',
+  'no-worker': 'No worker',
+  unreachable: 'Unreachable',
+};
+
+function rawStage(state: ProgressState): string {
   if (state.kind === 'running') return state.progress.stage;
   if (state.kind === 'finished') return state.result.stage;
   if (state.kind === 'failed') return 'failed';
   if (state.kind === 'retrying') return 'retrying';
-  if (state.kind === 'no-worker') return 'no worker';
-  if (state.kind === 'not-running') return state.editionStatus ?? 'not started';
+  if (state.kind === 'no-worker') return 'no-worker';
+  if (state.kind === 'not-running') return state.editionStatus ?? 'not-started';
   return 'unreachable';
 }
 
+function formatStage(stage: string): string {
+  return STAGE_LABELS[stage] ?? stage.replace(/-/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+}
+
 function stageBadgeTone(state: ProgressState): string {
-  const stage = stageLabel(state);
+  const stage = rawStage(state);
   if (stage === 'published') return 'bg-status-ok-bg text-status-ok';
   if (stage === 'failed' || stage === 'unreachable' || stage === 'rejected') {
     return 'bg-status-err-bg text-status-err';
@@ -47,7 +71,7 @@ function stageBadgeTone(state: ProgressState): string {
   if (
     stage === 'awaiting-approval' ||
     stage === 'retrying' ||
-    stage === 'no worker' ||
+    stage === 'no-worker' ||
     stage === 'waiting-for-wake' ||
     stage === 'draft'
   ) {
@@ -159,7 +183,8 @@ export default function EditionPanel({
   const total = progress?.storiesTotal ?? 0;
   const done = progress?.storiesDone ?? 0;
   const pct = total > 0 ? Math.round((done / total) * 100) : 0;
-  const stage = stageLabel(state);
+  const stage = rawStage(state);
+  const stageText = formatStage(stage);
   const isRunning = state.kind === 'running';
   const isFinished = state.kind === 'finished';
   const displayPct = Math.min(100, Math.max(0, isFinished && state.result.stage === 'published' ? 100 : pct));
@@ -203,9 +228,10 @@ export default function EditionPanel({
           </h2>
           <span
             data-testid="edition-stage"
+            data-stage={stage}
             className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-pill px-2.5 py-1 text-xs font-medium leading-none transition-colors duration-[140ms] ease-[var(--ease)] motion-reduce:transition-none ${stageBadgeTone(state)}`}
           >
-            {stage}
+            {stageText}
           </span>
         </div>
         <Link
@@ -296,7 +322,7 @@ export default function EditionPanel({
       )}
       {state.kind === 'not-running' && state.editionStatus && (
         <p className="mt-5 text-sm leading-relaxed text-ink-2">
-          Not running. Stored edition status: {state.editionStatus}.
+          Not running. Stored edition status: {formatStage(state.editionStatus)}.
         </p>
       )}
 
@@ -441,7 +467,7 @@ export default function EditionPanel({
         <p id="edition-approval-wait" className="mt-4 text-sm leading-relaxed text-muted">
           Approve and Reject become available at{' '}
           <code className="rounded-sm bg-sunk px-1.5 py-0.5 font-mono text-xs text-ink">awaiting-approval</code>. The
-          edition is {stage} right now, so the workflow would refuse an update.
+          edition is {stageText.toLowerCase()} right now, so the workflow would refuse an update.
         </p>
       )}
 

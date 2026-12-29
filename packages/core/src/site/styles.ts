@@ -110,7 +110,7 @@ export const SITE_CSS_SOURCE = `:root{
   --t-med:220ms;
   --t-slow:300ms;
   /* the masthead's height (.mast>div's min-height plus its border): where day bars stick */
-  --mast-h:calc(3.5rem + 1px);
+  --mast-h:calc(4rem + 1px);
   --sans:ui-sans-serif,system-ui,"Segoe UI Variable","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Noto Sans SC",sans-serif;
   --display:var(--sans);
   --serif:ui-serif,Georgia,Charter,serif;
@@ -166,7 +166,7 @@ summary::-webkit-details-marker{display:none}
 /* masthead */
 .mast,.dbar{position:sticky;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:saturate(1.4) blur(12px)}
 .mast{top:0;z-index:20;padding-top:env(safe-area-inset-top);border-bottom:1px solid var(--line)}
-.mast>div{display:flex;align-items:center;gap:8px;min-height:3.5rem}
+.mast>div{display:flex;align-items:center;gap:8px;min-height:4rem;padding-block:4px}
 .brand{display:flex;align-items:center;gap:8px;min-width:44px;min-height:44px;margin-right:auto;color:var(--ink);text-decoration:none;white-space:nowrap}
 .brand svg{width:28px;height:28px;fill:var(--glow);flex:none}
 .brand svg g{fill:var(--ink)}
@@ -261,7 +261,7 @@ main:focus:not(:focus-visible),.dh h2:focus:not(:focus-visible){outline:none}
 details[open]>summary h4::after{transform:translateY(3px) rotate(225deg)}
 .k{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0;font-size:.82rem;line-height:1.4;color:var(--muted)}
 .k>span{min-width:0;overflow-wrap:anywhere;font-weight:500}
-.k b{display:inline-flex;align-items:center;gap:4px;flex:none;color:var(--cat);font-size:.82rem}
+.k b{display:inline-flex;align-items:center;gap:4px;flex:none;padding:2px 8px;border-radius:4px;background:color-mix(in srgb,var(--cat) 10%,transparent);color:var(--cat);font-size:.82rem}
 .k b::before{content:"";width:14px;height:14px;background:currentColor;mask:var(--glyph) center/contain no-repeat;flex:none}
 /* the teaser is the summary's first sentence, whole; the line cut is only a safety net for a very long one */
 .dek{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden;color:var(--text);font-size:.94rem;line-height:1.58}
@@ -295,6 +295,7 @@ details[open]>summary .wt{display:none}
 .row h4{font:500 1.06rem/1.36 var(--display);letter-spacing:-.01em}
 .row .dek{font-size:.94rem;line-height:1.54}
 .row .b{padding:0 0 20px}
+.brief .list{max-width:46rem}
 .brief .row summary{padding:12px 0;gap:4px}
 .brief .row h4{font:500 .97rem/1.4 var(--sans)}
 
@@ -567,7 +568,7 @@ ${topicNames('zh').replace(/^/gm, '& ')}
   .fresh{animation:in var(--t-slow) var(--ease) both}
   .load[data-state=busy] .ar::before{animation:spin .8s linear infinite}
 }
-@media (forced-colors:active){.tabs label,.chips label,.alt,.menu label,.play,.mini,.pp,.fail,.mini>progress{border:1px solid ButtonText}.play::before,.sp::after,.menu>summary::before,.arch::before,.k b::before,.chips label[data-c]::before{forced-color-adjust:none;color:ButtonText}.mini>progress{forced-color-adjust:none;--glow:Highlight}.tabs input:checked+label,.chips input:checked+label,.alt:has(:checked),.menu input:checked+label,.scroll button[aria-current=true],.views button[aria-pressed=true]{outline:2px solid Highlight;outline-offset:-2px}}
+@media (forced-colors:active){.tabs label,.chips label,.alt,.menu label,.play,.mini,.pp,.fail,.mini>progress,.k b{border:1px solid ButtonText}.play::before,.sp::after,.menu>summary::before,.arch::before,.k b::before,.chips label[data-c]::before{forced-color-adjust:none;color:ButtonText}.mini>progress{forced-color-adjust:none;--glow:Highlight}.tabs input:checked+label,.chips input:checked+label,.alt:has(:checked),.menu input:checked+label,.scroll button[aria-current=true],.views button[aria-pressed=true]{outline:2px solid Highlight;outline-offset:-2px}}
 @media print{.mast,.mini,.dbar,.pp,.topics,.lc,.older,.newer,.sp,.s h4::after,.alt{display:none}.lead,.feat,.list,.more .row{box-shadow:none;border:1px solid var(--line-strong)}}
 @supports not selector(:has(a)){.zh{display:revert}}
 `;

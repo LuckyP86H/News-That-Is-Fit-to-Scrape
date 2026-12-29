@@ -1,5 +1,7 @@
 // Automated design-system regression gates for the Hallmark Ribbon broadsheet site.
 // Encodes structural, color, typographic, and markup invariants so they stay enforced in `pnpm check`.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import {
   type PublishedEditionInput,
@@ -181,6 +183,56 @@ describe('site design-system regression gates', () => {
       for (const card of listenCards) {
         expect(card, `${label} .lc markup must not contain middle dots`).not.toContain('·');
       }
+    }
+  });
+
+  test('DESIGN.md site token tables stay in sync with SITE_CSS_SOURCE (zero silent drift)', () => {
+    const designMd = readFileSync(join(import.meta.dirname, '..', '..', '..', 'DESIGN.md'), 'utf8');
+
+    const rootPairs = new Map<string, [string, string]>();
+    for (const [, name, lightHex, darkHex] of SITE_CSS_SOURCE.matchAll(
+      /--([\w-]+):light-dark\((#[0-9a-f]{3,8}),(#[0-9a-f]{3,8})\)/gi,
+    )) {
+      if (name && lightHex && darkHex) rootPairs.set(name, [lightHex.toLowerCase(), darkHex.toLowerCase()]);
+    }
+    const paperBlock = /:root\[data-theme=paper\]\{\n {2}color-scheme:light;\n([\s\S]*?)\n\}/.exec(
+      SITE_CSS_SOURCE,
+    )?.[1];
+    expect(paperBlock, 'SITE_CSS_SOURCE must keep :root[data-theme=paper] block').toBeTruthy();
+    const paperTokens = new Map<string, string>();
+    for (const [, name, hex] of (paperBlock ?? '').matchAll(/--([\w-]+):(#[0-9a-f]{3,8})/gi)) {
+      if (name && hex) paperTokens.set(name, hex.toLowerCase());
+    }
+
+    const sitePaletteSection =
+      /### Site Color Palette[\s\S]*?(?=### Site Machined Studio Audio Deck)/.exec(designMd)?.[0] ?? '';
+    const paletteRows = [
+      ...sitePaletteSection.matchAll(
+        /^\|\s*`--([\w-]+)`\s*\|\s*`(#[0-9a-f]{3,8})`\s*\|\s*`(#[0-9a-f]{3,8})`[^|]*\|\s*`(#[0-9a-f]{3,8})`\s*\|/gim,
+      ),
+    ];
+    expect(paletteRows.length).toBeGreaterThanOrEqual(14);
+    for (const [, name, docLight, docPaper, docDark] of paletteRows) {
+      if (!name || !docLight || !docPaper || !docDark) continue;
+      expect(rootPairs.get(name), `DESIGN.md --${name} light/dark must match styles.ts`).toEqual([
+        docLight.toLowerCase(),
+        docDark.toLowerCase(),
+      ]);
+      const expectedPaper = paperTokens.get(name) ?? rootPairs.get(name)?.[0];
+      expect(expectedPaper, `DESIGN.md --${name} reading hex must match styles.ts`).toBe(docPaper.toLowerCase());
+    }
+
+    const topicSection = /### Site Topic Ink Pairs[\s\S]*?(?=### Console Palette)/.exec(designMd)?.[0] ?? '';
+    const topicRows = [
+      ...topicSection.matchAll(/^\|\s*`--(cat-[\w-]+)`\s*\|\s*`(#[0-9a-f]{3,8})`\s*\|\s*`(#[0-9a-f]{3,8})`\s*\|/gim),
+    ];
+    expect(topicRows.length).toBe(7);
+    for (const [, name, docLight, docDark] of topicRows) {
+      if (!name || !docLight || !docDark) continue;
+      expect(rootPairs.get(name), `DESIGN.md --${name} must match styles.ts`).toEqual([
+        docLight.toLowerCase(),
+        docDark.toLowerCase(),
+      ]);
     }
   });
 });

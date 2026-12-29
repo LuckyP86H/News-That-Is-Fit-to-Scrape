@@ -11,6 +11,10 @@ import type { ActionOutcome, DeepDiveState } from '@/lib/temporal';
 
 const POLL_MS = 2_000;
 
+function formatDeepDiveStage(stage: string): string {
+  return stage.replace(/-/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+}
+
 export default function DeepDive({ storyId, stored }: { storyId: number; stored: string | null }) {
   const [state, setState] = useState<DeepDiveState>({ kind: 'none' });
   const [briefing, setBriefing] = useState<string | null>(stored);
@@ -116,7 +120,9 @@ export default function DeepDive({ storyId, stored }: { storyId: number; stored:
             <div className="flex items-baseline gap-1.5">
               <dt className="font-medium text-muted">Stage</dt>
               <dd className="font-medium text-ink">
-                <span data-testid="deep-dive-stage">{progress.stage}</span>
+                <span data-testid="deep-dive-stage" data-stage={progress.stage}>
+                  {formatDeepDiveStage(progress.stage)}
+                </span>
               </dd>
             </div>
             {progress.toolCalls.length > 0 && (

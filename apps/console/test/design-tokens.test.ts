@@ -244,4 +244,28 @@ describe('console OKLCH token WCAG contrast gates', () => {
       expectContrast('focus', 'paper-2', 3.0);
     });
   });
+
+  test('DESIGN.md console palette table stays in sync with apps/console/app/tokens.css (zero silent drift)', () => {
+    const designMd = readFileSync(join(ROOT, '..', '..', 'DESIGN.md'), 'utf8');
+    const consoleSection =
+      /### Console Palette & Semantic Status Pairs[\s\S]*?(?=### Machined Elevation Tokens)/.exec(designMd)?.[0] ?? '';
+    const rows = [
+      ...consoleSection.matchAll(
+        /^\|\s*`--color-([\w-]+)`\s*\|\s*`(oklch\([^)]+\))`\s*\|\s*`(oklch\([^)]+\))`\s*\|/gim,
+      ),
+    ];
+    expect(rows.length).toBeGreaterThanOrEqual(20);
+
+    const parseSingle = (expr: string): Oklch => {
+      const m = /oklch\(\s*([\d.]+)(%?)\s+([\d.]+)\s+([\d.]+)\s*\)/i.exec(expr);
+      if (!m) throw new Error(`Invalid oklch expression in DESIGN.md: ${expr}`);
+      return { l: m[2] === '%' ? Number(m[1]) / 100 : Number(m[1]), c: Number(m[3]), h: Number(m[4]) };
+    };
+
+    for (const [, name, docLight, docDark] of rows) {
+      if (!name || !docLight || !docDark) continue;
+      expect(lightTokens[name], `DESIGN.md light --color-${name} must match tokens.css`).toEqual(parseSingle(docLight));
+      expect(darkTokens[name], `DESIGN.md dark --color-${name} must match tokens.css`).toEqual(parseSingle(docDark));
+    }
+  });
 });

@@ -62,6 +62,11 @@ function StoryIndexList({
               <span className="w-5 shrink-0 pt-0.5 text-xs font-medium tabular-nums text-muted">{i + 1}</span>
               <span className="block min-w-0 flex-1">
                 <span className="line-clamp-2 leading-snug">{s.headlineEn}</span>
+                {s.headlineZh && (
+                  <span lang="zh-Hans" className="mt-0.5 block truncate text-xs leading-snug text-muted">
+                    {s.headlineZh}
+                  </span>
+                )}
                 {hasDeepDive && (
                   <span className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-accent">
                     <SavedCheckIcon />
@@ -87,7 +92,11 @@ export default async function EditionPage({ params }: { params: Promise<{ date: 
   const view = getEditionView(date);
   if (!view) {
     return (
-      <main id="main" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-6 py-8 focus:outline-none">
+      <main
+        id="main"
+        tabIndex={-1}
+        className="mx-auto w-full max-w-6xl flex-1 px-6 py-8 rounded-part focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+      >
         <div className="max-w-xl border-t border-rule pt-6">
           <h1 className="min-w-0 break-words text-balance font-display text-2xl font-medium tracking-tight text-ink tabular-nums sm:text-3xl">
             Edition {date}
@@ -117,7 +126,11 @@ export default async function EditionPage({ params }: { params: Promise<{ date: 
   const savedDeepDiveCount = deepDives.filter((d) => d !== null).length;
 
   return (
-    <main id="main" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-6 py-8 focus:outline-none">
+    <main
+      id="main"
+      tabIndex={-1}
+      className="mx-auto w-full max-w-6xl flex-1 px-6 py-8 rounded-part focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+    >
       <div>
         <nav aria-label="Breadcrumb">
           <Link
@@ -174,7 +187,7 @@ export default async function EditionPage({ params }: { params: Promise<{ date: 
       {stories.length === 0 ? (
         <p className="mt-8 text-base text-muted">No summarized stories in this edition.</p>
       ) : (
-        <div className="mt-8 lg:grid lg:grid-cols-[16rem_minmax(0,1fr)] lg:items-start lg:gap-10">
+        <div className="mt-8 lg:grid lg:grid-cols-[17rem_minmax(0,1fr)] lg:items-start lg:gap-10">
           <details className="group mb-6 rounded-part border border-rule bg-paper-2 lg:hidden">
             <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-part px-4 py-3 text-sm font-medium text-ink transition-colors duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-paper-3 group-open:rounded-b-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none [&::-webkit-details-marker]:hidden">
               <span className="tabular-nums">Jump to story ({stories.length})</span>
@@ -211,7 +224,7 @@ export default async function EditionPage({ params }: { params: Promise<{ date: 
                 key={storyRefs[i]?.storyId ?? `${i}-${s.headlineEn}`}
                 id={`story-${i + 1}`}
                 tabIndex={-1}
-                className="scroll-mt-8 py-7 first:pt-0 focus:outline-none"
+                className="scroll-mt-8 rounded-part py-7 first:pt-0 target:-mx-4 target:bg-accent-soft/35 target:px-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
               >
                 <div>
                   <h2 className="flex min-w-0 items-baseline gap-2 break-words font-display text-lg font-medium leading-snug text-ink sm:text-xl">
