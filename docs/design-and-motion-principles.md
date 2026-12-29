@@ -3,26 +3,64 @@
 A reusable specification for every visual surface and figure in Cicada: the reading
 site (`packages/core/src/site/`), the operator console (`apps/console/`), and the
 architecture diagrams (`docs/`). Built on the decisions in
-[`next-phase-ui-plan.md`](next-phase-ui-plan.md).
+[`next-phase-ui-plan.md`](next-phase-ui-plan.md) and unified under Hallmark's
+**Ribbon** design system.
 
 ## 1. Core perspective: craft over toolchain size
 
 A website feels generic or AI-assembled when effects substitute for editorial
-judgment: floating hover lifts on static cards, unaligned vertical voids, curved
+judgment: boxed SaaS cards stacked around news copy, purple-to-blue gradient veneer,
+floating hover lifts, tracked all-caps chrome, unaligned vertical voids, curved
 border-shadow artifacts, mismatched surface washes, and abrupt modal snaps. Adding
 a larger animation engine does not solve any of those constraints; each figure still
 needs deliberate rules for **layout, color, captions, and timing**.
 
 Every visual choice in this project follows four rules:
 
-1. **Hierarchy before ornament.** Alignment, measure (`.tx` capped at `42rem` inside a `76rem` page), spacing rhythm,
-   and contrast carry structure. Surfaces stay quiet so headlines, first-sentence
-   teasers, and "Why it matters" takeaways carry attention.
-2. **One token system across figures.** Cool neutral paper/slate surfaces, one warm
-   amber editorial accent (`#a14600` light / `#ffb35c` dark), one deep deck palette
-   for audio, and accessible per-topic ink colours (`≥ 4.5:1` WCAG AA, gated by
-   `packages/core/test/site-themes.test.ts`). Warm Reading (`paper`) theme harmonizes
-   every accent to parchment and espresso rather than leaking cool tints.
+1. **Hierarchy before ornament.** Alignment, measure (`.tx` capped at `42rem` inside
+   a `76rem` editorial page; `72rem` / `max-w-6xl` two-zone workbench in the
+   console), a disciplined **4px spacing scale** (`--sp-1` through `--sp-16`), and
+   at most **3 font weights** per surface (`400, 500, 700` on the site;
+   `400, 500, 600` in the console) carry structure. Crisp `1px` broadsheet hairlines
+   replace boxed SaaS cards, 40px colored icon tiles, tracked uppercase labels, and
+   middle-dot metadata strings so headlines, first-sentence teasers, and
+   `"Why it matters"` takeaways carry attention.
+2. **One unified Ribbon token system across all surfaces.** The reading site, the
+   operator console, and the architecture figures share Hallmark's **Ribbon**
+   palette (`restrained` posture, zero pure `#000`/`#fff` literals, zero color
+   literals outside `:root` / `@theme static` token blocks):
+   - **Light (`dawn` warm off-white paper):** canvas `#f8f5ef`, surface `#fdfbf7`,
+     raised `#fefcf8`, sunk `#ede8de`, ink `#1a1714`, reading text `#35302a`, muted
+     `#5c554c`, hairline `#ded8cc`, strong rule `#c2b9aa`, and locked amber
+     editorial signal `#8f4300` (`#fdfbf7` on-accent ink, `#f3e7d4` soft wash).
+   - **Reading (`parchment`, site only):** warm parchment canvas `#f1e8d6`, surface
+     `#f8f2e4`, raised `#fcf8ee`, ink `#241b11`, reading text `#3c3021`, muted
+     `#60503b`, hairline `#d9cbb0`, amber-espresso accent `#7b390c`, soft wash
+     `#eadcc0`, and walnut audio deck (`#261c13 → #312419 → #3d2d1f`, solid
+     `#2d2117`), harmonizing every accent to parchment and espresso rather than
+     leaking cool tints.
+   - **Dark (`two-in-the-morning` blue-black night):** canvas `#0b101d`, surface
+     `#111829`, raised `#161f33`, sunk `#1c273f`, ink `#edeae2`, reading text
+     `#c8cdd9`, muted `#95a0b8`, hairline `#253048`, strong rule `#374666`, and
+     locked amber editorial signal `#eab56c` (`#1a1308` on-accent ink, `#27231e`
+     wash). Depth in dark mode comes from stepped surface lightness and inset
+     hairlines with drop shadows off.
+   - **Machined studio audio deck:** deep ink-slate (`#111723 → #161f2f → #1c273b`,
+     solid `#141b28`) with `#f2efe9` ink, `#b8c2d6` muted captions, and `#eab56c`
+     lit play control — replacing the old purple-to-blue gradient across Light and
+     Dark modes (and pairing with the warm walnut deck in Reading mode).
+   - **Accessible topic & status tokens:** all 7 topic inks (`--cat-models` through
+     `--cat-business`) live in `:root` and are gated at `≥ 4.5:1` WCAG AA across all
+     3 site themes by `packages/core/test/site-themes.test.ts`; the console maps
+     Ribbon semantic status tokens (`status-ok`, `status-warn`, `status-err`) via
+     Tailwind v4 `@theme static` (`apps/console/app/tokens.css`), eliminating all
+     stock Tailwind palette utilities.
+   - **Typography pairing:** `apps/site` uses zero-webfont system grotesk (`--sans`
+     / `--display`) and Reading editorial serif (`--serif` / `--serif-zh`) to honor
+     strict CSP (`font-src 'self'`, no `@font-face url()`) and the `30.5 KB`
+     gzipped first-visit budget; `apps/console` pairs `Instrument Sans` (display),
+     `Figtree` (body/UI), and `JetBrains Mono` (ISO dates, workflow IDs, tabular
+     counts) via `next/font/google`.
 3. **Motion must answer a user question.** An animation is kept only when it
    clarifies one of four things:
    - *Spatial origin / layering* — where a sheet, menu, or appended day came from.
@@ -32,38 +70,42 @@ Every visual choice in this project follows four rules:
      heading scrolls out of sight; the active transcript line handoff.
    - *Input acknowledgement* — restrained tactile response on primary controls.
 4. **Restraint by default.** Never animate cards upward on hover (`translateY` lift
-   on news cards is decorative noise), never hide news behind scroll-reveal fades,
-   never loop decorative effects, and respect `prefers-reduced-motion: reduce` on
-   every transition and keyframe.
+   on news items is decorative noise), never hide news behind scroll-reveal fades,
+   never loop decorative effects, keep `:focus-visible` outlines instant (zero
+   outline transition), and respect `prefers-reduced-motion: reduce` on every
+   transition and keyframe.
 
 ## 2. Shared motion grammar
 
 | Token | Value | Use |
 |---|---|---|
 | `--ease` | `cubic-bezier(.22, 1, .36, 1)` | Swift departure, calm settle; zero spring overshoot or bounce. |
-| `--t-fast` | `140ms` | Direct manipulation: tab/chip highlight, disclosure chevron rotation, hover hairline, theme menu settle, archive arrow nudge, tactile button press. |
+| `--t-fast` | `140ms` | Direct manipulation: tab/filter highlight, disclosure chevron rotation, hover hairline, theme menu settle, archive chevron nudge, tactile button press. |
 | `--t-med` | `220ms` | Layer and disclosure transitions: story body reveal, sticky day bar date handoff, mini-player dock/hide, full player sheet and backdrop, active transcript turn handoff. |
-| `--t-slow` | `300ms` | Structural arrivals and progress: appended previous day settling into the feed, console progress-bar width update. |
+| `--t-slow` | `300ms` | Structural arrivals and progress: appended previous day settling into the feed, console progress-bar GPU `scaleX` transform update. |
 
 - **Reduced motion (`prefers-reduced-motion: reduce`):** All keyframe arrivals and
   transitions are disabled; state changes are immediate and unambiguous.
-- **No `transition: all`:** Every transition names the exact CSS properties it
-  animates (`opacity`, `transform`, `color`, `background-color`, `border-color`,
-  `box-shadow`, or `width` on the console progress bar).
+- **No `transition: all` or layout-thrashing progress transitions:** Every
+  transition names the exact CSS properties it animates (`opacity`, `transform`,
+  `color`, `background-color`, `border-color`, `box-shadow`). The console progress
+  bar animates GPU-composited `transform: scaleX(...)` from `origin-left` instead of
+  transitioning `width`, and `:focus-visible` rings appear immediately without
+  transition lag.
 
 ## 3. Figure-by-figure visual and motion specification
 
 | Figure / surface | Layout & captions | Color & surface | Purposeful motion | Restrained / disallowed |
 |---|---|---|---|---|
-| **Masthead & controls** (`page.ts`, `styles.ts`) | Slim sticky bar (`3.5rem`); archive link, 3-way language tabs (`EN / 中文 / 对照`), theme menu (`<details>`, not the Popover API). It auto-closes on pointer choice while staying open for keyboard arrow traversal. | Translucent `--bg` with hairline `--line`; raised pill for active tab. | `140ms` tab pill & icon hover; `140ms` subtle downward settle on theme menu open. | No masthead shrink/bounce on scroll. |
-| **Sticky day bar** (`.dbar`) | Sticks below masthead; bleeds edge-to-edge (`--p`) on phone/tablet and aligns flush with the card column on desktop; names weekday + `Latest` badge; reveals date the instant `.dh` scrolls out of view (`IntersectionObserver` on `.dh`), plus `↑` jump-back pill on older days. | Translucent `--bg`; hairline bottom edge appears only in `.past`. | `220ms` opacity + `4px` rise on `.dd` date handoff; smooth scroll back up when reduced motion is off. | No ragged side gaps on tablet, no overhang past cards on desktop, no abrupt `display:none` flash. |
-| **Top stories grid** (`.top`: lead + 2 featured) | Desktop `1.55fr / 1fr`; lead headline, summary, and `"Why it matters"` flow cleanly from the top aligned with the right column (no middle void separating takeaway from summary in bilingual mode). Expanding the lead shifts featured cards to `1fr 1fr` and arranges the lead's body + source/language rail in two editorial zones; expanding a featured card opens **in place** with `.top` `align-items: start` on tablet and desktop so sibling cards never stretch into blank slabs. Switching global language tabs clears stale per-story alternate-language toggles. | Matte `--raised` card with `1px` `--line`; lead carries a crisp `3px` top editorial rule and a category-gradient surface tint (warm `--accent` in Reading theme). `"Why it matters"` (`.wt` and `.why`) shares one flat `3px` left border on `--wash` with crisp `2px` left corners (no curved `(` inset-shadow artifact). | `140ms` headline colour on hover/focus + disclosure chevron rotation (`180deg`); `220ms` opacity + `4px` settle on expanded `.b`. Hover darkens hairline and headline ink without lifting the card. | No `translateY(-2px)` card hover float; no `15%` magenta radial glow on warm paper; no empty stretched sibling slabs. |
-| **More stories & Headlines only** (`.more`, `.brief`) | Phone: single-surface list with category squircles (`40px`) or dots (`8px`). Wider screens: two equal columns, expanding **in place** (`align-items: start` while any item is open) so sibling rows do not stretch into blank slabs. Kicker wraps gracefully before truncating publisher names. | `--raised` cards (`.more`) and quieter `--surface` container (`.brief`). | Same chevron rotation + `.b` reveal as Top stories. | No column teleportation or card hover bounce. |
-| **Listen card, mini-player & transcript sheet** (`.lc`, `.mini`, `.pp`) | Listen card sits beside the day heading (compact `44px` play button at `≤ 360px` so duration stays on one line). Mini-player docks at bottom when active, hides speed toggle on phones (`< 40rem`, where speed stays one tap away in `#panel`) so the track title keeps room alongside `−15`, play, `+15`, and `×` dismiss; hides smoothly while `#panel` modal is open; dismissing pauses playback, clears the dock, and resets `mediaSession`. Transcript turns carry a flat `3px` left accent bar with balanced scroll padding. | Deep `--deck` gradient with restrained studio elevation (`inset 0 1px 0` bevel); warm espresso in Reading theme. | `220ms` dock entrance on `#mini` (dismiss is immediate so focus/playback settle at once; dock fades only under `#panel`); `220ms` sheet rise + backdrop fade on `#panel`; `220ms` highlight transition between active transcript turns; `140ms` tactile press on `.play` and hover feedback on transport buttons. | No pulsing glow rings, no persistent undismissible dock, no modal/dock overlap. |
-| **Feed continuation** (`.older`, `.load`) | Real link to previous edition (works without JS); explicit idle, busy, failed, and end-of-feed captions. | `--raised` button surface; `--warn` ring (`box-shadow`) on failure. | `140ms` state/hover border emphasis and restrained `scale(.99)` press; `0.8s` spinner only while busy; `300ms` calm `8px` rise on newly appended `.day.fresh`. | No infinite scroll surprises; no decorative bounce. |
-| **Archive** (`/archive.html`) | Months newest first; recent 40 editions with date badge, lead headline (bilingual in `对照` mode), story count, missing-source caption, and subtle `→` affordance; older editions separated cleanly below with a quiet caption (`Earlier` / `更早` / `Earlier · 更早` by language mode) and breathing room. | Same `--raised` / `--sunk` tokens. | `140ms` `3px` nudge on trailing `→` and synchronized headline accent shift. | No cramped pill collision against the month card. |
-| **Operator console** (`apps/console/`) | Intentionally simple, CLI-parity wording, no new buttons, tabular numerals for dates, counts, and percentages across index and edition detail pages. | Unified neutral zinc surface palette (`@layer base` in `globals.css` so dark mode pairs `zinc-950` canvas cleanly with `zinc-900` cards) plus status-coded semantic pills (`published` green, `draft` amber, `rejected` red). | `300ms` `width`-only progress bar transition + `140ms` status colour transition, both `motion-reduce:transition-none`. | No `transition-all`, no decorative dashboards, no unlayered background clashes. |
-| **Pipeline & architecture figures** (`docs/overhaul-pipeline.svg`) | Numbered left-to-right tracks with explicit stage captions, model footer, and clear reading order. | Shares Cicada's cool-neutral, deck-navy, and warm-amber tokens with full `@media (prefers-color-scheme: dark)` parity. | Static SVG (clear without motion). | No orphaned palettes or out-of-date component captions. |
+| **Masthead & controls** (`page.ts`, `styles.ts`) | Slim sticky bar (`3.5rem`); original Cicada mark, archive link, 3-way language tabs (`EN / 中文 / 对照` with `white-space: nowrap` so CJK labels never wrap vertically at `375px`), and theme menu (`<details>`, not the Popover API). Auto-closes on pointer choice while staying open for keyboard arrow traversal. Sentence-case labels (`≥ 12px` min text), zero middle-dot `aria-label` strings. | Translucent Ribbon `--bg` (`#f8f5ef` / `#f1e8d6` / `#0b101d`) with hairline `--line`; quiet raised surface for active tab. | `140ms` tab & control feedback; `140ms` subtle downward settle on theme menu open; explicit `:active` / `:disabled` and instant `:focus-visible`. | No masthead shrink/bounce on scroll; no vertical CJK tab wrapping on phones; no tracked uppercase chrome. |
+| **Sticky day bar & folio** (`.dbar`, `.folio`) | Sticks below masthead; bleeds cleanly (`--p`) on phone/tablet and sits flush with the editorial column on desktop; uses an editorial running dateline (`.folio`, sentence case, replacing `.eyebrow`) and `Latest` indicator; reveals `.dd` date (hidden state scoped under `.js` for progressive enhancement) the instant `.dh` scrolls out of view (`IntersectionObserver` on `.dh`), plus non-wrapping jump-back control on older days. | Translucent `--bg`; hairline `--line` bottom edge appears only in `.past`. | `220ms` opacity + `4px` rise on `.dd` date handoff; smooth scroll back up when reduced motion is off. | No tracked-uppercase eyebrows, no hidden `.dd` when JS is off, no ragged side gaps, no abrupt `display:none` flash. |
+| **Frontispiece & Top stories** (`.top`: lead + 2 featured) | Broadsheet hairline editorial front page (`1.55fr / 1fr` on desktop) separating the lead dispatch and two featured dispatches with crisp `1px` `--line` hairlines and a top editorial rule on the lead (no boxed SaaS cards). Lead headline, whole first-sentence teaser (`.dek`), and `"Why it matters"` flow cleanly from the top (`align-content: start`). Expanding the lead shifts featured dispatches to `1fr 1fr` beneath two lead editorial zones; expanding a featured story opens **in place** (`align-items: start`) so sibling dispatches never stretch into blank slabs. Switching global language tabs clears stale per-story alternate-language toggles. | Quiet `--bg` / `--surface` editorial sheet with `1px` `--line` hairlines and `:root` `--cat-*` topic ink (harmonized to `--accent` in Reading theme). `"Why it matters"` (`.wt` and `.why`) shares one flat `3px` left border on `--wash` with crisp corners (no curved inset-shadow artifact). Source links pair clean labels with CSS-masked inline SVG chevrons. | `140ms` headline colour on hover/focus + disclosure chevron rotation (`180deg`); `220ms` opacity + `4px` settle on expanded `.b`. Hover darkens hairline and headline ink without lifting the block. | No boxed SaaS containers, no `translateY(-2px)` hover float, no tracked all-caps category tags, no glued `↗` arrows, no empty stretched sibling slabs. |
+| **Topic filter, More stories & Headlines only** (`.bar`, `.more`, `.brief`) | Flat hairline-ruled topic filter bar (not puffy SaaS pill selectors). Stories sit in a hairline-divided single column on phones and a clean two-column broadsheet ledger on wider screens, expanding **in place** (`align-items: start`), with quiet inline `14px` topic glyphs replacing `40px` colored icon tiles. Sentence-case labels (`≥ 12px`), 4px spacing tokens, and 3 font weights (`400, 500, 700`). | Hairline `--line` ledger over `--bg` / `--surface` with `:root` `--cat-*` topic glyphs. | Same `140ms` chevron rotation / hover ink + `220ms` `.b` reveal as Top stories. | No `40px` colored rounded icon tiles, no puffy pill-radius filter bars, no column teleportation or card hover bounce. |
+| **Listen instrument, mini-player & transcript sheet** (`.lc`, `.mini`, `.pp`) | Machined Listen instrument sits beside the day heading (`Listen` + duration and `AI voices` + hosts spaced cleanly by flex baseline with zero middle dots; compact `44px` play button at `≤ 360px`). Mini-player docks at bottom when active, hides speed toggle on phones (`< 40rem`, where speed stays one tap away in `#panel`) so the track title keeps room alongside `−15`, play, `+15`, and `×` dismiss; hides smoothly while `#panel` dialog is open; dismissing pauses playback, clears the dock, and resets `mediaSession`. Transcript turns carry a flat `3px` left accent bar with balanced scroll padding. | Machined ink-slate `--deck` (`#111723 → #161f2f → #1c273b`, solid `#141b28`) with `#f2efe9` ink, `#b8c2d6` muted captions, `#eab56c` lit play control, and subtle `inset 0 1px 0` bevel; warm walnut (`#261c13 → #312419 → #3d2d1f`) in Reading theme. | `220ms` dock entrance on `#mini` (dismiss is immediate so focus/playback settle at once; dock fades only under `#panel`); `220ms` sheet rise + backdrop fade on `#panel`; `220ms` highlight transition between active transcript turns; `140ms` tactile press on `.play` and hover feedback on transport buttons. | No purple-to-blue gradient, no pulsing glow rings, no persistent undismissible dock, no modal/dock overlap, no middle-dot metadata strings. |
+| **Feed continuation** (`.older`, `.load`) | Real link to previous edition (works without JS); comma-separated date and story count (`Thursday, November 26, 16 stories` / `11月26日 周四，16 条`, zero middle dots) styled to prevent wrapping past 2 lines on `320px`/`375px` screens; explicit idle, busy, failed, and end-of-feed captions. | `--raised` / `--surface` hairline control; `--warn` ring on failure. | `140ms` border emphasis and restrained `:active` press; `0.8s` spinner only while busy; `300ms` calm `8px` rise on newly appended `.day.fresh`. | No infinite scroll surprises, no 3–4 line mobile button wrap, no decorative bounce, no middle-dot strings. |
+| **Archive** (`/archive.html`) | Months newest first; recent 40 editions with tabular date, lead headline (bilingual in `对照` mode), separate story count and missing-source span (no middle dots), and a CSS-masked inline SVG trailing chevron; older editions separated below under a sentence-case `Earlier` / `更早` caption. Page `<title>` uses colon separator (`Cicada: All editions`). | Same Ribbon hairline `--surface` / `--sunk` tokens. | `140ms` `3px` nudge on trailing SVG chevron and synchronized headline accent shift. | No glued Unicode arrows (`→`), no em dashes in titles, no middle-dot strings, no cramped pill collision. |
+| **Operator console** (`apps/console/`) | Two-zone `max-w-6xl` workbench (`Instrument Sans`, `Figtree`, `JetBrains Mono`; max 3 weights `400/500/600`; skip link + Cicada mark header) keeping CLI-parity wording, Temporal polling, server actions, and all `data-testid` hooks. **Home (`/`)** pairs Today's Edition Triage Desk (`1.55fr`) with a hairline-ruled Recent Editions Ledger (`1fr`, `≥ 44px` rows, tabular dates, non-wrapping status/stage pills at `375px`, `<dl>` live evidence, inline SVG chevrons, plain operator copy without em dashes or `"unlock"`). **Edition Audit Desk (`/editions/[date]`)** pairs a sticky left story index rail (collapsible `<details>` on mobile) with a hairline-divided audit stream featuring side-by-side EN/中文 summary comparison (`xl:grid-cols-2`), `<dl>` vocabulary/source lists, and flush `bg-paper-2` Deep Dive wells with `<dl>` Stage/Tools/Steps strips. | Unified Ribbon tokens in Tailwind v4 `@theme static` (`apps/console/app/tokens.css`: `paper`, `paper-2`, `paper-3`, `sunk`, `ink`, `ink-2`, `muted`, `rule`, `rule-strong`, `accent`, `accent-soft`, `accent-ink`, `focus`, `status-ok/warn/err`) with automatic `two-in-the-morning` dark mode and `@layer base` (`apps/console/app/base.css` + `globals.css`) enforcing `overflow-x: clip`, balanced headings, and instant `:focus-visible`. | `300ms` GPU-composited `transform: scaleX(...)` progress bar (`origin-left transition-transform`) + `140ms` button/status transitions + explicit `:active` / `:disabled` states, all with `motion-reduce:transition-none`. | No `transition-all`, no `transition-[width]`, no stock Tailwind `zinc`/`blue`/`green`/`red`/`amber` classes, no card-in-a-card Deep Dive boxes, no glued arrows (`→`/`←`), no middle-dot strings, no broken `375px` badge wrapping. |
+| **Pipeline & architecture figures** (`docs/overhaul-pipeline.svg`) | Numbered left-to-right tracks with explicit stage captions, model footer (`MiniMax (both languages)`), and clear reading order. | Shares Cicada's Ribbon `dawn` warm paper (`#f8f5ef` canvas, `#fdfbf7` surface, `#1a1714` ink, `#5c554c` muted, `#ded8cc` rule, `#8f4300` accent, `#f3e7d4` wash), machined ink-slate audio deck (`#141b28` with `#f2efe9` ink & `#eab56c` accent), and full `@media (prefers-color-scheme:dark)` `two-in-the-morning` parity (`#0b101d` canvas, `#111829` surface, `#edeae2` ink, `#95a0b8` muted, `#253048` rule, `#eab56c` accent, `#27231e` wash). | Static SVG (clear without motion). | No orphaned palettes, no purple-plum deck gradients, no pure `#000`/`#fff` fills, no out-of-date component captions. |
 
 ### Native platform equivalents and fallbacks
 
