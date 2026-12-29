@@ -157,7 +157,10 @@ describe('dailyEditionWorkflow', () => {
     const summariesB = deps.db.select().from(schema.summaries).all();
     const droppedB = storiesB.filter((s) => !summariesB.some((sum) => sum.storyId === s.id));
     expect(droppedB).toHaveLength(1);
-    expect(result.droppedStories).toEqual([{ storyId: droppedB[0]?.id, reason: 'failed' }]);
+    // 2026-12-29 story-520: with why, the failed activity and the model's own message.
+    expect(result.droppedStories).toEqual([
+      { storyId: droppedB[0]?.id, reason: 'failed', cause: 'summarizeStory: model is down' },
+    ]);
     const failed = deps.db
       .select()
       .from(schema.llmCalls)
@@ -227,7 +230,14 @@ describe('dailyEditionWorkflow', () => {
     expect(summaries.some((s) => s.storyId === skippedId)).toBe(false);
     // Proposal 2: the drop is recorded with the summary-check-failed reason,
     // distinguished from a generic failure.
-    expect(result.droppedStories).toEqual([{ storyId: skippedId, reason: 'summary-check-failed' }]);
+    expect(result.droppedStories).toEqual([
+      {
+        storyId: skippedId,
+        reason: 'summary-check-failed',
+        // 2026-12-29 story-520: the checker's problem, without the "story N: " prefix.
+        cause: expect.stringMatching(/^summary failed the fact check twice: "record quarterly revenue"/),
+      },
+    ]);
   });
 
   test('(e) HN link story with one line of text whose summary describes the missing text: rejected without a model check, dropped; a link-only story never reaches the writer (2026-12-16 story-338)', async () => {
@@ -297,7 +307,13 @@ describe('dailyEditionWorkflow', () => {
     expect(summaries).toHaveLength(1);
     const metaStory = stories.find((s) => !summaries.some((sum) => sum.storyId === s.id));
     expect(metaStory).toBeDefined();
-    expect(result.droppedStories).toEqual([{ storyId: metaStory?.id, reason: 'summary-check-failed' }]);
+    expect(result.droppedStories).toEqual([
+      {
+        storyId: metaStory?.id,
+        reason: 'summary-check-failed',
+        cause: expect.stringMatching(/^summary failed the fact check twice: The summary describes the source material/),
+      },
+    ]);
     expect(result.skippedCandidates).toEqual([
       { headline: 'Orbitline posts its robotics roadmap as a bare link', sourceId: 'hackernews', reason: 'empty' },
     ]);

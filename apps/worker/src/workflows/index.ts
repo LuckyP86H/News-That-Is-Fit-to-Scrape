@@ -18,6 +18,7 @@ import {
   rejectUpdate,
   SCHEDULED_START_TIME_ATTRIBUTE,
   scanEditionsSignal,
+  storyDropCause,
   storyDropReasonForError,
   storyFailureCause,
   validateDailyEditionInput,
@@ -476,7 +477,10 @@ export async function dailyEditionWorkflow(input: DailyEditionInput = {}): Promi
               }
             },
             (err: unknown) => {
-              state.droppedStories.push({ storyId, reason: storyDropReasonForError(err) });
+              // The cause is a string computed from the failure, no command:
+              // recorded histories replay unchanged (2026-12-29 story-520).
+              const cause = storyDropCause(err);
+              state.droppedStories.push({ storyId, reason: storyDropReasonForError(err), ...(cause ? { cause } : {}) });
               firstStoryFailure ??= storyFailureCause(err);
             },
           ),

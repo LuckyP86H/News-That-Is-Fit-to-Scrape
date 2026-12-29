@@ -359,7 +359,7 @@ export default function EditionPanel({
           {progress && progress.droppedStories.length > 0 && (
             <div className="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4">
               <dt className="font-medium text-muted">Dropped stories</dt>
-              <dd className="min-w-0 break-words leading-relaxed text-status-warn">
+              <dd className="min-w-0 whitespace-pre-line break-words leading-relaxed text-status-warn">
                 {formatDroppedStories(progress.droppedStories)}
               </dd>
             </div>

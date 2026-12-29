@@ -85,6 +85,12 @@ export type StoryDropReason = 'summary-check-failed' | 'failed';
 export interface DroppedStory {
   storyId: number;
   reason: StoryDropReason;
+  /**
+   * Why, in one line (`storyDropCause`): the activity that gave up, the
+   * error's type and its innermost message. Absent for runs before
+   * 2026-12-29 and for a failure that carries no message.
+   */
+  cause?: string;
 }
 
 /**
@@ -152,6 +158,48 @@ export function storyFailureCause(err: unknown, max = 160): string | undefined {
     }
     if (message === undefined) return undefined;
     return message.length > max ? `${message.slice(0, max - 1)}…` : message;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Failure types that add nothing to the message: SummaryCheckFailed is already the drop reason. */
+const UNINFORMATIVE_FAILURE_TYPES = new Set(['Error', 'ApplicationFailure', 'SummaryCheckFailed']);
+
+/**
+ * Why a story child failed, in one line for the dropped-stories list:
+ * `<activity>: <type>: <message>`, e.g. `summarizeStory: AI_APICallError:
+ * Insufficient Balance`. Each part appears only when the failure chain has
+ * it: the activity that gave up (the first `activityType` on the chain), the
+ * innermost message's failure type when it says more than "Error", and the
+ * innermost non-empty message, cut to `max` characters. A fact-check failure
+ * names its story itself ("story 520: summary failed…"); that prefix is
+ * dropped, since the list already says which story. Duck-typed and guarded
+ * like storyFailureCause, since it runs inside the workflow: any internal
+ * throw gives undefined. 2026-12-29: story-520 was listed as just "failed"
+ * by the console, `edition:report` and `pnpm status`; the reason was only in
+ * the child's Temporal history.
+ */
+export function storyDropCause(err: unknown, max = 300): string | undefined {
+  try {
+    let activity: string | undefined;
+    let message: string | undefined;
+    let type: string | undefined;
+    let cur: unknown = err;
+    for (let depth = 0; cur !== null && typeof cur === 'object' && depth < 10; depth++) {
+      const node = cur as { activityType?: unknown; message?: unknown; type?: unknown; cause?: unknown };
+      if (activity === undefined && typeof node.activityType === 'string' && node.activityType !== '') {
+        activity = node.activityType;
+      }
+      if (typeof node.message === 'string' && node.message.trim() !== '') {
+        message = node.message.trim();
+        type = typeof node.type === 'string' && !UNINFORMATIVE_FAILURE_TYPES.has(node.type) ? node.type : undefined;
+      }
+      cur = node.cause;
+    }
+    if (message === undefined) return undefined;
+    const line = [activity, type, message.replace(/^story \d+: /, '')].filter(Boolean).join(': ');
+    return line.length > max ? `${line.slice(0, max - 1)}…` : line;
   } catch {
     return undefined;
   }

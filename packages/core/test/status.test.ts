@@ -10,6 +10,7 @@ import {
   type EditionRunFacts,
   type EpisodeRunFacts,
   editionDateOfCall,
+  groupDrops,
   monthSpend,
   openDb,
   openDbReadOnly,
@@ -685,4 +686,27 @@ test('openDbReadOnly reads an existing database and refuses every write', () => 
   expect(() => edition(db, '2026-11-26', 'published')).toThrow(/readonly/);
   db.$client.close();
   expect(() => openDbReadOnly(join(tmpdir(), 'no-such-dir-for-status', 'newsroom.db'))).toThrow();
+});
+
+describe('groupDrops (2026-12-29 story-520: the cause of a drop reaches pnpm status)', () => {
+  test('each reason group lists its distinct causes, most stories first; rows without one add none', () => {
+    expect(
+      groupDrops([
+        { storyId: 520, reason: 'failed', cause: 'summarizeStory: synthetic outage' },
+        { storyId: 7, reason: 'failed', cause: 'summarizeStory: synthetic outage' },
+        { storyId: 9, reason: 'failed', cause: 'checkSummary: activity StartToClose timeout' },
+        { storyId: 3, reason: 'summary-check-failed' },
+      ]),
+    ).toEqual([
+      {
+        reason: 'failed',
+        storyIds: [7, 9, 520],
+        causes: [
+          { cause: 'summarizeStory: synthetic outage', storyIds: [7, 520] },
+          { cause: 'checkSummary: activity StartToClose timeout', storyIds: [9] },
+        ],
+      },
+      { reason: 'summary-check-failed', storyIds: [3] },
+    ]);
+  });
 });
