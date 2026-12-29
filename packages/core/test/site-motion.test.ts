@@ -69,7 +69,7 @@ describe('visual and motion principles', () => {
     // A shorthand with only duration/easing computes to transition:all; every
     // shorthand must name its properties inline.
     for (const [, value] of SITE_CSS_SOURCE.matchAll(/\btransition\s*:\s*([^;}]+)/g)) {
-      expect(value).toMatch(/^(opacity|transform|color|background-color|border-color|box-shadow|width)\b/);
+      expect(value).toMatch(/^(opacity|transform|color|background-color|border-color|box-shadow)\b/);
     }
     expect(SITE_CSS_SOURCE).not.toContain('transition-property:');
     expect(SITE_CSS_SOURCE).not.toMatch(/\.lead:hover[^{]*\{[^}]*translateY\(/);
@@ -90,7 +90,7 @@ describe('visual and motion principles', () => {
 
   test('callouts and active transcript turns use crisp border-left rules, never curved inset shadows', () => {
     expect(SITE_CSS_SOURCE).not.toContain('inset 3px 0 var(--accent)');
-    expect(SITE_CSS_SOURCE).toContain('.wt,.why{padding:12px 16px 13px;border-left:3px solid var(--accent)');
+    expect(SITE_CSS_SOURCE).toContain('.wt,.why{padding:12px 16px;border-left:3px solid var(--accent)');
     expect(SITE_CSS_SOURCE).toContain(
       '.scroll button[aria-current=true]{background:var(--wash);border-left-color:var(--accent)}',
     );
@@ -105,7 +105,9 @@ describe('visual and motion principles', () => {
     expect(SITE_CSS_SOURCE).not.toContain('.more .s:has(details[open])');
     expect(SITE_CSS_SOURCE).toContain('.top:has(.feat details[open]){align-items:start}');
     expect(SITE_CSS_SOURCE).toContain('.top:has(.lead details[open]){grid-template-columns:1fr 1fr}');
-    expect(SITE_CSS_SOURCE).toContain('.top .lead:has(details[open]){grid-column:1/-1;grid-row:auto}');
+    expect(SITE_CSS_SOURCE).toContain(
+      '.top .lead:has(details[open]){grid-column:1/-1;grid-row:auto;border-right:0;border-bottom:1px solid var(--line);padding-right:0}',
+    );
     // Sticky day bar bleeds cleanly to --p on phone/tablet and sits flush with the card column on desktop.
     expect(SITE_CSS_SOURCE).toContain('margin:0 calc(var(--p) * -1);padding:4px var(--p)');
     expect(SITE_CSS_SOURCE).toContain('.dbar{margin-inline:-1px;padding-inline:1px}');
@@ -127,17 +129,21 @@ describe('visual and motion principles', () => {
 
   test('pipeline figure and console align with shared tokens, Tailwind layers, and reduced-motion discipline', () => {
     const svg = readFileSync(join(ROOT, 'docs/overhaul-pipeline.svg'), 'utf8');
-    for (const token of ['#f3f5f9', '#0a0f1d', '#a14600', '#ffb35c', 'prefers-color-scheme:dark']) {
+    for (const token of ['#f8f5ef', '#0b101d', '#8f4300', '#eab56c', 'prefers-color-scheme:dark']) {
       expect(svg).toContain(token);
     }
     const panel = readFileSync(join(ROOT, 'apps/console/app/components/edition-panel.tsx'), 'utf8');
     expect(panel).not.toContain('transition-all');
+    expect(panel).not.toContain('transition-[width]');
+    expect(panel).toContain('transition-transform');
+    expect(panel).toContain('scaleX(');
     expect(panel).toContain('motion-reduce:transition-none');
     expect(panel).toContain('role="progressbar"');
     for (const file of [
       'apps/console/app/components/edition-panel.tsx',
       'apps/console/app/components/deep-dive.tsx',
       'apps/console/app/page.tsx',
+      'apps/console/app/editions/[date]/page.tsx',
     ]) {
       const source = readFileSync(join(ROOT, file), 'utf8');
       expect(source).not.toContain('duration-150');
