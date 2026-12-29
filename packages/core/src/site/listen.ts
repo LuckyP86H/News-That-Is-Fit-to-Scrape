@@ -59,7 +59,7 @@ function card(language: PodcastLanguage, episode: EpisodeMeta | undefined): stri
   return [
     `<div class="${language}" lang="${lang}"><div class="lc" data-pod="${language}" data-json="/${escapeHtml(episodeJsonKey(episode.date, language))}" data-title="${escapeHtml(episode.title)}" data-hosts="${hosts}" data-duration="${Math.round(episode.durationSeconds) || 0}">`,
     `<button type="button" class="play js-only" data-act="toggle" aria-pressed="false"><span class="sr">${play}</span></button>`,
-    `<p><b>${zh ? `收听播客 · ${length} 分钟` : `Listen · ${length} min`}</b><span>${zh ? 'AI 语音' : 'AI voices'}${hosts ? ` · ${hosts}` : ''}</span></p>`,
+    `<p><b>${zh ? '收听播客' : 'Listen'} <span class="dur">${zh ? `${length} 分钟` : `${length} min`}</span></b><span>${zh ? 'AI 语音' : 'AI voices'}${hosts ? ` <span class="hosts">${hosts}</span>` : ''}</span></p>`,
     `<button type="button" class="script js-only" data-act="open" aria-haspopup="dialog">${zh ? '文字稿' : 'Transcript'}</button>`,
     `<audio controls preload="none" src="${src}"></audio>`,
     '</div></div>',
@@ -69,7 +69,7 @@ function card(language: PodcastLanguage, episode: EpisodeMeta | undefined): stri
 /** Both tabs' cards; the stylesheet shows the chosen language's. */
 export function listenSection(date: string, episodes: Episodes | undefined): string {
   const cards = PODCAST_LANGUAGES.map((language) => card(language, playableEpisode(episodes, date, language)));
-  return `<section class="listen" aria-label="Podcast · 播客">${cards.join('')}</section>`;
+  return `<section class="listen" aria-label="Podcast / 播客">${cards.join('')}</section>`;
 }
 
 export const hasEpisode = (episodes: Episodes | undefined, date: string): boolean =>
@@ -95,7 +95,7 @@ const failure = (): string =>
 /** The sticky mini-player and the full panel. Hidden until the player script uses them. */
 export function playerMarkup(): string {
   return [
-    '<div class="mini" id="mini" role="region" aria-label="Player · 播放器" hidden>',
+    '<div class="mini" id="mini" role="region" aria-label="Player / 播放器" hidden>',
     '<progress data-ui="progress" max="1" value="0" aria-hidden="true"></progress>',
     failure(),
     '<div><button type="button" class="now" data-act="open" aria-haspopup="dialog"><b data-ui="chapter"></b><small data-ui="sub"></small></button>',
@@ -105,11 +105,11 @@ export function playerMarkup(): string {
     '<dialog class="pp" id="panel" aria-labelledby="pp-title"><header>',
     `<div class="top"><h2 id="pp-title" data-ui="title"></h2>${button('close', 'x', 'Close player panel', '关闭播放面板', '×')}</div>`,
     `<p>${bi('The hosts are AI voices reading an AI-written digest.', '两位主播是 AI 语音，朗读 AI 撰写的新闻摘要。')}</p>`,
-    '<input type="range" data-ui="seek" min="0" max="1" step="1" value="0" aria-label="Position · 播放进度">',
+    '<input type="range" data-ui="seek" min="0" max="1" step="1" value="0" aria-label="Position / 播放进度">',
     '<div class="times"><span data-ui="time">0:00</span><span data-ui="length">0:00</span></div>',
     failure(),
     `<div class="ctl">${transport()}</div></header>`,
-    '<div class="views" role="group" aria-label="Show · 显示">',
+    '<div class="views" role="group" aria-label="Show / 显示">',
     `<button type="button" data-view="transcript" aria-pressed="true">${bi('Transcript', '文字稿')}</button>`,
     `<button type="button" data-view="chapters" aria-pressed="false">${bi('Chapters', '章节')}</button></div>`,
     '<div class="scroll" data-ui="list" tabindex="-1"></div>',

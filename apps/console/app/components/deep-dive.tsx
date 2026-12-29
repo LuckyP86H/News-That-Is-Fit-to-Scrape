@@ -3,19 +3,24 @@
 // Step 10: the Deep dive button on one story of the edition page. Starting a
 // dive starts `deepDiveWorkflow` for the story (a server action); while it
 // runs, this component polls its progress query (stage, tools invoked,
-// steps) every 2 seconds, and shows the finished briefing — from the
-// workflow result, with the stored file as the reload path.
+// steps) every 2 seconds, and shows the finished briefing from the workflow
+// result, with the stored file as the reload path.
 import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import { getDeepDiveAction, readDeepDiveAction, startDeepDiveAction } from '@/app/actions';
-import type { DeepDiveState } from '@/lib/temporal';
+import type { ActionOutcome, DeepDiveState } from '@/lib/temporal';
 
 const POLL_MS = 2_000;
+
+function formatDeepDiveStage(stage: string): string {
+  return stage.replace(/-/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+}
 
 export default function DeepDive({ storyId, stored }: { storyId: number; stored: string | null }) {
   const [state, setState] = useState<DeepDiveState>({ kind: 'none' });
   const [briefing, setBriefing] = useState<string | null>(stored);
-  const [message, setMessage] = useState<string | null>(null);
+  const [outcome, setOutcome] = useState<ActionOutcome | null>(null);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -53,50 +58,121 @@ export default function DeepDive({ storyId, stored }: { storyId: number; stored:
   }, [refresh]);
 
   const start = async () => {
+    if (busyRef.current || stateRef.current.kind === 'running') return;
+    busyRef.current = true;
     setBusy(true);
     try {
-      const outcome = await startDeepDiveAction(storyId);
-      setMessage(outcome.message);
+      const result = await startDeepDiveAction(storyId);
+      setOutcome(result);
       await refresh();
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : String(err));
+      setOutcome({ ok: false, message: err instanceof Error ? err.message : String(err) });
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
 
   const progress = state.kind === 'running' || state.kind === 'done' ? state.progress : undefined;
+  const isUnavailable = busy || state.kind === 'running';
+  const briefingParagraphs = (() => {
+    if (!briefing) return [];
+    const seen = new Map<string, number>();
+    return briefing
+      .trim()
+      .split(/\r?\n\s*\r?\n/)
+      .filter(Boolean)
+      .map((text) => {
+        const count = (seen.get(text) ?? 0) + 1;
+        seen.set(text, count);
+        return { key: `${text.slice(0, 32)}-${count}`, text };
+      });
+  })();
+  const isActive =
+    busy ||
+    state.kind === 'running' ||
+    state.kind === 'unreachable' ||
+    Boolean(progress) ||
+    Boolean(outcome) ||
+    briefingParagraphs.length > 0;
 
   return (
-    <div className="mt-4 rounded-lg bg-zinc-50 px-4 py-3 dark:bg-zinc-800/60">
-      <div className="flex flex-wrap items-center gap-3">
+    <div className={isActive ? 'mt-4 min-w-0 rounded-part border border-rule bg-paper-2 px-4 py-3.5' : 'mt-4 min-w-0'}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <button
           type="button"
-          disabled={busy || state.kind === 'running'}
+          aria-disabled={isUnavailable}
+          aria-busy={isUnavailable}
           onClick={() => startTransition(() => void start())}
-          className="rounded-full bg-zinc-900 px-4 py-1.5 text-sm font-medium text-white transition-colors duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-zinc-800 disabled:opacity-50 motion-reduce:transition-none dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+          className={`inline-flex min-h-11 cursor-pointer items-center justify-center whitespace-nowrap rounded-pill border px-4 py-2 text-sm font-medium text-ink shadow-[var(--shadow-part,none)] transition-colors duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] not-aria-disabled:motion-safe:active:translate-y-px aria-disabled:cursor-not-allowed aria-disabled:opacity-55 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none ${
+            isActive
+              ? 'border-rule-strong bg-paper-3 not-aria-disabled:hover:bg-sunk'
+              : 'border-rule bg-paper-2 not-aria-disabled:hover:border-rule-strong not-aria-disabled:hover:bg-paper-3'
+          }`}
         >
           {busy ? 'Starting…' : state.kind === 'running' ? 'Deep dive running…' : 'Deep dive'}
         </button>
         {progress && (
-          <span className="text-sm tabular-nums text-zinc-600 dark:text-zinc-400">
-            Stage: <span data-testid="deep-dive-stage">{progress.stage}</span>
-            {progress.toolCalls.length > 0 && <> · Tools: {progress.toolCalls.join(', ')}</>}
-            {progress.steps > 0 && <> · Steps: {progress.steps}</>}
-          </span>
+          <dl
+            aria-label="Deep dive progress"
+            className="flex min-w-0 flex-wrap items-baseline gap-x-5 gap-y-1.5 text-xs tabular-nums text-muted"
+          >
+            <div className="flex items-baseline gap-1.5">
+              <dt className="font-medium text-muted">Stage</dt>
+              <dd className="font-medium text-ink">
+                <span data-testid="deep-dive-stage" data-stage={progress.stage}>
+                  {formatDeepDiveStage(progress.stage)}
+                </span>
+              </dd>
+            </div>
+            {progress.toolCalls.length > 0 && (
+              <div className="flex min-w-0 items-baseline gap-1.5">
+                <dt className="shrink-0 font-medium text-muted">Tools</dt>
+                <dd className="min-w-0 break-words text-ink-2">{progress.toolCalls.join(', ')}</dd>
+              </div>
+            )}
+            {progress.steps > 0 && (
+              <div className="flex items-baseline gap-1.5">
+                <dt className="font-medium text-muted">Steps</dt>
+                <dd className="font-medium tabular-nums text-ink-2">{progress.steps}</dd>
+              </div>
+            )}
+          </dl>
         )}
-        {state.kind === 'unreachable' && <span className="text-sm text-red-700 dark:text-red-400">{state.error}</span>}
       </div>
-      {message && (
-        <p role="status" className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-          {message}
+      {state.kind === 'unreachable' && (
+        <p
+          role="alert"
+          aria-atomic="true"
+          className="mt-3 break-words rounded-part border border-status-err/30 bg-status-err-bg px-3.5 py-2.5 text-sm leading-relaxed text-status-err"
+        >
+          {state.error}
         </p>
       )}
-      {briefing && (
-        <div className="mt-3 text-sm leading-6 text-zinc-700 dark:text-zinc-300">
-          <p className="font-semibold">Deep dive briefing</p>
-          <p className="mt-1 whitespace-pre-wrap">{briefing}</p>
-        </div>
+      {outcome && (
+        <p
+          role={outcome.ok ? 'status' : 'alert'}
+          aria-atomic="true"
+          className={
+            outcome.ok
+              ? 'mt-3 break-words text-sm leading-relaxed text-ink-2'
+              : 'mt-3 break-words rounded-part border border-status-err/30 bg-status-err-bg px-3.5 py-2.5 text-sm leading-relaxed text-status-err'
+          }
+        >
+          {outcome.message}
+        </p>
+      )}
+      {briefingParagraphs.length > 0 && (
+        <section aria-label="Deep dive briefing" className="mt-3.5 min-w-0 border-t border-rule pt-3.5">
+          <h3 className="font-display text-sm font-semibold text-ink">Deep dive briefing</h3>
+          <div className="mt-2 min-w-0 max-w-prose space-y-2.5 text-sm leading-relaxed text-ink-2">
+            {briefingParagraphs.map((paragraph) => (
+              <p key={paragraph.key} className="whitespace-pre-wrap break-words text-pretty">
+                {paragraph.text}
+              </p>
+            ))}
+          </div>
+        </section>
       )}
     </div>
   );

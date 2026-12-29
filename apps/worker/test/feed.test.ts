@@ -136,7 +136,7 @@ describe('daily feed: load previous day', () => {
     expect(tap()).toBe(true);
     expect($('.load')?.getAttribute('data-state')).toBe('busy');
     expect($('.older')?.getAttribute('aria-busy')).toBe('true');
-    expect(status()).toBe('Loading Thursday, November 26 · 3 stories');
+    expect(status()).toBe('Loading Thursday, November 26, 3 stories');
     await settle();
 
     expect(requests).toEqual(['/editions/2026-11-26/']);
@@ -145,7 +145,7 @@ describe('daily feed: load previous day', () => {
     expect($('.load')?.getAttribute('data-state')).toBeNull();
     expect(focused).toEqual(['h-2026-11-26']);
     expect(shown).toEqual(['2026-11-26']);
-    expect(status()).toBe('Loaded Thursday, November 26 · 3 stories');
+    expect(status()).toBe('Loaded Thursday, November 26, 3 stories');
     // The control stays below the newest-loaded day.
     expect($('.feed > .day:last-of-type + .older')).not.toBeNull();
   });
@@ -181,7 +181,7 @@ describe('daily feed: load previous day', () => {
     expect($('.load')?.getAttribute('data-state')).toBe('fail');
     expect($('.load')?.hasAttribute('aria-disabled')).toBe(false);
     expect($('.older')?.hasAttribute('aria-busy')).toBe(false);
-    expect(status()).toBe('Could not load Thursday, November 26 · 3 stories');
+    expect(status()).toBe('Could not load Thursday, November 26, 3 stories');
     expect(days()).toEqual(['2026-11-27']);
 
     fail = false;
@@ -196,7 +196,7 @@ describe('daily feed: load previous day', () => {
     await settle();
     expect(signIn.opened).toEqual(['/editions/2026-11-26/']);
     expect(signIn.days()).toEqual(['2026-11-27']);
-    expect(signIn.status()).toBe('Opening Thursday, November 26 · 3 stories');
+    expect(signIn.status()).toBe('Opening Thursday, November 26, 3 stories');
   });
 
   test('(2026-12-20 rollout) a day exported before the feed existed opens as its own page, not a dead end', async () => {
@@ -233,7 +233,7 @@ describe('daily feed: load previous day', () => {
     expect($('.load')?.getAttribute('data-state')).toBe('busy');
     await vi.advanceTimersByTimeAsync(1_500);
     expect($('.load')?.getAttribute('data-state')).toBe('fail');
-    expect(status()).toBe('Could not load Thursday, November 26 · 3 stories');
+    expect(status()).toBe('Could not load Thursday, November 26, 3 stories');
     // The late answer to the first request is ignored; the retry adds the day once.
     answer?.({ ok: true, status: 200, text: async () => PAGES['/editions/2026-11-26/'] as string });
     await vi.advanceTimersByTimeAsync(0);
@@ -255,7 +255,7 @@ describe('daily feed: load previous day', () => {
     expect($('.load')?.getAttribute('data-state')).toBe('busy');
     await vi.advanceTimersByTimeAsync(1_500);
     expect($('.load')?.getAttribute('data-state')).toBe('fail');
-    expect(status()).toBe('Could not load Thursday, November 26 · 3 stories');
+    expect(status()).toBe('Could not load Thursday, November 26, 3 stories');
     tap();
     await vi.advanceTimersByTimeAsync(0);
     expect(days()).toEqual(['2026-11-27', '2026-11-26']);
