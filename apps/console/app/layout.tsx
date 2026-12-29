@@ -45,7 +45,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           Skip to main content
         </a>
         <header className="border-b border-rule bg-paper-2">
-          <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-6 py-3">
+          <div className="mx-auto flex w-full max-w-6xl items-center px-6 py-3">
             <Link
               href="/"
               className="inline-flex min-h-11 items-center gap-2.5 whitespace-nowrap rounded-part font-display text-base font-medium tracking-tight text-ink transition-colors duration-[140ms] ease-[var(--ease)] hover:text-accent active:translate-y-px motion-reduce:transition-none"
@@ -62,7 +62,6 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               </svg>
               <span>{BRAND} Console</span>
             </Link>
-            <span className="whitespace-nowrap text-sm text-muted">Operations</span>
           </div>
         </header>
         {children}

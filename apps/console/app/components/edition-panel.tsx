@@ -185,14 +185,11 @@ export default function EditionPanel({
     isScheduled;
 
   return (
-    <section className="rounded-card border border-rule bg-paper-2 p-6">
+    <section className="rounded-card border border-rule bg-gradient-to-b from-panel-hi to-paper-2 p-6 shadow-panel">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-rule pb-4">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <h2 className="font-display text-lg font-medium tracking-tight text-ink">
-            Edition{' '}
-            <time dateTime={date} className="font-mono tabular-nums">
-              {date}
-            </time>
+          <h2 className="font-display text-lg font-medium tracking-tight tabular-nums text-ink">
+            Edition <time dateTime={date}>{date}</time>
           </h2>
           <span
             data-testid="edition-stage"
@@ -253,7 +250,7 @@ export default function EditionPanel({
                 {total}
               </span>
             </span>
-            <span className="font-mono text-xs text-muted">{displayPct}%</span>
+            <span className="text-xs font-medium text-muted">{displayPct}%</span>
           </div>
           <div
             role="progressbar"
@@ -365,7 +362,7 @@ export default function EditionPanel({
               type="button"
               disabled={busy !== null}
               onClick={() => startTransition(() => void act('run', runNowAction))}
-              className="inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-pill bg-accent px-5 py-2 text-sm font-medium text-accent-ink transition-colors duration-[140ms] ease-[var(--ease)] hover:opacity-90 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-55 motion-reduce:transition-none"
+              className="inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-pill bg-accent px-5 py-2 text-sm font-medium text-accent-ink shadow-part transition-colors duration-[140ms] ease-[var(--ease)] hover:opacity-90 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-55 motion-reduce:transition-none"
             >
               {busy === 'run' ? 'Starting…' : 'Run now'}
             </button>
@@ -376,7 +373,7 @@ export default function EditionPanel({
                 type="button"
                 disabled={busy !== null || !awaitingApproval}
                 onClick={() => startTransition(() => void act('approve', approveAction))}
-                className="inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-pill bg-status-ok px-5 py-2 text-sm font-medium text-accent-ink transition-colors duration-[140ms] ease-[var(--ease)] hover:opacity-90 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-55 motion-reduce:transition-none"
+                className="inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-pill bg-status-ok px-5 py-2 text-sm font-medium text-accent-ink shadow-part transition-colors duration-[140ms] ease-[var(--ease)] hover:opacity-90 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-55 motion-reduce:transition-none"
               >
                 {busy === 'approve' ? 'Approving…' : 'Approve'}
               </button>
@@ -384,7 +381,7 @@ export default function EditionPanel({
                 type="button"
                 disabled={busy !== null || !awaitingApproval}
                 onClick={() => startTransition(() => void act('reject', rejectAction))}
-                className="inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-pill border border-status-err bg-status-err-bg px-5 py-2 text-sm font-medium text-status-err transition-colors duration-[140ms] ease-[var(--ease)] hover:bg-status-err hover:text-accent-ink active:translate-y-px disabled:cursor-not-allowed disabled:opacity-55 motion-reduce:transition-none"
+                className="inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-pill border border-status-err bg-status-err-bg px-5 py-2 text-sm font-medium text-status-err shadow-part transition-colors duration-[140ms] ease-[var(--ease)] hover:bg-status-err hover:text-accent-ink active:translate-y-px disabled:cursor-not-allowed disabled:opacity-55 motion-reduce:transition-none"
               >
                 {busy === 'reject' ? 'Rejecting…' : 'Reject'}
               </button>
