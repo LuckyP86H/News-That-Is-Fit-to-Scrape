@@ -13,6 +13,7 @@
     "eval:news": "node scripts/eval-news.ts",
     "podcast:backfill": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/podcast-backfill.ts",
     "podcast:make": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/podcast-make.ts",
+    "story:backfill": "TEMPORAL_PROFILE=${TEMPORAL_PROFILE:-local} node src/story-backfill.ts",
     "kill-test": "node scripts/kill-test.ts",
     "resilience-test": "node scripts/resilience-test.ts",
     "typecheck": "tsc --noEmit"

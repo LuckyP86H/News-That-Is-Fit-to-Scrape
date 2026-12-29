@@ -315,6 +315,37 @@ describe('dailyStatus with Temporal', () => {
     expect(day?.run).toEqual({ source: 'manual', workflowId: 'edition-2026-11-26' });
   });
 
+  test('(2026-12-29 story-520) a story story:backfill added after the run is no longer listed as dropped', async () => {
+    const db = openDb(':memory:');
+    story(db, 1, '2026-11-26', false);
+    story(db, 2, '2026-11-26', true); // dropped by the run, summarized later by story:backfill
+    const runs = lookup({
+      schedule: schedule(),
+      editions: {
+        '2026-11-26': {
+          state: 'running',
+          workflowId: 'edition-2026-11-26',
+          source: 'manual',
+          progress: {
+            editionDate: '2026-11-26',
+            stage: 'summarizing',
+            missingSources: [],
+            storiesDone: 0,
+            storiesTotal: 2,
+            droppedStories: [
+              { storyId: 1, reason: 'summary-check-failed' },
+              { storyId: 2, reason: 'summary-check-failed' },
+            ],
+          },
+        },
+      },
+    });
+    const [day] = (
+      await dailyStatus({ db, from: d('2026-11-26'), to: d('2026-11-26'), timeZone: TZ, prices: {}, runs })
+    ).days;
+    expect(day?.drops).toEqual([{ reason: 'summary-check-failed', storyIds: [1] }]);
+  });
+
   test('a paused schedule explains a day without a run', async () => {
     const db = openDb(':memory:');
     const runs = lookup({ schedule: schedule({ paused: true, nextActionTimes: [] }) });

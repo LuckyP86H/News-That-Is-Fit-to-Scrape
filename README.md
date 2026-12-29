@@ -273,6 +273,11 @@ pnpm export:edition 2026-11-27
 # (mode 600, outside the repo): R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and
 # R2_ENDPOINT. Without them the export refuses, non-retryably; the edition
 # stays local and its result records exportStatus: 'failed'.
+# A story the fact check dropped from an edition can be run again and,
+# if its new summary passes, added to that edition — published or not.
+# Needs the worker and Temporal running; costs one story's model calls.
+# A summary that fails again changes nothing (the cause is printed):
+pnpm story:backfill 520
 # Read the result at https://news-that-is-fit-to-scrape.paulxu155.workers.dev
 # (Cloudflare Access login; the email PIN policy replaces the current
 # account-members placeholder after the first deploy — docs/plan-archive.md, Step 12).

@@ -295,6 +295,29 @@ function inferredDrops(db: Db, from: EditionDate, to: EditionDate): Map<string, 
   return new Map([...byDate].map(([date, dropped]) => [date, groupDrops(dropped)]));
 }
 
+/**
+ * The run's drops minus any story that has a summary now: `story:backfill`
+ * added it after the run ended (2026-12-29 story-520), and the run's own list
+ * never changes.
+ */
+function stillDropped<T extends { storyId: number }>(db: Db, dropped: readonly T[]): T[] {
+  if (dropped.length === 0) return [];
+  const summarized = new Set(
+    db
+      .select({ storyId: schema.summaries.storyId })
+      .from(schema.summaries)
+      .where(
+        inArray(
+          schema.summaries.storyId,
+          dropped.map((d) => d.storyId),
+        ),
+      )
+      .all()
+      .map((r) => r.storyId),
+  );
+  return dropped.filter((d) => !summarized.has(d.storyId));
+}
+
 interface DroppedStoryRow {
   storyId: number;
   reason: StoryDropReason;
@@ -601,7 +624,7 @@ export async function dailyStatus(options: StatusOptions): Promise<StatusReport>
       edition.kind === 'failed' || edition.kind === 'no-run'
         ? []
         : fromRun?.droppedStories
-          ? groupDrops(fromRun.droppedStories)
+          ? groupDrops(stillDropped(db, fromRun.droppedStories))
           : edition.kind === 'running'
             ? []
             : (drops.get(date) ?? []);
