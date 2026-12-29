@@ -38,6 +38,25 @@ function stageLabel(state: ProgressState): string {
   return 'unreachable';
 }
 
+function stageBadgeTone(state: ProgressState): string {
+  const stage = stageLabel(state);
+  if (stage === 'published') return 'bg-status-ok-bg text-status-ok';
+  if (stage === 'failed' || stage === 'unreachable' || stage === 'rejected') {
+    return 'bg-status-err-bg text-status-err';
+  }
+  if (
+    stage === 'awaiting-approval' ||
+    stage === 'retrying' ||
+    stage === 'no worker' ||
+    stage === 'waiting-for-wake' ||
+    stage === 'draft'
+  ) {
+    return 'bg-status-warn-bg text-status-warn';
+  }
+  if (state.kind === 'running') return 'bg-accent-soft text-accent';
+  return 'bg-sunk text-ink-2';
+}
+
 export default function EditionPanel({
   date,
   timeZone,
@@ -91,7 +110,7 @@ export default function EditionPanel({
 
   // One poll in flight at a time: the next one is scheduled only after the
   // previous one settled. Server actions run one at a time per client, so a
-  // fixed interval whose polls outlast it (5–20 s while Temporal or the worker
+  // fixed interval whose polls outlast it (5-20 s while Temporal or the worker
   // is down) queued them without bound ahead of Approve, Reject and refreshes.
   useEffect(() => {
     let stopped = false;
@@ -139,53 +158,83 @@ export default function EditionPanel({
   const stage = stageLabel(state);
   const isRunning = state.kind === 'running';
   const isFinished = state.kind === 'finished';
+  const displayPct = isFinished && state.result.stage === 'published' ? 100 : pct;
   // Approve/Reject are only accepted in awaiting-approval; anywhere else the
   // workflow's validator refuses them, so the buttons stay disabled until
   // then instead of offering a click that is guaranteed to fail (PR #16 nit).
   const awaitingApproval = isRunning && progress?.stage === 'awaiting-approval';
 
+  const hasRetry = state.kind === 'retrying';
+  const hasWakeWait = Boolean(progress && progress.stage === 'waiting-for-wake' && progress.wakeWait);
+  const hasMissingSources = Boolean(progress && progress.missingSources.length > 0);
+  const hasDroppedStories = Boolean(progress && progress.droppedStories.length > 0);
+  const hasDroppedVocabulary = Boolean(progress?.droppedVocabulary && progress.droppedVocabulary.length > 0);
+  const hasPageExcerpts = Boolean(progress?.pageExcerpts && Object.keys(progress.pageExcerpts).length > 0);
+  const hasDecision = Boolean(progress?.decision);
+  const hasExportStatus = Boolean(state.kind === 'finished' && state.result.exportStatus);
+  const isScheduled = (state.kind === 'running' || state.kind === 'finished') && state.source === 'scheduled';
+  const hasEvidence =
+    hasRetry ||
+    hasWakeWait ||
+    hasMissingSources ||
+    hasDroppedStories ||
+    hasDroppedVocabulary ||
+    hasPageExcerpts ||
+    hasDecision ||
+    hasExportStatus ||
+    isScheduled;
+
   return (
-    <section className="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold">
-          Edition {date}{' '}
+    <section className="rounded-card border border-rule bg-paper-2 p-6">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-rule pb-4">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <h2 className="font-display text-lg font-medium tracking-tight text-ink">
+            Edition{' '}
+            <time dateTime={date} className="font-mono tabular-nums">
+              {date}
+            </time>
+          </h2>
           <span
             data-testid="edition-stage"
-            className="ml-2 rounded-full bg-zinc-100 px-3 py-1 text-sm font-medium text-zinc-700 transition-colors duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none dark:bg-zinc-800 dark:text-zinc-200"
+            className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-pill px-2.5 py-1 text-xs font-medium leading-none transition-colors duration-[140ms] ease-[var(--ease)] motion-reduce:transition-none ${stageBadgeTone(state)}`}
           >
             {stage}
           </span>
-        </h2>
+        </div>
         <Link
           href={`/editions/${date}`}
-          className="text-sm font-medium text-blue-600 hover:underline dark:text-blue-400"
+          className="-ml-2.5 inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-part px-2.5 py-1.5 text-sm font-medium text-accent transition-colors duration-[140ms] ease-[var(--ease)] hover:bg-accent-soft active:translate-y-px motion-reduce:transition-none sm:ml-0 sm:-mr-2.5"
         >
-          View edition →
+          <span>Open edition</span>
+          <svg
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="h-4 w-4 shrink-0"
+            aria-hidden="true"
+          >
+            <path d="M6 3.5L10.5 8 6 12.5" />
+          </svg>
         </Link>
       </div>
 
       {state.kind === 'unreachable' && (
-        <p className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">
+        <p className="mt-4 rounded-part border border-status-err/30 bg-status-err-bg px-4 py-3 text-sm text-status-err">
           Temporal is unreachable: {state.error}
         </p>
       )}
       {state.kind === 'failed' && (
-        <p className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">
+        <p className="mt-4 rounded-part border border-status-err/30 bg-status-err-bg px-4 py-3 text-sm text-status-err">
           {failedRunText(state)}
-        </p>
-      )}
-      {state.kind === 'retrying' && (
-        <p
-          data-testid="retry-line"
-          className="mt-4 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200"
-        >
-          {sentence(state.text)}
         </p>
       )}
       {state.kind === 'no-worker' && (
         <p
           data-testid="no-worker"
-          className="mt-4 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+          className="mt-4 rounded-part border border-status-warn/30 bg-status-warn-bg px-4 py-3 text-sm text-status-warn"
         >
           {noWorkerText(state.error)}
         </p>
@@ -193,115 +242,162 @@ export default function EditionPanel({
 
       {progress && (
         <div className="mt-5">
-          <div className="flex justify-between text-sm tabular-nums text-zinc-600 dark:text-zinc-400">
-            <span>
-              Summaries: <span data-testid="stories-done">{done}</span> /{' '}
-              <span data-testid="stories-total">{total}</span>
+          <div className="flex items-baseline justify-between gap-4 text-sm tabular-nums">
+            <span className="text-ink-2">
+              Summaries:{' '}
+              <span data-testid="stories-done" className="font-medium text-ink">
+                {done}
+              </span>{' '}
+              /{' '}
+              <span data-testid="stories-total" className="font-medium text-ink">
+                {total}
+              </span>
             </span>
-            <span>{pct}%</span>
+            <span className="font-mono text-xs text-muted">{displayPct}%</span>
           </div>
           <div
             role="progressbar"
             aria-label="Stories summarized"
             aria-valuemin={0}
             aria-valuemax={100}
-            aria-valuenow={isFinished && state.result.stage === 'published' ? 100 : pct}
-            className="mt-2 h-3 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800"
+            aria-valuenow={displayPct}
+            className="mt-2 h-2.5 w-full overflow-hidden rounded-pill bg-sunk"
           >
             <div
-              className="h-full rounded-full bg-blue-600 transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-              style={{ width: `${isFinished && state.result.stage === 'published' ? 100 : pct}%` }}
+              className={`h-full w-full origin-left rounded-pill transition-transform duration-[300ms] ease-[var(--ease)] motion-reduce:transition-none ${
+                isFinished && state.result.stage === 'published' ? 'bg-status-ok' : 'bg-accent'
+              }`}
+              style={{ transform: `scaleX(${displayPct / 100})` }}
             />
           </div>
-          {progress.stage === 'waiting-for-wake' && progress.wakeWait && (
-            <p data-testid="wake-wait" className="mt-3 text-sm text-amber-700 dark:text-amber-400">
-              {formatWakeWait(progress.wakeWait, timeZone)}
-            </p>
-          )}
-          {progress.missingSources.length > 0 && (
-            <p className="mt-3 text-sm text-amber-700 dark:text-amber-400">
-              Missing sources: {progress.missingSources.join(', ')}
-            </p>
-          )}
-          {progress.droppedStories.length > 0 && (
-            <p className="mt-3 text-sm text-amber-700 dark:text-amber-400">
-              Dropped stories: {formatDroppedStories(progress.droppedStories)}
-            </p>
-          )}
-          {progress.droppedVocabulary && progress.droppedVocabulary.length > 0 && (
-            <p className="mt-2 text-sm text-amber-700 dark:text-amber-400">
-              Dropped vocabulary: {formatDroppedVocabulary(progress.droppedVocabulary)}
-            </p>
-          )}
-          {progress.pageExcerpts && Object.keys(progress.pageExcerpts).length > 0 && (
-            <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-              Page excerpts: {formatPageExcerpts(progress.pageExcerpts)}
-            </p>
-          )}
-          {progress.decision && (
-            <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">Decision: {progress.decision}</p>
-          )}
-          {state.kind === 'finished' && state.result.exportStatus && (
-            <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-              Web export: {state.result.exportStatus === 'exported' ? 'exported' : 'failed (edition still published)'}
-            </p>
-          )}
         </div>
       )}
 
       {state.kind === 'not-running' && !state.editionStatus && (
-        <p className="mt-4 text-sm text-zinc-600 dark:text-zinc-400">No edition for this date yet.</p>
+        <p className="mt-5 text-sm text-ink-2">No edition for this date yet.</p>
       )}
       {state.kind === 'not-running' && state.editionStatus && (
-        <p className="mt-4 text-sm text-zinc-600 dark:text-zinc-400">
-          Not running. Stored edition status: {state.editionStatus}.
+        <p className="mt-5 text-sm text-ink-2">Not running. Stored edition status: {state.editionStatus}.</p>
+      )}
+
+      {hasEvidence && (
+        <dl className="mt-5 divide-y divide-rule border-t border-rule text-sm tabular-nums">
+          {state.kind === 'retrying' && (
+            <div className="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4">
+              <dt className="font-medium text-muted">Retry</dt>
+              <dd data-testid="retry-line" className="min-w-0 text-status-warn">
+                {sentence(state.text)}
+              </dd>
+            </div>
+          )}
+          {progress && progress.stage === 'waiting-for-wake' && progress.wakeWait && (
+            <div className="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4">
+              <dt className="font-medium text-muted">Wake gate</dt>
+              <dd data-testid="wake-wait" className="min-w-0 text-status-warn">
+                {formatWakeWait(progress.wakeWait, timeZone)}
+              </dd>
+            </div>
+          )}
+          {progress && progress.missingSources.length > 0 && (
+            <div className="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4">
+              <dt className="font-medium text-muted">Missing sources</dt>
+              <dd className="min-w-0 text-status-warn">{progress.missingSources.join(', ')}</dd>
+            </div>
+          )}
+          {progress && progress.droppedStories.length > 0 && (
+            <div className="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4">
+              <dt className="font-medium text-muted">Dropped stories</dt>
+              <dd className="min-w-0 text-status-warn">{formatDroppedStories(progress.droppedStories)}</dd>
+            </div>
+          )}
+          {progress?.droppedVocabulary && progress.droppedVocabulary.length > 0 && (
+            <div className="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4">
+              <dt className="font-medium text-muted">Dropped vocabulary</dt>
+              <dd className="min-w-0 text-status-warn">{formatDroppedVocabulary(progress.droppedVocabulary)}</dd>
+            </div>
+          )}
+          {progress?.pageExcerpts && Object.keys(progress.pageExcerpts).length > 0 && (
+            <div className="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4">
+              <dt className="font-medium text-muted">Page excerpts</dt>
+              <dd className="min-w-0 text-ink-2">{formatPageExcerpts(progress.pageExcerpts)}</dd>
+            </div>
+          )}
+          {progress?.decision && (
+            <div className="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4">
+              <dt className="font-medium text-muted">Decision</dt>
+              <dd className="min-w-0 text-ink-2">{progress.decision}</dd>
+            </div>
+          )}
+          {state.kind === 'finished' && state.result.exportStatus && (
+            <div className="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4">
+              <dt className="font-medium text-muted">Web export</dt>
+              <dd
+                className={
+                  state.result.exportStatus === 'exported' ? 'min-w-0 text-status-ok' : 'min-w-0 text-status-warn'
+                }
+              >
+                {state.result.exportStatus === 'exported' ? 'exported' : 'failed (edition still published)'}
+              </dd>
+            </div>
+          )}
+          {isScheduled && (
+            <div className="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-4">
+              <dt className="font-medium text-muted">Schedule</dt>
+              <dd data-testid="edition-source" className="min-w-0 text-ink-2">
+                This run was started by the daily schedule.
+              </dd>
+            </div>
+          )}
+        </dl>
+      )}
+
+      {awaitingApproval && (
+        <p className="mt-5 rounded-part bg-accent-soft px-4 py-3 text-sm text-ink">
+          Approve publishes this edition and Reject leaves it unpublished. Unanswered approvals auto-publish after the
+          timeout.
         </p>
       )}
 
-      {(state.kind === 'running' || state.kind === 'finished') && state.source === 'scheduled' && (
-        <p data-testid="edition-source" className="mt-4 text-sm text-zinc-600 dark:text-zinc-400">
-          This run was started by the daily schedule.
-        </p>
+      {(canRunNow(state) || isRunning) && (
+        <div className="mt-6 flex flex-wrap items-center gap-3">
+          {canRunNow(state) && (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => startTransition(() => void act('run', runNowAction))}
+              className="inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-pill bg-accent px-5 py-2 text-sm font-medium text-accent-ink transition-colors duration-[140ms] ease-[var(--ease)] hover:opacity-90 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-55 motion-reduce:transition-none"
+            >
+              {busy === 'run' ? 'Starting…' : 'Run now'}
+            </button>
+          )}
+          {isRunning && (
+            <>
+              <button
+                type="button"
+                disabled={busy !== null || !awaitingApproval}
+                onClick={() => startTransition(() => void act('approve', approveAction))}
+                className="inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-pill bg-status-ok px-5 py-2 text-sm font-medium text-accent-ink transition-colors duration-[140ms] ease-[var(--ease)] hover:opacity-90 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-55 motion-reduce:transition-none"
+              >
+                {busy === 'approve' ? 'Approving…' : 'Approve'}
+              </button>
+              <button
+                type="button"
+                disabled={busy !== null || !awaitingApproval}
+                onClick={() => startTransition(() => void act('reject', rejectAction))}
+                className="inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-pill border border-status-err bg-status-err-bg px-5 py-2 text-sm font-medium text-status-err transition-colors duration-[140ms] ease-[var(--ease)] hover:bg-status-err hover:text-accent-ink active:translate-y-px disabled:cursor-not-allowed disabled:opacity-55 motion-reduce:transition-none"
+              >
+                {busy === 'reject' ? 'Rejecting…' : 'Reject'}
+              </button>
+            </>
+          )}
+        </div>
       )}
-
-      <div className="mt-6 flex flex-wrap gap-3">
-        {canRunNow(state) && (
-          <button
-            type="button"
-            disabled={busy !== null}
-            onClick={() => startTransition(() => void act('run', runNowAction))}
-            className="rounded-full bg-zinc-900 px-5 py-2 text-sm font-medium text-white transition-colors duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-zinc-800 disabled:opacity-50 motion-reduce:transition-none dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
-          >
-            {busy === 'run' ? 'Starting…' : 'Run now'}
-          </button>
-        )}
-        {isRunning && (
-          <>
-            <button
-              type="button"
-              disabled={busy !== null || !awaitingApproval}
-              onClick={() => startTransition(() => void act('approve', approveAction))}
-              className="rounded-full bg-green-700 px-5 py-2 text-sm font-medium text-white transition-colors duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-green-800 disabled:opacity-50 motion-reduce:transition-none"
-            >
-              {busy === 'approve' ? 'Approving…' : 'Approve'}
-            </button>
-            <button
-              type="button"
-              disabled={busy !== null || !awaitingApproval}
-              onClick={() => startTransition(() => void act('reject', rejectAction))}
-              className="rounded-full bg-red-600 px-5 py-2 text-sm font-medium text-white transition-colors duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-red-700 disabled:opacity-50 motion-reduce:transition-none"
-            >
-              {busy === 'reject' ? 'Rejecting…' : 'Reject'}
-            </button>
-          </>
-        )}
-      </div>
 
       {isRunning && !awaitingApproval && (
-        <p className="mt-3 text-sm text-zinc-600 dark:text-zinc-400">
-          Approve and Reject unlock at{' '}
-          <code className="rounded bg-zinc-100 px-1 dark:bg-zinc-800">awaiting-approval</code> — the edition is {stage}{' '}
-          right now, and the workflow would refuse an update.
+        <p className="mt-4 text-sm text-muted">
+          Approve and Reject become available at{' '}
+          <code className="rounded-sm bg-sunk px-1.5 py-0.5 font-mono text-xs text-ink">awaiting-approval</code>. The
+          edition is {stage} right now, so the workflow would refuse an update.
         </p>
       )}
 
@@ -309,13 +405,20 @@ export default function EditionPanel({
         <p
           role="status"
           data-testid="action-outcome"
-          className={`mt-4 rounded-lg px-4 py-3 text-sm ${
+          className={`mt-4 rounded-part border px-4 py-3 text-sm ${
             outcome.ok
-              ? 'bg-green-50 text-green-800 dark:bg-green-950 dark:text-green-200'
-              : 'bg-red-50 text-red-800 dark:bg-red-950 dark:text-red-200'
+              ? 'border-status-ok/30 bg-status-ok-bg text-status-ok'
+              : 'border-status-err/30 bg-status-err-bg text-status-err'
           }`}
         >
           {outcome.message}
+        </p>
+      )}
+
+      {!awaitingApproval && (
+        <p className="mt-6 border-t border-rule pt-3 text-xs leading-5 text-muted">
+          At <code className="rounded-sm bg-sunk px-1 py-0.5 font-mono text-ink-2">awaiting-approval</code>, Approve
+          publishes and Reject leaves the edition unpublished. Unanswered approvals auto-publish at timeout.
         </p>
       )}
     </section>
