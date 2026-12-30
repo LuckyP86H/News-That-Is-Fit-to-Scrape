@@ -5,6 +5,7 @@ import {
   formatPageExcerpts,
   parseApprovalTimeoutMs,
   retryText,
+  storyDropCause,
   storyDropReasonForError,
   storyFailureCause,
   validateDailyEditionInput,
@@ -155,5 +156,70 @@ describe('retryText', () => {
       retryText({ at: '2026-11-30T11:52:00Z', attempt: 2, message: 'a synthetic failure' }, 'America/Toronto'),
     ).toBe('retrying: attempt 2 starts at 06:52; the last attempt failed: a synthetic failure');
     expect(retryText({}, 'America/Toronto')).toBe('retrying: the next attempt starts shortly; the last attempt failed');
+  });
+});
+
+describe('storyDropCause (2026-12-29 story-520: a dropped story reason said nothing about why)', () => {
+  // The shapes a story child's rejection has on the parent side: a child
+  // failure around an activity failure around the provider's error.
+  const chain = (inner: Record<string, unknown>) => ({
+    message: 'Child Workflow execution failed',
+    cause: { message: 'Activity task failed', activityType: 'summarizeStory', cause: inner },
+  });
+
+  test('names the activity, the error type and the innermost message', () => {
+    const provider = { message: 'Synthetic provider error: account out of credit', type: 'AI_APICallError' };
+    expect(storyDropCause(chain(provider))).toBe(
+      'summarizeStory: AI_APICallError: Synthetic provider error: account out of credit',
+    );
+  });
+
+  test("follows the provider error's own cause, with that message's type", () => {
+    const wrapped = {
+      message: 'No output generated. Check the stream for errors.',
+      type: 'AI_NoOutputGeneratedError',
+      cause: { message: 'connect ECONNREFUSED 127.0.0.1:11434', type: 'Error' },
+    };
+    expect(storyDropCause(chain(wrapped))).toBe('summarizeStory: connect ECONNREFUSED 127.0.0.1:11434');
+  });
+
+  test('a timeout says which activity timed out', () => {
+    expect(storyDropCause(chain({ message: 'activity StartToClose timeout' }))).toBe(
+      'summarizeStory: activity StartToClose timeout',
+    );
+  });
+
+  test("a fact-check failure keeps the checker's problems, without its type or the story prefix", () => {
+    const check = {
+      message: 'Child Workflow execution failed',
+      cause: {
+        message: 'story 520: summary failed the fact check twice: "a made-up figure": not in the sources',
+        type: 'SummaryCheckFailed',
+      },
+    };
+    expect(storyDropCause(check)).toBe('summary failed the fact check twice: "a made-up figure": not in the sources');
+  });
+
+  test('collapses a multi-line message to the one line the list promises', () => {
+    const provider = {
+      message: 'Synthetic provider error:\n  {"error": "out of credit"}\nretry later',
+      type: 'AI_APICallError',
+    };
+    expect(storyDropCause(chain(provider))).toBe(
+      'summarizeStory: AI_APICallError: Synthetic provider error: {"error": "out of credit"} retry later',
+    );
+  });
+
+  test('clips long causes, and never throws on odd shapes', () => {
+    expect(storyDropCause(chain({ message: 'x'.repeat(400) }), 40)).toBe(`summarizeStory: ${'x'.repeat(23)}…`);
+    expect(storyDropCause(undefined)).toBeUndefined();
+    expect(storyDropCause('a string')).toBeUndefined();
+    expect(storyDropCause({ message: '  ' })).toBeUndefined();
+    const hostile = Object.defineProperty({}, 'message', {
+      get() {
+        throw new Error('boom');
+      },
+    });
+    expect(storyDropCause(hostile)).toBeUndefined();
   });
 });

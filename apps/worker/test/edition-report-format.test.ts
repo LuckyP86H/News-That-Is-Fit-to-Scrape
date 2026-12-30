@@ -26,6 +26,29 @@ const baseResult: DailyEditionResult = {
 };
 
 describe('formatEditionReport', () => {
+  test('(2026-12-29 story-520) drops with causes print one story per line, each with why', () => {
+    const dropped: DroppedStory[] = [
+      { storyId: 520, reason: 'failed', cause: 'summarizeStory: AI_APICallError: Synthetic provider error' },
+      { storyId: 13, reason: 'summary-check-failed', cause: 'summary failed the fact check twice: "x": not stated' },
+      { storyId: 2, reason: 'failed' },
+    ];
+    const out = formatEditionReport({
+      editionDate: '2026-12-29',
+      source: 'scheduled',
+      workflowId: 'daily-edition-520',
+      data: { kind: 'finished', result: { ...baseResult, droppedStories: dropped } },
+    });
+    expect(out).toContain(
+      [
+        'Dropped stories:',
+        '  story 2 (failed)',
+        '  story 13 (summary check failed): summary failed the fact check twice: "x": not stated',
+        '  story 520 (failed): summarizeStory: AI_APICallError: Synthetic provider error',
+      ].join('\n'),
+    );
+    expect(dropped.map((d) => d.storyId)).toEqual([520, 13, 2]);
+  });
+
   test('finished published run with drops prints them sorted by storyId with the panel labels and counts', () => {
     const dropped: DroppedStory[] = [
       { storyId: 13, reason: 'summary-check-failed' },

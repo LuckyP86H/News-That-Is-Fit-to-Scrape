@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   BRAND,
@@ -29,6 +29,45 @@ export function editionActivities(deps: ActivityDeps) {
   // The story read is shared with the console: getEditionStories in @newsroom/core/db.
   const loadStories = (editionDate: string) => getEditionStories(db, editionDate);
 
+  /**
+   * The layout an edition's existing Markdown was rendered with, so a
+   * re-render (story:backfill) adds the story without converting an old v1
+   * edition to v2. No layout is stored, so this reads the file: v2 is the
+   * contents block under the title. A missing file, or an edition with no
+   * stories (v2 renders no contents block for one), defaults to v2, the
+   * layout current runs use.
+   */
+  const existingLayout = (markdownPath: string, storyCount: number): 'v1' | 'v2' => {
+    if (storyCount === 0 || !existsSync(markdownPath)) return 'v2';
+    return readFileSync(markdownPath, 'utf8').includes('\n## Contents · 目录\n') ? 'v2' : 'v1';
+  };
+
+  /** Writes the draft Markdown, JSON and RSS under <dataDir>/editions from the stories with a summary. */
+  const writeDraftFiles = (editionDate: string, missingSources: string[], layout: 'v1' | 'v2') => {
+    const stories = loadStories(editionDate);
+    mkdirSync(editionsDir, { recursive: true });
+    const render = layout === 'v2' ? renderEditionMarkdownV2 : renderEditionMarkdown;
+    writeFileSync(join(editionsDir, `${editionDate}.md`), render({ date: editionDate, stories, missingSources }));
+    writeFileSync(
+      join(editionsDir, `${editionDate}.json`),
+      JSON.stringify({ date: editionDate, missingSources, stories }, null, 2),
+    );
+    writeFileSync(
+      join(editionsDir, `${editionDate}.xml`),
+      generateRssFeed({
+        title: `${BRAND} — ${editionDate}`,
+        link: 'https://github.com/LuckyP86H/News-That-Is-Fit-to-Scrape',
+        description: 'A daily AI news digest in English and Chinese.',
+        items: stories.map((s) => ({
+          title: s.headlineEn,
+          link: s.sources[0]?.url,
+          description: `${s.summaryEn}\n\n${s.headlineZh}\n${s.summaryZh}`,
+        })),
+      }),
+    );
+    return stories;
+  };
+
   return {
     /**
      * The edition's date (Step 6). The workflow passes the schedule's
@@ -50,6 +89,7 @@ export function editionActivities(deps: ActivityDeps) {
      * Writes the draft edition (Markdown, JSON, RSS) under <dataDir>/editions. Stories without a summary are left out.
      * `layout` is the Step 8 render patch's flag: 'v2' adds the contents block; absent or 'v1' is the
      * original layout, so callers from before the patch (and replays of their histories) render as before.
+     * 'preserve' (story:backfill re-rendering a draft) keeps the layout the draft already has.
      */
     async renderEdition({
       editionDate,
@@ -58,7 +98,7 @@ export function editionActivities(deps: ActivityDeps) {
     }: {
       editionDate: string;
       missingSources?: string[];
-      layout?: 'v1' | 'v2';
+      layout?: 'v1' | 'v2' | 'preserve';
     }): Promise<RenderResult> {
       const markdownPath = join(editionsDir, `${editionDate}.md`);
       const current = db.select().from(schema.editions).where(eq(schema.editions.date, editionDate)).get();
@@ -66,26 +106,10 @@ export function editionActivities(deps: ActivityDeps) {
         return { editionDate, storyCount: current.storyCount, markdownPath, alreadyPublished: true };
       }
 
-      const stories = loadStories(editionDate);
-      mkdirSync(editionsDir, { recursive: true });
-      const render = layout === 'v2' ? renderEditionMarkdownV2 : renderEditionMarkdown;
-      writeFileSync(markdownPath, render({ date: editionDate, stories, missingSources }));
-      writeFileSync(
-        join(editionsDir, `${editionDate}.json`),
-        JSON.stringify({ date: editionDate, missingSources, stories }, null, 2),
-      );
-      writeFileSync(
-        join(editionsDir, `${editionDate}.xml`),
-        generateRssFeed({
-          title: `${BRAND} — ${editionDate}`,
-          link: 'https://github.com/LuckyP86H/News-That-Is-Fit-to-Scrape',
-          description: 'A daily AI news digest in English and Chinese.',
-          items: stories.map((s) => ({
-            title: s.headlineEn,
-            link: s.sources[0]?.url,
-            description: `${s.summaryEn}\n\n${s.headlineZh}\n${s.summaryZh}`,
-          })),
-        }),
+      const stories = writeDraftFiles(
+        editionDate,
+        missingSources,
+        layout === 'preserve' ? existingLayout(markdownPath, current?.storyCount ?? 0) : layout,
       );
 
       // A re-render must not resurrect a rejected edition: if this date was
@@ -103,6 +127,36 @@ export function editionActivities(deps: ActivityDeps) {
       };
       db.insert(schema.editions).values(values).onConflictDoUpdate({ target: schema.editions.date, set: values }).run();
       return { editionDate, storyCount: stories.length, markdownPath, alreadyPublished: false };
+    },
+
+    /**
+     * Re-renders an edition that is already published, from the database, and
+     * refreshes its published copy and story count; `publishedAt` is kept.
+     * For `story:backfill`, after a dropped story's summary passes post-publish
+     * (2026-12-29 story-520). `renderEdition` never re-renders a published
+     * edition, so a story added later otherwise reaches neither file nor count.
+     * Refuses, changing nothing, unless the row is exactly 'published'.
+     */
+    async refreshPublishedEdition({ editionDate }: { editionDate: string }): Promise<{ storyCount: number }> {
+      const current = db.select().from(schema.editions).where(eq(schema.editions.date, editionDate)).get();
+      if (current?.status !== 'published') {
+        throw ApplicationFailure.nonRetryable(
+          `Edition ${editionDate} is not published (status: ${current ? current.status : 'no edition row'}); refusing to refresh it`,
+          'EditionNotPublished',
+        );
+      }
+      const stories = writeDraftFiles(
+        editionDate,
+        current.missingSources,
+        existingLayout(join(publishedDir, `${editionDate}.md`), current.storyCount),
+      );
+      mkdirSync(publishedDir, { recursive: true });
+      copyFileSync(join(editionsDir, `${editionDate}.md`), join(publishedDir, `${editionDate}.md`));
+      db.update(schema.editions)
+        .set({ storyCount: stories.length, updatedAt: deps.now().toISOString() })
+        .where(eq(schema.editions.date, editionDate))
+        .run();
+      return { storyCount: stories.length };
     },
 
     /** Publishes a rendered edition at most once per date: a second call changes nothing. */

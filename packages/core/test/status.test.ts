@@ -10,6 +10,7 @@ import {
   type EditionRunFacts,
   type EpisodeRunFacts,
   editionDateOfCall,
+  groupDrops,
   monthSpend,
   openDb,
   openDbReadOnly,
@@ -312,6 +313,37 @@ describe('dailyStatus with Temporal', () => {
     });
     expect(day?.drops).toEqual([{ reason: 'summary-check-failed', storyIds: [1] }]);
     expect(day?.run).toEqual({ source: 'manual', workflowId: 'edition-2026-11-26' });
+  });
+
+  test('(2026-12-29 story-520) a story story:backfill added after the run is no longer listed as dropped', async () => {
+    const db = openDb(':memory:');
+    story(db, 1, '2026-11-26', false);
+    story(db, 2, '2026-11-26', true); // dropped by the run, summarized later by story:backfill
+    const runs = lookup({
+      schedule: schedule(),
+      editions: {
+        '2026-11-26': {
+          state: 'running',
+          workflowId: 'edition-2026-11-26',
+          source: 'manual',
+          progress: {
+            editionDate: '2026-11-26',
+            stage: 'summarizing',
+            missingSources: [],
+            storiesDone: 0,
+            storiesTotal: 2,
+            droppedStories: [
+              { storyId: 1, reason: 'summary-check-failed' },
+              { storyId: 2, reason: 'summary-check-failed' },
+            ],
+          },
+        },
+      },
+    });
+    const [day] = (
+      await dailyStatus({ db, from: d('2026-11-26'), to: d('2026-11-26'), timeZone: TZ, prices: {}, runs })
+    ).days;
+    expect(day?.drops).toEqual([{ reason: 'summary-check-failed', storyIds: [1] }]);
   });
 
   test('a paused schedule explains a day without a run', async () => {
@@ -685,4 +717,27 @@ test('openDbReadOnly reads an existing database and refuses every write', () => 
   expect(() => edition(db, '2026-11-26', 'published')).toThrow(/readonly/);
   db.$client.close();
   expect(() => openDbReadOnly(join(tmpdir(), 'no-such-dir-for-status', 'newsroom.db'))).toThrow();
+});
+
+describe('groupDrops (2026-12-29 story-520: the cause of a drop reaches pnpm status)', () => {
+  test('each reason group lists its distinct causes, most stories first; rows without one add none', () => {
+    expect(
+      groupDrops([
+        { storyId: 520, reason: 'failed', cause: 'summarizeStory: synthetic outage' },
+        { storyId: 7, reason: 'failed', cause: 'summarizeStory: synthetic outage' },
+        { storyId: 9, reason: 'failed', cause: 'checkSummary: activity StartToClose timeout' },
+        { storyId: 3, reason: 'summary-check-failed' },
+      ]),
+    ).toEqual([
+      {
+        reason: 'failed',
+        storyIds: [7, 9, 520],
+        causes: [
+          { cause: 'summarizeStory: synthetic outage', storyIds: [7, 520] },
+          { cause: 'checkSummary: activity StartToClose timeout', storyIds: [9] },
+        ],
+      },
+      { reason: 'summary-check-failed', storyIds: [3] },
+    ]);
+  });
 });

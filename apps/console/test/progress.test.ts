@@ -179,6 +179,17 @@ describe('dropped-stories panel labels (LEARNING.md proposal 2)', () => {
     );
     expect(outOfOrder.map((d) => d.storyId)).toEqual([19, 2, 13]);
   });
+
+  test('(2026-12-29 story-520) with causes, one story per line with why, like edition:report', () => {
+    expect(
+      formatDroppedStories([
+        { storyId: 520, reason: 'failed', cause: 'summarizeStory: AI_APICallError: Synthetic provider error' },
+        { storyId: 2, reason: 'summary-check-failed' },
+      ]),
+    ).toBe(
+      'story 2 (summary check failed)\nstory 520 (failed): summarizeStory: AI_APICallError: Synthetic provider error',
+    );
+  });
 });
 
 describe('old-shape payload normalization (fix round, Fix 1: pre-PR runs have no droppedStories key)', () => {

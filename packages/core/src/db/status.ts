@@ -141,6 +141,17 @@ export type PodcastOutcome =
 export interface DropGroup {
   reason: StoryDropReason;
   storyIds: number[];
+  /**
+   * The group's distinct causes, most stories first (ties by text), when the
+   * run recorded them (2026-12-29 story-520); absent for older runs and for
+   * drops inferred from the call log, which keeps no error text.
+   */
+  causes?: DropCause[];
+}
+
+export interface DropCause {
+  cause: string;
+  storyIds: number[];
 }
 
 export interface DaySpend {
@@ -284,17 +295,53 @@ function inferredDrops(db: Db, from: EditionDate, to: EditionDate): Map<string, 
   return new Map([...byDate].map(([date, dropped]) => [date, groupDrops(dropped)]));
 }
 
+/**
+ * The run's drops minus any story that has a summary now: `story:backfill`
+ * added it after the run ended (2026-12-29 story-520), and the run's own list
+ * never changes. Shared by `pnpm status`, `edition:report` and the console,
+ * so all three stop listing a backfilled story as dropped.
+ */
+export function stillDropped<T extends { storyId: number }>(db: Db, dropped: readonly T[]): T[] {
+  if (dropped.length === 0) return [];
+  const summarized = new Set(
+    db
+      .select({ storyId: schema.summaries.storyId })
+      .from(schema.summaries)
+      .where(
+        inArray(
+          schema.summaries.storyId,
+          dropped.map((d) => d.storyId),
+        ),
+      )
+      .all()
+      .map((r) => r.storyId),
+  );
+  return dropped.filter((d) => !summarized.has(d.storyId));
+}
+
 interface DroppedStoryRow {
   storyId: number;
   reason: StoryDropReason;
+  cause?: string;
 }
 
-/** Drops grouped by reason, largest group first (ties by reason), story IDs ascending. */
+/**
+ * Drops grouped by reason, largest group first (ties by reason), story IDs
+ * ascending; each group lists its distinct causes when the rows carry them.
+ */
 export function groupDrops(dropped: readonly DroppedStoryRow[]): DropGroup[] {
-  const groups = new Map<StoryDropReason, number[]>();
-  for (const d of dropped) groups.set(d.reason, [...(groups.get(d.reason) ?? []), d.storyId]);
+  const groups = new Map<StoryDropReason, DroppedStoryRow[]>();
+  for (const d of dropped) groups.set(d.reason, [...(groups.get(d.reason) ?? []), d]);
   return [...groups]
-    .map(([reason, storyIds]) => ({ reason, storyIds: storyIds.sort((a, b) => a - b) }))
+    .map(([reason, rows]): DropGroup => {
+      const storyIds = rows.map((r) => r.storyId).sort((a, b) => a - b);
+      const byCause = new Map<string, number[]>();
+      for (const r of rows) if (r.cause) byCause.set(r.cause, [...(byCause.get(r.cause) ?? []), r.storyId]);
+      const causes = [...byCause]
+        .map(([cause, ids]) => ({ cause, storyIds: ids.sort((a, b) => a - b) }))
+        .sort((a, b) => b.storyIds.length - a.storyIds.length || a.cause.localeCompare(b.cause));
+      return causes.length > 0 ? { reason, storyIds, causes } : { reason, storyIds };
+    })
     .sort((a, b) => b.storyIds.length - a.storyIds.length || a.reason.localeCompare(b.reason));
 }
 
@@ -578,7 +625,7 @@ export async function dailyStatus(options: StatusOptions): Promise<StatusReport>
       edition.kind === 'failed' || edition.kind === 'no-run'
         ? []
         : fromRun?.droppedStories
-          ? groupDrops(fromRun.droppedStories)
+          ? groupDrops(stillDropped(db, fromRun.droppedStories))
           : edition.kind === 'running'
             ? []
             : (drops.get(date) ?? []);

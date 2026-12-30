@@ -31,7 +31,7 @@ import {
   WorkflowNotFoundError,
 } from '@temporalio/client';
 import { loadClientConnectConfig } from '@temporalio/envconfig';
-import { editionTimeZone, getEditionRow } from './editions';
+import { editionTimeZone, getEditionRow, stillDroppedStories } from './editions';
 import {
   type EditionRunSource,
   isAttemptPending,
@@ -250,7 +250,12 @@ export async function runningProgress(
   }
   try {
     const progress = await client.withDeadline(now + PROGRESS_QUERY_TIMEOUT_MS, () => run.handle.query(progressQuery));
-    return { kind: 'running', progress: normalizeEditionProgress(progress), source: run.source };
+    const normalized = normalizeEditionProgress(progress);
+    return {
+      kind: 'running',
+      progress: { ...normalized, droppedStories: stillDroppedStories(normalized.droppedStories) },
+      source: run.source,
+    };
   } catch (err) {
     if (isAttemptPending(err)) {
       return {
@@ -295,7 +300,8 @@ export async function getProgress(date: string): Promise<ProgressState> {
     const description = await run.handle.describe();
     if (description.status.name === 'RUNNING') return await runningProgress(client, run, description);
     if (description.status.name === 'COMPLETED') {
-      const result = normalizeDailyEditionResult((await run.handle.result()) as DailyEditionResult);
+      const normalized = normalizeDailyEditionResult((await run.handle.result()) as DailyEditionResult);
+      const result = { ...normalized, droppedStories: stillDroppedStories(normalized.droppedStories) };
       return { kind: 'finished', result, source: run.source };
     }
     const row = getEditionRow(date);

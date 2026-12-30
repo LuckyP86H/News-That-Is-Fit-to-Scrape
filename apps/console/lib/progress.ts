@@ -164,16 +164,25 @@ export function droppedStoryReasonLabel(reason: StoryDropReason): string {
   }
 }
 
-/** The panel's dropped-stories list, e.g. `story 13 (summary check failed), story 19 (failed)`. */
+/**
+ * The panel's dropped-stories list, e.g. `story 13 (summary check failed), story 19 (failed)`.
+ * When the run recorded causes (2026-12-29 story-520), one story per line with
+ * its cause, e.g. `story 19 (failed): summarizeStory: …`, mirroring
+ * `edition:report` (apps/worker/src/edition-report-format.ts); the panel
+ * keeps the line breaks.
+ */
 export function formatDroppedStories(droppedStories: readonly DroppedStory[]): string {
   // Sorted by storyId for a deterministic panel line (fix round, Nit 3):
   // child failures are recorded as children settle, so the workflow's
   // array order is settlement order, not ID order. Copy before sorting — the
   // workflow's array must not be mutated.
-  return [...droppedStories]
-    .sort((a, b) => a.storyId - b.storyId)
-    .map((d) => `story ${d.storyId} (${droppedStoryReasonLabel(d.reason)})`)
-    .join(', ');
+  const sorted = [...droppedStories].sort((a, b) => a.storyId - b.storyId);
+  if (sorted.some((d) => d.cause)) {
+    return sorted
+      .map((d) => `story ${d.storyId} (${droppedStoryReasonLabel(d.reason)})${d.cause ? `: ${d.cause}` : ''}`)
+      .join('\n');
+  }
+  return sorted.map((d) => `story ${d.storyId} (${droppedStoryReasonLabel(d.reason)})`).join(', ');
 }
 
 /**

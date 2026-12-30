@@ -69,6 +69,27 @@ describe('pnpm status', () => {
     expect(dropsText([])).toBe('');
   });
 
+  test('(2026-12-29 story-520) each reason group says its most common cause', () => {
+    expect(
+      dropsText([
+        { reason: 'summary-check-failed', storyIds: [1, 2], causes: [{ cause: 'summary failed…', storyIds: [1, 2] }] },
+        {
+          reason: 'failed',
+          storyIds: [3, 520],
+          causes: [
+            { cause: 'summarizeStory: AI_APICallError: Synthetic provider error', storyIds: [520] },
+            { cause: 'checkSummary: activity StartToClose timeout', storyIds: [3] },
+          ],
+        },
+      ]),
+    ).toBe(
+      'dropped 4: 2 summary check failed (stories 1, 2: summary failed…), 2 failed (story 520: summarizeStory: AI_APICallError: Synthetic provider error; 1 other cause)',
+    );
+    expect(
+      dropsText([{ reason: 'failed', storyIds: [4, 5], causes: [{ cause: `x${'y'.repeat(300)}`, storyIds: [4, 5] }] }]),
+    ).toBe(`dropped 2: failed (stories 4, 5: x${'y'.repeat(158)}…)`);
+  });
+
   test('a late scheduled start, a manual run, a failed export and unpriced tokens are all said', () => {
     const line = dayText(
       day('2026-11-24', {

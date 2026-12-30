@@ -96,14 +96,35 @@ function noEditionProblem(why: NoRunReason): string {
   }
 }
 
-/** e.g. `dropped 14: 13 summary check failed, 1 failed`; empty when nothing was dropped. */
+/** The status line's clip for one cause: `edition:report` prints it whole. */
+const STATUS_CAUSE_MAX = 160;
+
+/**
+ * Why a reason group was dropped: its most common cause, e.g. `story 520:
+ * summary failed the fact check twice: …; 1 other cause`. `edition:report`
+ * lists every story's cause in full. 2026-12-29: story-520 was reported as
+ * "summary check failed" with nothing about what the checker found.
+ */
+function groupCauseText(group: DropGroup): string {
+  const [first, ...others] = group.causes ?? [];
+  if (!first) return '';
+  const who = `${first.storyIds.length === 1 ? 'story' : 'stories'} ${first.storyIds.join(', ')}`;
+  const cause = clip(first.cause, STATUS_CAUSE_MAX);
+  const more = others.length > 0 ? `; ${others.length} other ${others.length === 1 ? 'cause' : 'causes'}` : '';
+  return ` (${who}: ${cause}${more})`;
+}
+
+/**
+ * e.g. `dropped 2: 1 summary check failed (story 13: …), 1 failed (story 19: summarizeStory: …)`;
+ * empty when nothing was dropped.
+ */
 export function dropsText(drops: readonly DropGroup[]): string {
   const total = drops.reduce((n, g) => n + g.storyIds.length, 0);
   if (total === 0) return '';
   const groups =
     drops.length === 1 && drops[0]
-      ? dropReasonLabel(drops[0].reason)
-      : drops.map((g) => `${g.storyIds.length} ${dropReasonLabel(g.reason)}`).join(', ');
+      ? `${dropReasonLabel(drops[0].reason)}${groupCauseText(drops[0])}`
+      : drops.map((g) => `${g.storyIds.length} ${dropReasonLabel(g.reason)}${groupCauseText(g)}`).join(', ');
   return `dropped ${total}: ${groups}`;
 }
 

@@ -2,8 +2,8 @@
 // console reads; the database is in WAL mode for exactly this (see @newsroom/core/db).
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { RenderedStory } from '@newsroom/core';
-import { DATA_DIR, type Db, getEditionStories, openDb, schema } from '@newsroom/core/db';
+import type { DroppedStory, RenderedStory } from '@newsroom/core';
+import { DATA_DIR, type Db, getEditionStories, openDb, schema, stillDropped } from '@newsroom/core/db';
 import { desc, eq } from 'drizzle-orm';
 
 // One connection per server process (also survives dev-server module reloads).
@@ -31,6 +31,15 @@ export type EditionRow = typeof schema.editions.$inferSelect;
 
 export function getEditionRow(date: string): EditionRow | undefined {
   return db().select().from(schema.editions).where(eq(schema.editions.date, date)).get();
+}
+
+/**
+ * A run's dropped stories minus any `story:backfill` has since added back
+ * (it has a summary now): the panel must not keep listing it as dropped
+ * while the edition below shows it. Same filter `pnpm status` applies.
+ */
+export function stillDroppedStories(dropped: readonly DroppedStory[]): DroppedStory[] {
+  return stillDropped(db(), dropped);
 }
 
 export function listEditionRows(limit = 14): EditionRow[] {

@@ -23,6 +23,7 @@
     "preview:site": "node apps/site/scripts/preview.ts",
     "podcast:backfill": "pnpm --filter @newsroom/worker podcast:backfill",
     "podcast:make": "pnpm --filter @newsroom/worker podcast:make",
+    "story:backfill": "pnpm --filter @newsroom/worker story:backfill",
     "site:smoke": "pnpm --filter @newsroom/site smoke",
     "gifs": "sh scripts/gifs/record.sh",
     "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm --filter @newsroom/console build"

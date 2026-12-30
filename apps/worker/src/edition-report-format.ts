@@ -51,10 +51,18 @@ function droppedStoriesLine(payload: EditionProgress | DailyEditionResult): stri
   }
   // Sorted by storyId on a copy (never mutate the payload's array), matching
   // the console's formatDroppedStories.
-  const list = [...dropped]
-    .sort((a, b) => a.storyId - b.storyId)
-    .map((d) => `story ${d.storyId} (${droppedStoryReasonLabel(d.reason)})`)
-    .join(', ');
+  const sorted = [...dropped].sort((a, b) => a.storyId - b.storyId);
+  // With the causes a run records (2026-12-29 story-520), one story per
+  // line, each with why; a run before that keeps the one-line list.
+  if (sorted.some((d) => d.cause)) {
+    return [
+      'Dropped stories:',
+      ...sorted.map(
+        (d) => `  story ${d.storyId} (${droppedStoryReasonLabel(d.reason)})${d.cause ? `: ${d.cause}` : ''}`,
+      ),
+    ].join('\n');
+  }
+  const list = sorted.map((d) => `story ${d.storyId} (${droppedStoryReasonLabel(d.reason)})`).join(', ');
   return `Dropped stories: ${list}`;
 }
 
