@@ -198,7 +198,10 @@ export function storyDropCause(err: unknown, max = 300): string | undefined {
       cur = node.cause;
     }
     if (message === undefined) return undefined;
-    const line = [activity, type, message.replace(/^story \d+: /, '')].filter(Boolean).join(': ');
+    // One line means one line: a provider message with newlines (a JSON error
+    // body, a stack fragment) must not break the dropped-stories list.
+    const flat = message.replace(/^story \d+: /, '').replace(/\s+/g, ' ');
+    const line = [activity, type, flat].filter(Boolean).join(': ');
     return line.length > max ? `${line.slice(0, max - 1)}…` : line;
   } catch {
     return undefined;

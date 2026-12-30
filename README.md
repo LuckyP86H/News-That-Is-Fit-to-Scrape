@@ -276,7 +276,10 @@ pnpm export:edition 2026-11-27
 # A story the fact check dropped from an edition can be run again and,
 # if its new summary passes, added to that edition — published or not.
 # Needs the worker and Temporal running; costs one story's model calls.
-# A summary that fails again changes nothing (the cause is printed):
+# A summary that fails again changes nothing (the cause is printed).
+# Re-running it for a story that already has a summary just refreshes the
+# edition's files and export, so a backfill that died mid-refresh is
+# finished by running the same command again:
 pnpm story:backfill 520
 # Read the result at https://news-that-is-fit-to-scrape.paulxu155.workers.dev
 # (Cloudflare Access login; the email PIN policy replaces the current

@@ -298,9 +298,10 @@ function inferredDrops(db: Db, from: EditionDate, to: EditionDate): Map<string, 
 /**
  * The run's drops minus any story that has a summary now: `story:backfill`
  * added it after the run ended (2026-12-29 story-520), and the run's own list
- * never changes.
+ * never changes. Shared by `pnpm status`, `edition:report` and the console,
+ * so all three stop listing a backfilled story as dropped.
  */
-function stillDropped<T extends { storyId: number }>(db: Db, dropped: readonly T[]): T[] {
+export function stillDropped<T extends { storyId: number }>(db: Db, dropped: readonly T[]): T[] {
   if (dropped.length === 0) return [];
   const summarized = new Set(
     db

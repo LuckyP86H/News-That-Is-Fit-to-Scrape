@@ -45,6 +45,7 @@ try {
         });
       },
       refreshPublishedEdition: (input) => editions.refreshPublishedEdition(input),
+      renderEdition: (input) => editions.renderEdition(input),
       exportEdition: (input) => publish.exportEdition(input),
     },
     storyId,

@@ -119,6 +119,7 @@ async function publishedEditionWithOneDrop(name: string) {
       });
     },
     refreshPublishedEdition: acts.refreshPublishedEdition,
+    renderEdition: acts.renderEdition,
     exportEdition: acts.exportEdition,
   };
   return { deps, state, dropped, uploader, backfillDeps };
@@ -160,13 +161,16 @@ describe('story:backfill (2026-12-29 story-520: a dropped story could not be add
     expect(backfillStoryReport(dropped, outcome)).toMatchObject({ ok: false });
   });
 
-  test('refuses, running nothing, for a story already in its edition, a missing story or a rejected edition', async () => {
+  test('refuses, running nothing, for a missing story or a rejected edition; a story already in its edition is refreshed, not re-run', async () => {
     const { deps, dropped, backfillDeps } = await publishedEditionWithOneDrop('refuses');
     let runs = 0;
     const counting = { ...backfillDeps, runStory: async () => void runs++ };
     const kept = deps.db.select().from(schema.summaries).get()?.storyId ?? 0;
 
-    expect(await backfillStory(counting, kept)).toMatchObject({ kind: 'refused' });
+    // Already summarized: no story run, but the refresh/export still run, so
+    // a backfill that died after storing its summary can be finished by
+    // re-running the command.
+    expect(await backfillStory(counting, kept)).toMatchObject({ kind: 'republished', alreadySummarized: true });
     expect(await backfillStory(counting, 99_999)).toMatchObject({ kind: 'refused' });
     deps.db.update(schema.editions).set({ status: 'rejected' }).where(eq(schema.editions.date, DATE)).run();
     expect(await backfillStory(counting, dropped)).toMatchObject({ kind: 'refused' });

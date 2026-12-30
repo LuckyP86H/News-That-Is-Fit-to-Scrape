@@ -7,8 +7,8 @@
 // queries, and reads results; it never starts or signals anything.
 // Temporal keeps a finished run only for its namespace retention (24 hours
 // on the local dev server); `pnpm status` covers older days from the database.
-import { type EditionDate, parseEditionDate, retryText } from '@newsroom/core';
-import type { EditionRunFacts } from '@newsroom/core/db';
+import { type DroppedStory, type EditionDate, parseEditionDate, retryText } from '@newsroom/core';
+import { type EditionRunFacts, openDbReadOnly, stillDropped } from '@newsroom/core/db';
 import { Client, Connection } from '@temporalio/client';
 import { loadClientConnectConfig } from '@temporalio/envconfig';
 import { type EditionReportData, formatEditionReport } from './edition-report-format.ts';
@@ -18,13 +18,39 @@ import { clippedRetry } from './status-format.ts';
 /** The edition's time zone — the same rule the console and start-edition.ts use. */
 const EDITION_TIME_ZONE = process.env.NEWSROOM_TIME_ZONE ?? 'America/Toronto';
 
+/**
+ * The run's drops minus any story `story:backfill` has since added back, the
+ * filter `pnpm status` and the console apply. Best-effort: without a readable
+ * database the run's own list is shown as recorded. A payload with no
+ * `droppedStories` key (a run predating drop recording) stays that way.
+ */
+function stillDroppedStories(dropped: DroppedStory[] | undefined): DroppedStory[] | undefined {
+  if (dropped === undefined || dropped.length === 0) return dropped;
+  try {
+    return stillDropped(openDbReadOnly(), dropped);
+  } catch {
+    return dropped;
+  }
+}
+
 /** The report's data for a run; undefined for a run whose worker did not answer the progress query. */
 function reportData(run: EditionRunFacts): EditionReportData | undefined {
   switch (run.state) {
     case 'running':
-      return run.progress ? { kind: 'running', progress: run.progress } : undefined;
+      return run.progress
+        ? {
+            kind: 'running',
+            progress: {
+              ...run.progress,
+              droppedStories: stillDroppedStories(run.progress.droppedStories) as DroppedStory[],
+            },
+          }
+        : undefined;
     case 'completed':
-      return { kind: 'finished', result: run.result };
+      return {
+        kind: 'finished',
+        result: { ...run.result, droppedStories: stillDroppedStories(run.result.droppedStories) as DroppedStory[] },
+      };
     case 'ended':
       return { kind: 'failed', statusName: run.status, ...(run.message ? { failureMessage: run.message } : {}) };
   }

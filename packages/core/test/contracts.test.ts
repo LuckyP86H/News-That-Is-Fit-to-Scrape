@@ -200,6 +200,16 @@ describe('storyDropCause (2026-12-29 story-520: a dropped story reason said noth
     expect(storyDropCause(check)).toBe('summary failed the fact check twice: "a made-up figure": not in the sources');
   });
 
+  test('collapses a multi-line message to the one line the list promises', () => {
+    const provider = {
+      message: 'Synthetic provider error:\n  {"error": "out of credit"}\nretry later',
+      type: 'AI_APICallError',
+    };
+    expect(storyDropCause(chain(provider))).toBe(
+      'summarizeStory: AI_APICallError: Synthetic provider error: {"error": "out of credit"} retry later',
+    );
+  });
+
   test('clips long causes, and never throws on odd shapes', () => {
     expect(storyDropCause(chain({ message: 'x'.repeat(400) }), 40)).toBe(`summarizeStory: ${'x'.repeat(23)}…`);
     expect(storyDropCause(undefined)).toBeUndefined();

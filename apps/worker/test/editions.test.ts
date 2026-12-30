@@ -61,6 +61,38 @@ describe('renderEdition and publishEdition', () => {
     expect(edition).toMatchObject({ status: 'published', missingSources: ['qbitai'], storyCount: 1 });
   });
 
+  test('refreshPublishedEdition keeps an old v1 edition v1 (story:backfill adds a story, not a contents block)', async () => {
+    const deps = testDeps();
+    const acts = createActivities(deps);
+    const addStory = (headline: string) => {
+      const story = deps.db.insert(schema.stories).values({ editionDate: '2026-11-22', headline }).returning().get();
+      deps.db
+        .insert(schema.summaries)
+        .values({
+          storyId: story.id,
+          promptVersion: PROMPT_VERSION,
+          headlineEn: headline,
+          summaryEn: 'Summary.',
+          headlineZh: '标题',
+          summaryZh: '摘要。',
+          model: 'mock',
+        })
+        .run();
+      return story;
+    };
+    addStory('First headline');
+    // No layout named: the pre-v2 layout, as an old edition was published.
+    await acts.renderEdition({ editionDate: '2026-11-22' });
+    await acts.publishEdition({ editionDate: '2026-11-22' });
+    expect(readFileSync(join(deps.dataDir, 'published', '2026-11-22.md'), 'utf8')).not.toContain('## Contents');
+
+    addStory('Backfilled headline');
+    expect(await acts.refreshPublishedEdition({ editionDate: '2026-11-22' })).toEqual({ storyCount: 2 });
+    const published = readFileSync(join(deps.dataDir, 'published', '2026-11-22.md'), 'utf8');
+    expect(published).toContain('Backfilled headline');
+    expect(published).not.toContain('## Contents');
+  });
+
   test('publishing an edition that was never rendered fails non-retryably', async () => {
     const acts = createActivities(testDeps());
     await expect(acts.publishEdition({ editionDate: '2026-01-01' })).rejects.toMatchObject({
