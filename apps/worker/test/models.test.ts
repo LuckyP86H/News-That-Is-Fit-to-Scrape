@@ -108,7 +108,7 @@ describe('the model chain', () => {
   });
 
   test('a role whose only models are hosted falls back to the local model without a key', () => {
-    const empty = modelChain(['google:gemini-3.8-flash', 'google:gemini-3.5-flash-lite'], {});
+    const empty = modelChain(['google:gemini-helium', 'google:gemini-3.5-flash-lite'], {});
     expect(empty).toEqual([]);
     const deps = testDeps({ models: { script: empty } });
 
@@ -116,9 +116,9 @@ describe('the model chain', () => {
   });
 
   test('a deepseek spec joins the chain only with its own key, and thinking maps per provider', () => {
-    const specs = ['deepseek:deepseek-flash', 'google:gemini-3.8-flash', 'ollama:local-model'];
+    const specs = ['deepseek:deepseek-flash', 'google:gemini-helium', 'ollama:local-model'];
     expect(modelChain(specs, { GOOGLE_GENERATIVE_AI_API_KEY: 'g' }).map((c) => c.name)).toEqual([
-      'gemini-3.8-flash',
+      'gemini-helium',
       'local-model',
     ]);
     const chain = modelChain(specs, { DEEPSEEK_API_KEY: 'd' });
@@ -313,7 +313,7 @@ describe('tier selection (proposal 2.3)', () => {
   test('the Tier 1 checker stays cross-family for as long as possible', () => {
     expect(models.writer).toEqual(['deepseek:deepseek-flash', 'google:gemini-3.5-flash-lite', 'ollama:newsroom-qwen']);
     expect(models.checker).toEqual([
-      'google:gemini-3.8-flash',
+      'google:gemini-helium',
       'google:gemini-3.5-flash-lite',
       'deepseek:deepseek-flash',
       'ollama:newsroom-qwen',

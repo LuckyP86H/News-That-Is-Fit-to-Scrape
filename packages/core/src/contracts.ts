@@ -16,7 +16,7 @@ export const LOCAL_MODEL_BUDGET_MS = 5 * 60_000;
  * Start-to-close timeout of the model activities. It has to cover the worst
  * case of one attempt: every hosted model of a chain timing out, then the local
  * model. Room for three hosted models (the Tier 1 checker of proposal 2.3:
- * gemini-3.8-flash, gemini-3.5-flash-lite, deepseek-flash); a test holds
+ * gemini-helium, gemini-3.5-flash-lite, deepseek-flash); a test holds
  * config/newsroom.json to it. Activity timeouts are not part of a workflow's
  * replayed commands, so changing this is replay-safe (test/replay.test.ts).
  */

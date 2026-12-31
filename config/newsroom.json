@@ -2,16 +2,17 @@
   "models": {
     "writer": ["deepseek:deepseek-flash", "google:gemini-3.5-flash-lite", "ollama:newsroom-qwen"],
     "checker": [
-      "google:gemini-3.8-flash",
+      "google:gemini-helium",
       "google:gemini-3.5-flash-lite",
       "deepseek:deepseek-flash",
       "ollama:newsroom-qwen"
     ],
     "vocabulary": ["google:gemini-3.5-flash-lite", "ollama:newsroom-qwen"],
-    "script": ["deepseek:deepseek-flash", "google:gemini-3.8-flash"],
-    "scriptChecker": ["deepseek:deepseek-flash", "google:gemini-3.8-flash"]
+    "script": ["deepseek:deepseek-flash", "google:gemini-helium"],
+    "scriptChecker": ["deepseek:deepseek-flash", "google:gemini-helium"]
   },
   "prices": {
+    "gemini-helium": { "usdPerMillionInput": 1.5, "usdPerMillionOutput": 7.5 },
     "gemini-3.5-flash-lite": { "usdPerMillionInput": 0.3, "usdPerMillionOutput": 2.5 },
     "gemini-3.8-flash": { "usdPerMillionInput": 1.5, "usdPerMillionOutput": 7.5 },
     "deepseek-flash": { "usdPerMillionInput": 0.3, "usdPerMillionOutput": 1.2 },
