@@ -125,33 +125,78 @@ async function hostAllowed(hostname: string, lookup: HostLookup, signal: AbortSi
   return addresses.length > 0 && !addresses.some(isSpecialAddress);
 }
 
+const DEFAULT_WORKER_URL = new URL('./page-extract-worker.ts', import.meta.url);
+
+export class PageExtractWorkerError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'PageExtractWorkerError';
+  }
+}
+
 /**
  * Runs `extractExcerpt` in a worker thread and terminates it if the page
  * deadline passes first (PR #31 review, S1): synchronous parsing cannot be
  * interrupted on the main thread, and both Temporal workers share it.
+ * Unexpected worker crashes reject with `PageExtractWorkerError` instead of
+ * masking an infra or walker bug as `no-text`.
  */
-export function extractInWorker(html: string, url: string, signal: AbortSignal): Promise<ExtractResult> {
+export function extractInWorker(
+  html: string,
+  url: string,
+  signal: AbortSignal,
+  workerUrl: URL = DEFAULT_WORKER_URL,
+): Promise<ExtractResult> {
   if (signal.aborted) return Promise.reject(signal.reason);
   return new Promise<ExtractResult>((resolve, reject) => {
-    const worker = new Worker(new URL('./page-extract-worker.ts', import.meta.url), { workerData: { html, url } });
+    let worker: Worker;
+    try {
+      worker = new Worker(workerUrl, { workerData: { html, url } });
+    } catch (err) {
+      reject(
+        new PageExtractWorkerError(
+          `Page extractor worker failed to start: ${err instanceof Error ? err.message : String(err)}`,
+          { cause: err },
+        ),
+      );
+      return;
+    }
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      fn();
+    };
     const onAbort = () => {
+      finish(() => reject(signal.reason));
       void worker.terminate();
-      reject(signal.reason);
     };
     signal.addEventListener('abort', onAbort, { once: true });
-    const settle = () => signal.removeEventListener('abort', onAbort);
     worker.once('message', (result: ExtractResult) => {
-      settle();
-      resolve(result);
+      finish(() => resolve(result));
       void worker.terminate();
     });
-    worker.once('error', () => {
-      settle();
-      resolve({ outcome: 'no-text' });
+    worker.on('error', (err) => {
+      finish(() =>
+        reject(
+          signal.aborted
+            ? signal.reason
+            : new PageExtractWorkerError(
+                `Page extractor worker failed: ${err instanceof Error ? err.message : String(err)}`,
+                { cause: err },
+              ),
+        ),
+      );
     });
-    worker.once('exit', () => {
-      settle();
-      resolve({ outcome: 'no-text' }); // no-op if already settled
+    worker.once('exit', (code) => {
+      finish(() => {
+        if (signal.aborted) {
+          reject(signal.reason);
+        } else {
+          reject(new PageExtractWorkerError(`Page extractor worker exited unexpectedly (code ${code})`));
+        }
+      });
     });
   });
 }
@@ -220,10 +265,10 @@ export type PageFetchResult =
   | { outcome: Exclude<PageExcerptOutcome, 'enriched' | 'not-thin'> };
 
 /**
- * Fetches one page and extracts its excerpt. Every expected failure is an
- * outcome, not an exception: the step is best-effort and a page that cannot
- * be read just leaves the feed excerpt as it was. Only 429 and 5xx throw
- * (retryable), so Temporal retries a transiently failing site once more.
+ * Fetches one page and extracts its excerpt. Expected page/network failures
+ * are outcomes, not exceptions: the step is best-effort and a page that cannot
+ * be read just leaves the feed excerpt as it was. Transient 429/5xx responses
+ * and unexpected extractor crashes throw so Temporal retries or surfaces them.
  * Redirects are followed by hand so every hop passes `refuseUrl`.
  */
 export async function fetchPageExcerpt(
@@ -239,6 +284,7 @@ export async function fetchPageExcerpt(
 ): Promise<PageFetchResult> {
   const signal = AbortSignal.timeout(timeoutMs);
   let url = startUrl;
+  let html: string;
   try {
     for (let hop = 0; ; hop++) {
       const refused = refuseUrl(url);
@@ -279,12 +325,19 @@ export async function fetchPageExcerpt(
       }
       const bytes = await readCapped(res, PAGE_MAX_BYTES);
       if (!declaredHtml && !looksLikeHtml(bytes)) return { outcome: 'not-html' };
-      return await extract(decode(bytes, contentType), url, signal);
+      html = decode(bytes, contentType);
+      break;
     }
   } catch (err) {
     if (signal.aborted) return { outcome: 'timeout' };
     if (err instanceof Error && /returned HTTP (?:429|5\d\d)$/.test(err.message)) throw err;
     return { outcome: 'network-error' };
+  }
+  try {
+    return await extract(html, url, signal);
+  } catch (err) {
+    if (signal.aborted) return { outcome: 'timeout' };
+    throw err;
   }
 }
 
@@ -318,8 +371,8 @@ export function pageActivities(deps: ActivityDeps) {
      * the stored excerpt, replaces the excerpt with a capped plain-text one.
      * Idempotent: once enriched the excerpt is no longer thin, so a retry or
      * a re-run fetches nothing (`not-thin`). Expected failures (paywall,
-     * non-HTML, timeout, 4xx) are returned as outcomes; 429/5xx throw so
-     * Temporal retries.
+     * non-HTML, timeout, 4xx) are returned as outcomes; 429/5xx and
+     * unexpected extractor crashes throw so Temporal retries or surfaces them.
      */
     async enrichArticleExcerpt({ articleId }: { articleId: number }): Promise<PageExcerptResult> {
       const article = db

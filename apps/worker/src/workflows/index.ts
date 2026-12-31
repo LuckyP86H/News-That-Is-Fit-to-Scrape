@@ -32,6 +32,7 @@ import {
   deprecatePatch,
   executeChild,
   isCancellation,
+  log,
   ParentClosePolicy,
   patched,
   proxyActivities,
@@ -104,9 +105,9 @@ const exporter = proxyActivities<Pick<Activities, 'exportEdition'>>({
   },
 });
 // Page excerpts: one fetch per thin-excerpt article, each its own activity so
-// a slow or failing site is retried (429/5xx) and recorded on its own. Every
-// expected failure is a returned outcome, never a thrown error; the 15 s
-// fetch timeout sits well inside the 30 s activity timeout.
+// a slow or failing site is retried (429/5xx) and recorded on its own. Expected
+// failures are returned outcomes; transient 429/5xx and unexpected extractor
+// crashes throw. The 15 s fetch timeout sits well inside the 30 s activity timeout.
 const pages = proxyActivities<Pick<Activities, 'enrichArticleExcerpt'>>({
   taskQueue: 'newsroom',
   startToCloseTimeout: '30 seconds',
@@ -143,11 +144,13 @@ export interface StoryWorkflowResult {
 /**
  * Step 8: one story's work as a child workflow of the edition — summarize, then a
  * self-check that the summary mentions only facts in the story's excerpts. If the
- * check fails, the story is re-summarized once with the checker's problems as
- * feedback and checked again; a second failure fails the child, and the parent
- * treats a failed child exactly like a failed summary before Step 8: the story
- * is skipped and the edition still publishes. The child has its own history
- * (workflow ID `story-<storyId>`), so one story's attempts can be read on their own.
+ * check fails, the story is re-summarized with the checker's problems as
+ * feedback and checked again (up to two rewrites with cumulative feedback behind
+ * `patched('story-second-rewrite')`, mirroring `episodeWorkflow`; histories
+ * recorded before the patch replay with one rewrite). Exhausting the rewrites
+ * fails the child, and the parent treats a failed child as a dropped story while
+ * still publishing the edition. The child has its own history (workflow ID
+ * `story-<storyId>`), so one story's attempts can be read on their own.
  */
 export async function storyWorkflow(input: StoryWorkflowInput): Promise<StoryWorkflowResult> {
   const promptVersion = input.promptVersion ?? PROMPT_VERSION;
@@ -155,9 +158,24 @@ export async function storyWorkflow(input: StoryWorkflowInput): Promise<StoryWor
     await llm.summarizeStory({ storyId: input.storyId, promptVersion });
     let verdict = await llm.checkSummary({ storyId: input.storyId, promptVersion });
     if (!verdict.ok) {
-      const feedback = verdict.problems.map((p) => `- ${p}`).join('\n');
-      await llm.summarizeStory({ storyId: input.storyId, promptVersion, feedback });
-      verdict = await llm.checkSummary({ storyId: input.storyId, promptVersion });
+      // Behind patched('story-second-rewrite'): histories recorded with one rewrite
+      // replay with one; new runs get up to two rewrites with cumulative feedback
+      // (2026-12-29 story-520, 2026-12-30 story-544: fixing check #1's fault
+      // introduced a localized new slip on check #2 and killed a salvageable story).
+      const rewrites = patched('story-second-rewrite') ? 2 : 1;
+      const rejected = new Set<string>();
+      for (let attempt = 0; attempt < rewrites && !verdict.ok; attempt++) {
+        const earlier = [...rejected].filter((p) => !verdict.problems.includes(p));
+        for (const p of verdict.problems) rejected.add(p);
+        const feedback = [
+          ...verdict.problems.map((p) => `- ${p}`),
+          ...(earlier.length > 0
+            ? ['', 'Rejected in an earlier draft too; do not bring any of these back:', ...earlier.map((p) => `- ${p}`)]
+            : []),
+        ].join('\n');
+        await llm.summarizeStory({ storyId: input.storyId, promptVersion, feedback });
+        verdict = await llm.checkSummary({ storyId: input.storyId, promptVersion });
+      }
       if (!verdict.ok) {
         // The story is skipped: fail the child — the catch below discards the
         // rejected summary so the renderer leaves the story out, the parent
@@ -168,7 +186,7 @@ export async function storyWorkflow(input: StoryWorkflowInput): Promise<StoryWor
         // story-4 looped WorkflowTaskFailed until this was changed); an
         // ApplicationFailure completes the child as failed, as intended.
         throw ApplicationFailure.nonRetryable(
-          `story ${input.storyId}: summary failed the fact check twice: ${verdict.problems.join('; ')}`,
+          `story ${input.storyId}: summary failed the fact check ${rewrites === 1 ? 'twice' : `${rewrites + 1} times`}: ${verdict.problems.join('; ')}`,
           'SummaryCheckFailed',
         );
       }
@@ -205,9 +223,14 @@ export async function storyWorkflow(input: StoryWorkflowInput): Promise<StoryWor
       } else {
         await llm.discardSummary({ storyId: input.storyId, promptVersion });
       }
-    } catch {
-      // Nothing better is available from inside the child; the parent still
-      // records the child as failed.
+    } catch (discardErr) {
+      // Nothing better is available from inside the child; log so a leftover
+      // rejected summary is visible, and still rethrow the original failure.
+      log.warn('discardSummary failed; rejected summary may remain stored', {
+        storyId: input.storyId,
+        promptVersion,
+        error: discardErr instanceof Error ? discardErr.message : String(discardErr),
+      });
     }
     throw err;
   }

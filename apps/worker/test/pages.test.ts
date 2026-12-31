@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm';
 import { describe, expect, test } from 'vitest';
 import { createActivities } from '../src/activities/index.ts';
 import {
+  capText,
   checkedLookup,
   extractExcerpt,
   extractInWorker,
@@ -11,6 +12,7 @@ import {
   isSpecialAddress,
   PAGE_EXCERPT_CHARS,
   PAGE_MAX_BYTES,
+  PageExtractWorkerError,
   refuseUrl,
   THIN_EXCERPT_CHARS,
 } from '../src/activities/pages.ts';
@@ -99,6 +101,117 @@ describe('extractExcerpt', () => {
 
   test('garbage input is no-text, not an exception', () => {
     expect(extractExcerpt('\u0000\u0001 not html at all', 'https://a.example/').outcome).toBe('no-text');
+  });
+
+  // 2026-12-29 story-520 and 2026-12-30 story-544: Readability.textContent + whitespace
+  // flattening glued minified cards ("Crashed0%New ... $1.32$0.33") and collapsed roundup
+  // headings onto one line, causing model misattribution and mid-word truncation.
+  test('preserves block boundaries across minified cards and roundup headings without gluing tokens (2026-12-29 story-520 / 2026-12-30 story-544)', () => {
+    const cardsHtml =
+      '<!doctype html><html lang="en"><head><title>Model Router</title></head><body><main><article>' +
+      '<h1>Model Router for Open Weights</h1>' +
+      '<p>One API routes requests across hosted open-weight models by refusal rate, agent reliability, and speed.</p>' +
+      '<section><h2>Alpha-1</h2><p><span>0<!-- -->1 / 03</span><a href="/m/alpha">Alpha-1</a><span>#1 ranked</span></p><p>Built on Base-4.1, evaluated on public reasoning benchmarks, and tested across multi-turn agent tasks.</p><p><span>Completed</span><span>60%</span></p><p><span>Crashed</span><!-- --><span>0%</span></p><p><span>Price</span><strong>$5</strong></p><p><span>Run</span><code>npm test</code></p></section>' +
+      '<div><h2>Base-4.1 Uncensored — $0.33 / $1.32</h2><div>#3 ranked</div><div>$0.33 in · $1.32 out per 1M · 270+ tok/s · 1M context</div>' +
+      '<p>Runs on dedicated GPUs with prefix caching and strict tool calling across long coding sessions.</p></div>' +
+      '</article></main></body></html>';
+    const r = extractExcerpt(cardsHtml, 'https://router.example.com/');
+    expect(r.outcome).toBe('enriched');
+    if (r.outcome !== 'enriched') return;
+    expect(r.excerpt).not.toMatch(/0%Base-4\.1|\$1\.32\$0\.33|Crashed0%|Completed60%|03Alpha-1|Alpha-1#1/);
+    expect(r.excerpt).not.toMatch(/\s{2,}/);
+    expect(r.excerpt.split('\n')).toContain('01 / 03 Alpha-1 #1 ranked');
+    expect(r.excerpt.split('\n')).toContain('Completed 60%');
+    expect(r.excerpt.split('\n')).toContain('Crashed 0%');
+    expect(r.excerpt.split('\n')).toContain('Price $5');
+    expect(r.excerpt.split('\n')).toContain('Run npm test');
+    expect(r.excerpt.split('\n')).toContain('Base-4.1 Uncensored — $0.33 / $1.32');
+    expect(r.excerpt.split('\n')).toContain('$0.33 in · $1.32 out per 1M · 270+ tok/s · 1M context');
+  });
+
+  test('collapses pretty-printed multi-line paragraphs onto single lines', () => {
+    const prettyHtml = `<!doctype html><html lang="en"><head><title>Funding</title></head><body><main><article>
+      <h1>Meridian Funding</h1>
+      <p>
+        Meridian raised $230M from
+        <a href="/nw">Northwind Inc.</a>
+        to challenge Contoso AI chips on Tuesday across cloud inference clusters worldwide.
+      </p>
+      <p>
+        The company plans to ship its first accelerator boards to enterprise customers next quarter after completing reliability validation.
+      </p>
+    </article></main></body></html>`;
+    const r = extractExcerpt(prettyHtml, 'https://news.example.com/funding');
+    expect(r.outcome).toBe('enriched');
+    if (r.outcome !== 'enriched') return;
+    expect(r.excerpt.split('\n')).toContain(
+      'Meridian raised $230M from Northwind Inc. to challenge Contoso AI chips on Tuesday across cloud inference clusters worldwide.',
+    );
+  });
+
+  test('avoids false spaces on split prices, units, decimals, CJK, code, drop-caps, and empty spans', () => {
+    const edgeHtml =
+      '<!doctype html><html lang="en"><head><title>Metrics</title></head><body><main><article>' +
+      '<h1>Release Notes</h1>' +
+      '<p><span>T</span><span>he company</span> raised <span>$230</span><span>M</span> and priced starter seats at <span>$</span><span>5</span> with <span>100</span><span>%</span> uptime.</p>' +
+      '<p>Rates are <span>$1.</span><span>32</span> per <span>1,</span><span>000</span> calls, ranked <span>#</span><span>1</span> at <span>12</span><span>ms</span> on <span>64</span><span>GB</span> GPUs (<span>270+</span><span>tok/s</span>).</p>' +
+      '<p><span>Hello</span><span class="icon"></span><span>, world</span> — <span>某公司</span><span>发布</span><span>新模型</span><span>（</span><span>注</span><span>）</span><span>50</span><span>%</span><span>。</span></p>' +
+      '<pre><code><span>console</span><span>.</span><span>log</span><span>(</span><span>v3</span><span>.</span><span>5</span><span>)</span>\n<span>return 1;</span></code></pre>' +
+      '</article></main></body></html>';
+    const r = extractExcerpt(edgeHtml, 'https://news.example.com/metrics');
+    expect(r.outcome).toBe('enriched');
+    if (r.outcome !== 'enriched') return;
+    expect(r.excerpt).toContain('The company raised $230M and priced starter seats at $5 with 100% uptime.');
+    expect(r.excerpt).toContain('Rates are $1.32 per 1,000 calls, ranked #1 at 12ms on 64GB GPUs (270+ tok/s).');
+    expect(r.excerpt).toContain('Hello, world — 某公司发布新模型（注）50%。');
+    expect(r.excerpt).toContain('console.log(v3.5)\nreturn 1;');
+  });
+
+  test('skips inline svg text and keeps td/p table rows on a single line', () => {
+    const tableSvgHtml =
+      '<!doctype html><html lang="en"><head><title>Benchmarks</title></head><body><main><article>' +
+      '<h1>Inference Benchmarks</h1>' +
+      '<p>Throughput and token pricing were measured across hosted open-weight models using identical long-context prompts.<svg><title>Chart Icon</title><text>99%</text></svg></p>' +
+      '<table><thead><tr><th><p>Model</p></th><th><p>Price</p></th></tr></thead>' +
+      '<tbody><tr><td><p>Alpha-1</p></td><td><p>$0.33</p></td></tr>' +
+      '<tr><td><p>Beta-2</p></td><td><p>$1.32</p></td></tr></tbody></table>' +
+      '<p>All runs used deterministic decoding settings and dedicated accelerators with prefix caching enabled across every batch.</p>' +
+      '</article></main></body></html>';
+    const r = extractExcerpt(tableSvgHtml, 'https://news.example.com/bench');
+    expect(r.outcome).toBe('enriched');
+    if (r.outcome !== 'enriched') return;
+    expect(r.excerpt).not.toMatch(/Chart Icon|99%/);
+    expect(r.excerpt.split('\n')).toContain('Alpha-1 $0.33');
+    expect(r.excerpt.split('\n')).toContain('Beta-2 $1.32');
+  });
+
+  test('capText keeps single newlines and avoids slicing a Latin word mid-token at the cap (2026-12-30 story-544)', () => {
+    const capped = capText('First heading\n\nSecond paragraph   by reporter Alex Mercer on AI chips', 51);
+    expect(capped).toBe('First heading\nSecond paragraph by reporter Alex…');
+    expect(capped.length).toBeLessThanOrEqual(51);
+    expect(capped).not.toMatch(/\s{2,}/);
+  });
+
+  test('capText collapses NBSP/full-width spaces/line separators and protects numbers and UTF-16 surrogates', () => {
+    expect(capText('hello \u00a0 world   \u3000\u3000 test\rLine 2\u2028Line 3')).toBe(
+      'hello world test\nLine 2\nLine 3',
+    );
+    expect(capText('Meridian raised $230,000,000 in funding', 21)).toBe('Meridian raised…');
+    expect(capText('Price is $1.32 per million tokens', 12)).toBe('Price is…');
+    expect(capText('Revenue grew by 50% this year', 19)).toBe('Revenue grew by…');
+    expect(capText('Lab ships NovaModel-V3.5 today', 23)).toBe('Lab ships…');
+    expect(capText('Meridian raised $230M today', 18)).toBe('Meridian raised…');
+    // Spaceless CJK prose: embedded number/Latin tokens are dropped whole, never sliced.
+    expect(capText('数字增长了50%而且还在继续增长', 8)).toBe('数字增长了…');
+    expect(capText('公司AI模型发布了新版本', 4)).toBe('公司…');
+    expect(capText('starts at 12:30 today', 13)).toBe('starts at…');
+
+    const withEmoji = capText('Hello world 🚀🚀 launches', 14);
+    expect(withEmoji).toBe('Hello world…');
+    expect(withEmoji.length).toBeLessThanOrEqual(14);
+    const bareEmoji = capText('🚀🚀🚀🚀🚀', 6);
+    expect(bareEmoji).toBe('🚀🚀…');
+    expect(bareEmoji).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
   });
 });
 
@@ -221,6 +334,27 @@ describe('one page deadline (PR #31 review, S1 and S3)', () => {
     expect(await extractInWorker(page('article'), 'https://news.example.com/a', signal)).toEqual(
       extractExcerpt(page('article'), 'https://news.example.com/a'),
     );
+  });
+
+  test('extractInWorker rejects with PageExtractWorkerError on worker crash or non-zero exit, and fetchPageExcerpt propagates it', async () => {
+    const signal = AbortSignal.timeout(10_000);
+    const throwingWorker = new URL('data:text/javascript,throw new Error("boom")');
+    const exitingWorker = new URL('data:text/javascript,process.exit(2)');
+    await expect(extractInWorker('<p>x</p>', 'https://a.example/', signal, throwingWorker)).rejects.toThrow(
+      PageExtractWorkerError,
+    );
+    await expect(extractInWorker('<p>x</p>', 'https://a.example/', signal, throwingWorker)).rejects.toThrow(/boom/);
+    await expect(extractInWorker('<p>x</p>', 'https://a.example/', signal, exitingWorker)).rejects.toThrow(
+      PageExtractWorkerError,
+    );
+    await expect(extractInWorker('<p>x</p>', 'https://a.example/', signal, exitingWorker)).rejects.toThrow(/code 2/);
+
+    const { fn } = routedFetch({ 'https://news.example.com/a': () => html(page('article')) });
+    await expect(
+      fetchPageExcerpt(fn, 'https://news.example.com/a', 10_000, undefined, (h, u, s) =>
+        extractInWorker(h, u, s, throwingWorker),
+      ),
+    ).rejects.toThrow(PageExtractWorkerError);
   });
 });
 

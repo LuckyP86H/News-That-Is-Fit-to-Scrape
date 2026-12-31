@@ -463,3 +463,193 @@ describe('summaryEntityProblems: invented names and versions, without false alar
     ).toEqual([]);
   });
 });
+
+// 2026-12-30 story-544: sourceSentences() split on "U.S." and falsely withheld a
+// verbatim checker quote as "not found in the sources". Synthetic stand-ins.
+describe('quotesSource and verdictFromCheck keep verbatim evidence across abbreviations (2026-12-30 story-544)', () => {
+  const source = [
+    'Highlights from the quarterly tech briefing!',
+    'A U.S. robotics supplier opened a new test lab for warehouse drones. The facility will hire forty engineers.',
+    'Meridian raises $230M to expand cloud hardware; Mr. Lin led the round at Northwind Inc. on Tuesday.',
+  ].join('\n');
+
+  test('a verbatim quote containing "U.S." or "Mr." is verified and reaches the writer instead of being withheld', () => {
+    const quote = 'A U.S. robotics supplier opened a new test lab for warehouse drones';
+    expect(quotesSource(quote, source)).toBe(true);
+    expect(quotesSource('Mr. Lin led the round at Northwind Inc. on Tuesday', source)).toBe(true);
+
+    const verdict = verdictFromCheck(
+      {
+        problems: [
+          {
+            claim: "leads with Meridian's $230M raise",
+            sourceSays: quote,
+            mismatch: "the briefing leads with the warehouse drone lab, not Meridian's raise",
+            kind: 'contradicts',
+            isError: true,
+          },
+        ],
+      },
+      "The briefing leads with Meridian's $230M raise for cloud hardware.",
+      source,
+    );
+    expect(verdict.ok).toBe(false);
+    expect(verdict.withheld).toBeUndefined();
+    expect(verdict.problems).toEqual([
+      `"leads with Meridian's $230M raise": the briefing leads with the warehouse drone lab, not Meridian's raise (sources: ${quote})`,
+    ]);
+  });
+
+  test('verbatim quotes across a semicolon pass, while cross-sentence stitching and dropped scale units still fail', () => {
+    expect(quotesSource('Meridian raises $230M to expand cloud hardware; Mr. Lin led the round', source)).toBe(true);
+    // Cross-sentence stitching across a real sentence end is still rejected.
+    expect(quotesSource('warehouse drones. The facility', source)).toBe(false);
+    // Non-contiguous stitching across semicolon clauses is still rejected.
+    expect(quotesSource('Meridian raises $230M at Northwind on Tuesday', source)).toBe(false);
+    // Dropping a scale word from a contiguous span ("raised 230" vs "raised 230 million") is still rejected.
+    expect(quotesSource('raised 230', 'Meridian raised 230 million in a new round.')).toBe(false);
+  });
+
+  test('rejects single tokens, <= 10 altered numbers or dropped scales, cross-semicolon masks, and hallucinated model IDs', () => {
+    expect(quotesSource('2026', 'Acme ships in 2027.\nPosted December 2026.')).toBe(false);
+    expect(quotesSource('PDD', '此外，PDD架构单独可带来10%至15%的成本下降。')).toBe(false);
+    expect(quotesSource('raised $5', 'Meridian raised $5 billion in a new round.')).toBe(false);
+    expect(quotesSource('Meridian raised $3.5', 'Meridian raised $3.5B in Series C.')).toBe(false);
+    expect(quotesSource('估值达到 5', '估值达到 5 亿美元。')).toBe(false);
+    expect(quotesSource('冷却改造后，数据中心 PUE 降至 1.99', '冷却改造后，数据中心 PUE 降至 1.23。')).toBe(false);
+    expect(
+      quotesSource(
+        '$0.99 in · $1.32 out per 1M · 270+ tok/s · 1M context',
+        '$0.33 in · $1.32 out per 1M · 270+ tok/s · 1M context',
+      ),
+    ).toBe(false);
+    expect(quotesSource('大模型推理成本降至原来的1/9', '大模型推理成本降至原来的1/20。')).toBe(false);
+    expect(
+      quotesSource('Meridian raised 230', 'Meridian raised 230 million in Series B; the team grew to 230 people.'),
+    ).toBe(false);
+    expect(
+      quotesSource(
+        'The team grew to 230 people; Meridian raised 230',
+        'The team grew to 230 people; Meridian raised 230 million.',
+      ),
+    ).toBe(false);
+    // A repeated earlier clause must not mask the dropped scale word.
+    expect(
+      quotesSource(
+        'the team grew; Meridian raised 230',
+        'Meridian raised 230; the team grew; Meridian raised 230 million.',
+      ),
+    ).toBe(false);
+    expect(
+      quotesSource(
+        'Lab released NovaModel-V3.5 scoring 3.5 on coding agents',
+        'Lab released NovaModel scoring 3.5 on coding agents.',
+      ),
+    ).toBe(false);
+
+    const hallucinatedId = verdictFromCheck(
+      {
+        problems: [
+          {
+            claim: 'Lab released NovaModel',
+            sourceSays: 'Lab released NovaModel-V3.5 for coding agents with strong benchmark results on Tuesday',
+            mismatch: 'wrong model name',
+            kind: 'wrong-actor',
+            isError: true,
+          },
+        ],
+      },
+      'Lab released NovaModel on Tuesday.',
+      'Lab released NovaModel for coding agents with strong benchmark results on Tuesday.',
+    );
+    expect(hallucinatedId.ok).toBe(false);
+    expect(hallucinatedId.withheld).toHaveLength(1);
+    expect(hallucinatedId.problems[0]).not.toContain('NovaModel-V3.5');
+  });
+
+  test('multi-fragment sourceSays passes only when all kept fragments belong to the same source sentence', () => {
+    const zhSource =
+      '通过规模化与效率提升两条路径，大模型推理成本降至原来的1/20。此外，PDD架构单独可带来10%至15%的成本下降。';
+    const stitched = verdictFromCheck(
+      {
+        problems: [
+          {
+            claim: 'cuts inference costs to 1/20',
+            sourceSays: 'The source attributes "推理成本降至原来的1/20" to "PDD架构"',
+            mismatch: 'credits the wrong component',
+            kind: 'wrong-actor',
+            isError: true,
+          },
+        ],
+      },
+      'The engine cuts inference costs to 1/20 through scaling.',
+      zhSource,
+    );
+    expect(stitched.ok).toBe(false);
+    expect(stitched.withheld).toHaveLength(1);
+    expect(stitched.problems[0]).not.toContain('PDD');
+
+    const sameSentence = verdictFromCheck(
+      {
+        problems: [
+          {
+            claim: "Meridian's $230M raise",
+            sourceSays: 'Source 1 notes "Meridian raises $230M" and "Mr. Lin led the round"',
+            mismatch: 'round attribution differs',
+            kind: 'wrong-actor',
+            isError: true,
+          },
+        ],
+      },
+      "Meridian's $230M raise was led by Contoso.",
+      source,
+    );
+    expect(sameSentence.ok).toBe(false);
+    expect(sameSentence.withheld).toBeUndefined();
+    expect(sameSentence.problems[0]).toContain('"Meridian raises $230M"; "Mr. Lin led the round"');
+  });
+
+  test('preserves verbatim sourceSays containing inline quotes or nested smart quotes', () => {
+    const inlineSource = 'The lab called its approach "zero-shot distillation" and cut latency by 40%.';
+    const inlineVerdict = verdictFromCheck(
+      {
+        problems: [
+          {
+            claim: 'cut latency by 50%',
+            sourceSays: inlineSource,
+            mismatch: 'latency fell by 40%, not 50%',
+            kind: 'contradicts',
+            isError: true,
+          },
+        ],
+      },
+      'The lab cut latency by 50%.',
+      inlineSource,
+    );
+    expect(inlineVerdict.ok).toBe(false);
+    expect(inlineVerdict.withheld).toBeUndefined();
+    expect(inlineVerdict.problems).toEqual([
+      `"cut latency by 50%": latency fell by 40%, not 50% (sources: ${inlineSource})`,
+    ]);
+
+    const smartSource = 'He called it “fast” and cut costs by 40%.';
+    const smartVerdict = verdictFromCheck(
+      {
+        problems: [
+          {
+            claim: 'cut costs by 50%',
+            sourceSays: `Source 1 says: "${smartSource}"`,
+            mismatch: 'costs fell by 40%, not 50%',
+            kind: 'contradicts',
+            isError: true,
+          },
+        ],
+      },
+      'The system cut costs by 50%.',
+      smartSource,
+    );
+    expect(smartVerdict.ok).toBe(false);
+    expect(smartVerdict.withheld).toBeUndefined();
+    expect(smartVerdict.problems).toEqual([`"cut costs by 50%": costs fell by 40%, not 50% (sources: ${smartSource})`]);
+  });
+});

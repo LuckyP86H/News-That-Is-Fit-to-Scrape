@@ -185,11 +185,11 @@ describe('dailyEditionWorkflow', () => {
     const [edition] = deps.db.select().from(schema.editions).all();
     expect(edition?.status).toBe('published');
   });
-  test('(d) self-check fails twice for one story: it is re-summarized once, then skipped; edition still published', async () => {
+  test('(d) self-check fails three times for one story: it is re-summarized twice, then skipped; edition still published', async () => {
     // Only The Verge AI succeeds (3 stories, one about "killer robots"). The
-    // fact-checker verdict fails for that story on both attempts; the others
-    // pass. This exercises the child's full fail-twice path — including
-    // discardSummary on the llm queue — through this harness's worker split.
+    // fact-checker verdict fails for that story on every attempt; the others
+    // pass. This exercises the child's full fail-closed path — including
+    // discardSummary on the newsroom queue — through this harness's worker split.
     const overrides: Record<string, () => Response> = {};
     for (const s of SOURCES) if (s.id !== 'verge-ai') overrides[s.feedUrl] = notFound;
     const good = mockModel(GOOD_SUMMARY);
@@ -215,7 +215,7 @@ describe('dailyEditionWorkflow', () => {
     expect(result.storyCount).toBe(2);
     const summaries = deps.db.select().from(schema.summaries).all();
     expect(summaries).toHaveLength(2);
-    // The skipped story's trail: 2 summarize + 2 check calls, and no summary
+    // The skipped story's trail: 3 summarize + 3 check calls, and no summary
     // row left behind (the child discards it before failing).
     const calls = deps.db.select().from(schema.llmCalls).all();
     const byStory = new Map<number, typeof calls>();
@@ -223,10 +223,10 @@ describe('dailyEditionWorkflow', () => {
       if (c.storyId == null) continue;
       byStory.set(c.storyId, [...(byStory.get(c.storyId) ?? []), c]);
     }
-    const skipped = [...byStory.entries()].filter(([, cs]) => cs.filter((c) => c.purpose === 'check').length === 2);
+    const skipped = [...byStory.entries()].filter(([, cs]) => cs.filter((c) => c.purpose === 'check').length === 3);
     expect(skipped).toHaveLength(1);
     const [skippedId, skippedCalls] = skipped[0] as [number, typeof calls];
-    expect(skippedCalls.filter((c) => c.purpose === 'summarize')).toHaveLength(2);
+    expect(skippedCalls.filter((c) => c.purpose === 'summarize')).toHaveLength(3);
     expect(summaries.some((s) => s.storyId === skippedId)).toBe(false);
     // Proposal 2: the drop is recorded with the summary-check-failed reason,
     // distinguished from a generic failure.
@@ -235,7 +235,7 @@ describe('dailyEditionWorkflow', () => {
         storyId: skippedId,
         reason: 'summary-check-failed',
         // 2026-12-29 story-520: the checker's problem, without the "story N: " prefix.
-        cause: expect.stringMatching(/^summary failed the fact check twice: "record quarterly revenue"/),
+        cause: expect.stringMatching(/^summary failed the fact check 3 times: "record quarterly revenue"/),
       },
     ]);
   });
@@ -245,8 +245,8 @@ describe('dailyEditionWorkflow', () => {
     // text) plus a custom item 104 (a URL and one line of `text`, so its
     // article is thin: admitted only as a last resort). The mock model
     // writes a meta-summary ("the excerpt contains no text") for item 104 on
-    // both attempts and a normal summary for the rest. The deterministic
-    // source-material guard in checkSummary must reject it twice with no
+    // every attempt and a normal summary for the rest. The deterministic
+    // source-material guard in checkSummary must reject it three times with no
     // model check call, and the child must then be dropped as
     // summary-check-failed. Item 105 is link-only (excerpt '') and its page
     // fetch fails: since the reserve pool it is skipped as 'empty' and stays
@@ -311,22 +311,28 @@ describe('dailyEditionWorkflow', () => {
       {
         storyId: metaStory?.id,
         reason: 'summary-check-failed',
-        cause: expect.stringMatching(/^summary failed the fact check twice: The summary describes the source material/),
+        cause: expect.stringMatching(
+          /^summary failed the fact check 3 times: The summary describes the source material/,
+        ),
       },
     ]);
     expect(result.skippedCandidates).toEqual([
       { headline: 'Orbitline posts its robotics roadmap as a bare link', sourceId: 'hackernews', reason: 'empty' },
     ]);
 
-    // Its trail: two summarize calls, and no model check call (the guard
-    // rejected both summaries before the model was asked).
+    // Its trail: 3 summarize calls (initial + 2 workflow rewrites), only 1
+    // summarize-repair call (early exit stops no-progress and already-reported
+    // repairs instead of burning 3x3 = 9 writer calls), and 0 model check calls
+    // (the deterministic guard rejected all three summaries).
     const calls = deps.db
       .select()
       .from(schema.llmCalls)
       .all()
       .filter((c) => c.storyId === metaStory?.id);
-    expect(calls.filter((c) => c.purpose === 'summarize')).toHaveLength(2);
+    expect(calls.filter((c) => c.purpose === 'summarize')).toHaveLength(3);
+    expect(calls.filter((c) => c.purpose === 'summarize-repair')).toHaveLength(1);
     expect(calls.filter((c) => c.purpose === 'check')).toHaveLength(0);
+    expect(calls).toHaveLength(4);
   });
 
   test('(f) the export keeps failing partway: the edition stays published, exportStatus is failed, the index is never uploaded', async () => {

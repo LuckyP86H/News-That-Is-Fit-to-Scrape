@@ -154,7 +154,7 @@ describe('story:backfill (2026-12-29 story-520: a dropped story could not be add
     const outcome = await withWorkers(deps, () => backfillStory(backfillDeps, dropped));
 
     expect(outcome).toMatchObject({ kind: 'dropped', editionDate: DATE });
-    expect(outcome.kind === 'dropped' && outcome.cause).toMatch(/^summary failed the fact check twice: /);
+    expect(outcome.kind === 'dropped' && outcome.cause).toMatch(/^summary failed the fact check 3 times: /);
     expect(editionRow(deps)?.storyCount).toBe(2);
     expect(readFileSync(join(deps.dataDir, 'published', `${DATE}.md`), 'utf8')).toBe(before);
     expect(uploader.puts).toEqual([]);

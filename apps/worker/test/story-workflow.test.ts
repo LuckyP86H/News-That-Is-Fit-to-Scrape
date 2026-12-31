@@ -22,12 +22,13 @@ import {
 } from './helpers.ts';
 
 // Step 8: per-story work runs in `storyWorkflow` children — summarize, then a
-// self-check that the summary mentions only facts in the excerpts, with one
-// re-summarize attempt (the checker's problems as feedback) before the story
-// is skipped. These tests pin the three outcomes through the edition workflow:
-// check passes → story included; check fails twice → story skipped, edition
-// still publishes; child failure → story skipped (the summarize-failure case
-// is also pinned by edition-workflow test (b), which now runs through children).
+// self-check that the summary mentions only facts in the excerpts, with up to
+// two re-summarize attempts (with cumulative feedback) before the story is
+// skipped. These tests pin the outcomes through the edition workflow: check
+// passes (initial draft, first rewrite, or second rewrite) → story included;
+// check fails three times → story skipped, edition still publishes; child
+// failure → story skipped (the summarize-failure case is also pinned by
+// edition-workflow test (b), which now runs through children).
 
 let env: TestWorkflowEnvironment;
 beforeAll(async () => {
@@ -108,30 +109,36 @@ describe('storyWorkflow self-check (Step 8)', () => {
     expect(checks.every((c) => c.ok)).toBe(true);
   });
 
-  test('check fails twice for one story: that story is skipped, the edition still publishes', async () => {
+  test('check fails three times for one story: that story is skipped, the edition still publishes', async () => {
     const summary = mockModel(GOOD_SUMMARY);
     const checkPass = mockModel(CHECK_OK);
     const checkFail = mockModel(CHECK_FAIL);
+    const killerWriterPrompts: string[] = [];
     const model = new MockLanguageModelV4({
       modelId: 'mock-model',
       doStream: async (options) => {
         const prompt = JSON.stringify(options.prompt);
         if (prompt.includes('fact-checker')) {
-          // The killer-robots story's excerpts fail the check both times.
+          // The killer-robots story's excerpts fail every check attempt.
           return prompt.includes('killer robots') ? checkFail.doStream(options) : checkPass.doStream(options);
         }
+        if (prompt.includes('killer robots')) killerWriterPrompts.push(prompt);
         return summary.doStream(options);
       },
     });
     const deps = testDeps({ fetch: vergeOnlyFetch(), model });
 
-    const result = await runEdition(deps, 'story-workflow-test-fail-twice');
+    const result = await runEdition(deps, 'story-workflow-test-fail-three-times');
 
     expect(result.stage).toBe('published');
     expect(result.storiesTotal).toBe(3);
     expect(result.storiesDone).toBe(2);
     expect(result.storyCount).toBe(2);
     expect(existsSync(join(deps.dataDir, 'published', '2026-11-22.md'))).toBe(true);
+
+    // Repeating the exact same problem on checks #1 and #2 must not emit a duplicate "earlier draft" section.
+    expect(killerWriterPrompts).toHaveLength(3);
+    expect(killerWriterPrompts[2]).not.toContain('Rejected in an earlier draft too');
 
     // The skipped story is the one with no summary left in the DB.
     const stories = deps.db.select().from(schema.stories).all();
@@ -141,21 +148,172 @@ describe('storyWorkflow self-check (Step 8)', () => {
     expect(skipped).toHaveLength(1);
     const skippedId = skipped[0]?.id;
 
-    // Its trail: summarized, checked (fail), re-summarized with feedback, checked (fail), discarded.
+    // Its trail: summarized, checked (fail), re-summarized, checked (fail),
+    // re-summarized with cumulative feedback, checked (fail), discarded.
     const calls = deps.db
       .select()
       .from(schema.llmCalls)
       .all()
       .filter((c) => c.storyId === skippedId);
-    expect(calls.filter((c) => c.purpose === 'summarize' && c.ok)).toHaveLength(2);
-    expect(calls.filter((c) => c.purpose === 'check' && c.ok)).toHaveLength(2);
-    // The two passing stories were checked once each: 4 check rows in total.
+    expect(calls.filter((c) => c.purpose === 'summarize' && c.ok)).toHaveLength(3);
+    expect(calls.filter((c) => c.purpose === 'check' && c.ok)).toHaveLength(3);
+    // The two passing stories were checked once each: 5 check rows in total.
     const allChecks = deps.db
       .select()
       .from(schema.llmCalls)
       .all()
       .filter((c) => c.purpose === 'check');
-    expect(allChecks).toHaveLength(4);
+    expect(allChecks).toHaveLength(5);
+  });
+
+  test('check #1 fails and rewrite #1 passes check #2: stops at 2 drafts and 2 checks', async () => {
+    const good = mockModel(GOOD_SUMMARY);
+    const checkPass = mockModel(CHECK_OK);
+    const checkFail = mockModel(CHECK_FAIL);
+    const vocabPass = newsroomModel();
+    let killerDrafts = 0;
+    let killerChecks = 0;
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) => {
+        const prompt = JSON.stringify(options.prompt);
+        if (prompt.includes('vocabulary card checker')) return vocabPass.doStream(options);
+        if (!prompt.includes('killer robots')) {
+          return prompt.includes('fact-checker') ? checkPass.doStream(options) : good.doStream(options);
+        }
+        if (prompt.includes('fact-checker')) {
+          killerChecks++;
+          return killerChecks === 1 ? checkFail.doStream(options) : checkPass.doStream(options);
+        }
+        killerDrafts++;
+        return good.doStream(options);
+      },
+    });
+    const deps = testDeps({ fetch: vergeOnlyFetch(), model });
+
+    const result = await runEdition(deps, 'story-workflow-test-first-rewrite-pass');
+
+    expect(result.stage).toBe('published');
+    expect(result.storiesDone).toBe(3);
+    expect(result.storyCount).toBe(3);
+    expect(result.droppedStories).toEqual([]);
+    expect(killerDrafts).toBe(2);
+    expect(killerChecks).toBe(2);
+  });
+
+  // 2026-12-30 story-544 & 2026-12-29 story-520: rewrite #1 fixed check #1's fault
+  // but introduced a brand-new localized slip on check #2. A second rewrite with
+  // cumulative feedback fixes check #2's slip without regressing to check #1's fault.
+  test('second rewrite with cumulative feedback rescues a story whose first rewrite introduced a new slip (2026-12-30 story-544)', async () => {
+    const good = mockModel(GOOD_SUMMARY);
+    const draft1 = mockModel(
+      JSON.stringify({
+        ...JSON.parse(GOOD_SUMMARY),
+        summaryEn: 'The roundup leads with Meridian building new chips to challenge Contoso.',
+      }),
+    );
+    const draft2 = mockModel(
+      JSON.stringify({
+        ...JSON.parse(GOOD_SUMMARY),
+        summaryEn: 'The roundup notes Meridian building new chips for Contoso.',
+      }),
+    );
+    const draft3 = mockModel(
+      JSON.stringify({
+        ...JSON.parse(GOOD_SUMMARY),
+        summaryEn: 'The roundup notes Meridian building new chips to take on Contoso.',
+      }),
+    );
+    const checkPass = mockModel(CHECK_OK);
+    const checkFail1 = mockModel(
+      JSON.stringify({
+        problems: [
+          {
+            claim: 'leads with Meridian building new chips to challenge Contoso',
+            sourceSays: 'not stated in the sources',
+            mismatch: 'the roundup leads with another story',
+            kind: 'contradicts',
+            isError: true,
+          },
+        ],
+      }),
+    );
+    const checkFail2 = mockModel(
+      JSON.stringify({
+        problems: [
+          {
+            claim: 'Meridian building new chips for Contoso',
+            sourceSays: 'not stated in the sources',
+            mismatch: 'built to take on Contoso, not for Contoso',
+            kind: 'contradicts',
+            isError: true,
+          },
+        ],
+      }),
+    );
+
+    const vocabPass = newsroomModel();
+    let killerDrafts = 0;
+    let killerChecks = 0;
+    const killerWriterPrompts: string[] = [];
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) => {
+        const prompt = JSON.stringify(options.prompt);
+        if (prompt.includes('vocabulary card checker')) return vocabPass.doStream(options);
+        if (!prompt.includes('killer robots')) {
+          return prompt.includes('fact-checker') ? checkPass.doStream(options) : good.doStream(options);
+        }
+        if (prompt.includes('fact-checker')) {
+          killerChecks++;
+          if (killerChecks === 1) return checkFail1.doStream(options);
+          if (killerChecks === 2) return checkFail2.doStream(options);
+          return checkPass.doStream(options);
+        }
+        killerDrafts++;
+        killerWriterPrompts.push(prompt);
+        if (killerDrafts === 1) return draft1.doStream(options);
+        if (killerDrafts === 2) return draft2.doStream(options);
+        return draft3.doStream(options);
+      },
+    });
+    const deps = testDeps({ fetch: vergeOnlyFetch(), model });
+
+    const result = await runEdition(deps, 'story-workflow-test-second-rewrite');
+
+    expect(result.stage).toBe('published');
+    expect(result.storiesTotal).toBe(3);
+    expect(result.storiesDone).toBe(3);
+    expect(result.storyCount).toBe(3);
+    expect(result.droppedStories).toEqual([]);
+    expect(killerDrafts).toBe(3);
+    expect(killerChecks).toBe(3);
+    // Rewrite #1 receives Previous draft (draft1) + check #1's problem, without an earlier-draft section.
+    expect(killerWriterPrompts[1]).toContain('Previous draft:');
+    expect(killerWriterPrompts[1]).toContain(
+      'The roundup leads with Meridian building new chips to challenge Contoso.',
+    );
+    expect(killerWriterPrompts[1]).toContain('the roundup leads with another story');
+    expect(killerWriterPrompts[1]).not.toContain('Rejected in an earlier draft too');
+    // Rewrite #2 receives Previous draft (draft2, not draft1), check #2's new problem, AND check #1's earlier finding.
+    expect(killerWriterPrompts[2]).toContain('Previous draft:');
+    expect(killerWriterPrompts[2]).toContain(
+      'Summary (EN): The roundup notes Meridian building new chips for Contoso.',
+    );
+    expect(killerWriterPrompts[2]).not.toContain(
+      'Summary (EN): The roundup leads with Meridian building new chips to challenge Contoso.',
+    );
+    expect(killerWriterPrompts[2]).toContain('Meridian building new chips for Contoso');
+    expect(killerWriterPrompts[2]).toContain('Rejected in an earlier draft too; do not bring any of these back:');
+    expect(killerWriterPrompts[2]).toContain('leads with Meridian building new chips to challenge Contoso');
+    // Persisted DB summary matches draft3.
+    expect(
+      deps.db
+        .select()
+        .from(schema.summaries)
+        .all()
+        .map((s) => s.summaryEn),
+    ).toContain('The roundup notes Meridian building new chips to take on Contoso.');
   });
 
   test('child failure (summarize keeps throwing): story skipped, edition still publishes', async () => {

@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { normalizeNumberText, numberMentions } from './podcast-numbers.ts';
+import { normalizeNumberText, numberMentions, sameNumber } from './podcast-numbers.ts';
+import { sentences } from './sentences.ts';
 import { bareMagnitudes, matchesSummaryNumber } from './summary-numbers.ts';
 
 /** Bump when the summarization prompt changes: summaries are keyed on (story, prompt version). */
@@ -65,8 +66,8 @@ export type StorySummary = z.infer<typeof StorySummary>;
 /**
  * The Step 8 self-check verdict: does a story's summary mention only facts
  * stated in the story's excerpts? `problems` names each unsupported claim
- * (empty when `ok` is true); the child workflow feeds it back into one
- * re-summarize attempt before giving up on the story.
+ * (empty when `ok` is true); the child workflow feeds it back into up to two
+ * re-summarize attempts (with cumulative feedback) before giving up on the story.
  */
 export const SummaryCheck = z
   .object({
@@ -275,7 +276,7 @@ export function isSourceCitationGrounded(sourceSays: string, sourceText: string)
   for (const m of numberMentions(normalizeNumberText(trimmed))) {
     // Check every figure > 10 including standalone years (`m.claim` is false on standalone years like "2026").
     if (m.value <= 10) continue;
-    if (!allowedNumbers.some((src) => matchesSummaryNumber({ value: m.value, text: m.text }, src))) {
+    if (!allowedNumbers.some((src) => matchesSummaryNumber(m, src))) {
       return false;
     }
   }
@@ -288,12 +289,14 @@ export function isSourceCitationGrounded(sourceSays: string, sourceText: string)
 }
 
 /**
- * Sentences of the source text (titles and excerpts, one per line): split at
- * sentence ends, never inside a decimal or a version ("1.23", "V3.5").
+ * Sentences and semicolon clauses of the source text (titles and excerpts, one
+ * per line): uses `sentences()` so abbreviations ("U.S.", "Mr.", "Inc."),
+ * decimals ("1.23") and versions ("V3.5") never split a sentence in half
+ * (2026-12-30 story-544: splitting on "U.S." withheld a verbatim checker quote).
  */
 function sourceSentences(sourceText: string): string[] {
-  return sourceText
-    .split(/[。！？!?；;\n]+|\.(?=\s|$)/)
+  return sentences(sourceText)
+    .flatMap((s) => s.split(/[;；]+/))
     .map((s) => s.trim())
     .filter(Boolean);
 }
@@ -313,7 +316,7 @@ function orderedCoverage(needle: readonly string[], hay: readonly string[]): num
   return (row[hay.length] as number) / needle.length;
 }
 
-/** The figures (above 10) a piece of text states, comparable with `matchesSummaryNumber`. */
+/** Every figure a piece of text states (digits, words, Chinese numerals and bare magnitudes). */
 function statedFigures(text: string): { value: number; text: string }[] {
   return [
     ...numberMentions(normalizeNumberText(text)).map((m) => ({ value: m.value, text: m.text })),
@@ -321,22 +324,84 @@ function statedFigures(text: string): { value: number; text: string }[] {
   ];
 }
 
+/** True when `span` states every figure (exact value) and versioned ID appearing in a quote. */
+function spanSupportsEvidence(span: string, figures: readonly { value: number }[], ids: readonly string[]): boolean {
+  if (figures.length > 0) {
+    const allowed = statedFigures(span);
+    if (!figures.every((m) => allowed.some((src) => sameNumber(m.value, src.value)))) return false;
+  }
+  if (ids.length > 0) {
+    const compact = compactAlnum(span);
+    if (!ids.every((id) => containsId(compact, compactAlnum(id)))) return false;
+  }
+  return true;
+}
+
 /**
  * True when `text` reads as a quote from ONE sentence of `sourceText`: at least
- * QUOTE_COVERAGE of its words in the same order, and every figure above 10 stated
- * by that same sentence. The source-side twin of `quotesSummary`, for the checker's
- * own `sourceSays` (proposal 2.4.1): a paraphrase, a translation or an attribution
- * the checker assembled from two sentences (2026-12-14 story-306: "the source
- * attributes the 1/20 to the PDD architecture") is not a quote.
+ * two tokens matching either an exact contiguous token span or at least
+ * QUOTE_COVERAGE of its tokens in order inside one semicolon clause — or an
+ * exact contiguous span across a semicolon within one `sentences()` unit where
+ * each semicolon part is supported by its matched clause — with every figure
+ * (exact value, including <= 10) and versioned ID stated by that span. The
+ * source-side twin of `quotesSummary`, for the checker's own `sourceSays`
+ * (proposal 2.4.1): a paraphrase, a translation or an attribution the checker
+ * assembled from two sentences (2026-12-14 story-306: "the source attributes
+ * the 1/20 to the PDD architecture") is not a quote.
  */
 export function quotesSource(text: string, sourceText: string): boolean {
   const tokens = claimTokens(text);
-  if (tokens.length === 0) return false;
-  const figures = numberMentions(normalizeNumberText(text)).filter((m) => m.value > 10);
-  return sourceSentences(sourceText).some((sentence) => {
-    if (orderedCoverage(tokens, claimTokens(sentence)) < QUOTE_COVERAGE) return false;
-    const allowed = statedFigures(sentence);
-    return figures.every((m) => allowed.some((src) => matchesSummaryNumber({ value: m.value, text: m.text }, src)));
+  if (tokens.length < 2) return false;
+  const exactSpan = ` ${tokens.join(' ')} `;
+  const figures = numberMentions(normalizeNumberText(text));
+  const ids = extractVersionedIds(text);
+  const clauses = sourceSentences(sourceText);
+  const inClause = clauses.some((clause) => {
+    const hay = claimTokens(clause);
+    return (
+      (` ${hay.join(' ')} `.includes(exactSpan) || orderedCoverage(tokens, hay) >= QUOTE_COVERAGE) &&
+      spanSupportsEvidence(clause, figures, ids)
+    );
+  });
+  if (inClause) return true;
+  if (!/[;；]/.test(text)) return false;
+  const parts = text
+    .split(/[;；]+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  return sentences(sourceText).some((s) => {
+    if (!` ${claimTokens(s).join(' ')} `.includes(exactSpan) || !spanSupportsEvidence(s, figures, ids)) {
+      return false;
+    }
+    // Each part must be supported by the clause it occupies in the matched
+    // span occurrence: a repeated clause elsewhere must not mask a dropped
+    // scale word ("…; Meridian raised 230" against "Meridian raised 230; …;
+    // Meridian raised 230 million").
+    const sentenceTokens = claimTokens(s);
+    let spanAt = -1;
+    for (let i = 0; i + tokens.length <= sentenceTokens.length; i++) {
+      if (tokens.every((token, j) => token === sentenceTokens[i + j])) {
+        spanAt = i;
+        break;
+      }
+    }
+    if (spanAt < 0) return false;
+    const clauses = sourceSentences(s).map((clause) => ({ clause, length: claimTokens(clause).length }));
+    let offset = spanAt;
+    return parts.every((part) => {
+      const partTokens = claimTokens(part);
+      if (partTokens.length === 0) return true;
+      let clauseAt = 0;
+      let clauseStart = 0;
+      while (clauseAt < clauses.length && offset >= clauseStart + (clauses[clauseAt]?.length ?? 0)) {
+        clauseStart += clauses[clauseAt]?.length ?? 0;
+        clauseAt++;
+      }
+      const clause = clauses[clauseAt]?.clause;
+      offset += partTokens.length;
+      if (clause === undefined) return false;
+      return spanSupportsEvidence(clause, numberMentions(normalizeNumberText(part)), extractVersionedIds(part));
+    });
   });
 }
 
@@ -347,23 +412,48 @@ const SOURCE_FRAMING =
 /** Quoted fragments inside the checker's account: "…", “…”, 「…」, 『…』 or '…'. */
 const QUOTED_FRAGMENT = /["“「『]([^"”」』]{2,})["”」』]|(?<![A-Za-z])['‘]([^'’]{3,})['’](?![A-Za-z])/g;
 
+/** Strips one matching outer quote pair unless the closing mark appears inside (so `"a" and "b"` stays intact). */
+function stripMatchingOuterQuotes(text: string): string {
+  const pairs: readonly [string, string][] = [
+    ['"', '"'],
+    ['“', '”'],
+    ['「', '」'],
+    ['『', '』'],
+    ["'", "'"],
+    ['‘', '’'],
+  ];
+  for (const [open, close] of pairs) {
+    if (text.length >= 2 && text.startsWith(open) && text.endsWith(close)) {
+      const inner = text.slice(1, -1).trim();
+      if (!inner.includes(close)) return inner;
+    }
+  }
+  return text;
+}
+
 /**
  * The part of the checker's `sourceSays` that may reach the writer: a "not
- * stated" marker as written, the quoted fragments that `quotesSource` finds in
- * one source sentence, or the whole account when it is itself such a quote.
- * Anything else (paraphrase, translation, or an invented reading) is
- * undefined: the finding still goes to the writer, its evidence does not.
+ * stated" marker as written, the whole account (unframed / outer-unquoted) when
+ * it is itself a quote of one source sentence, or quoted fragments that
+ * `quotesSource` finds in the SAME source sentence. Anything else (paraphrase,
+ * translation, or an invented reading) is undefined: the finding still goes to
+ * the writer, its evidence does not.
  */
 function verifiedSourceSays(sourceSays: string, sourceText: string): string | undefined {
   const trimmed = sourceSays.trim();
   if (!trimmed || NOT_STATED_SOURCE.test(trimmed)) return trimmed || undefined;
-  const fragments = [...trimmed.matchAll(QUOTED_FRAGMENT)].map((m) => (m[1] ?? m[2] ?? '').trim()).filter(Boolean);
-  if (fragments.length > 0) {
-    const quoted = fragments.filter((f) => quotesSource(f, sourceText));
-    return quoted.length > 0 ? quoted.map((f) => `"${f}"`).join('; ') : undefined;
-  }
   const unframed = trimmed.replace(SOURCE_FRAMING, '').trim();
-  return quotesSource(unframed, sourceText) ? unframed : undefined;
+  const unquoted = stripMatchingOuterQuotes(unframed);
+  if (quotesSource(unquoted, sourceText)) return unquoted;
+  if (unquoted !== unframed && quotesSource(unframed, sourceText)) return unframed;
+  const fragments = [...trimmed.matchAll(QUOTED_FRAGMENT)].map((m) => (m[1] ?? m[2] ?? '').trim()).filter(Boolean);
+  if (fragments.length === 0) return undefined;
+  const quoted = fragments.filter((f) => quotesSource(f, sourceText));
+  if (quoted.length === 0) return undefined;
+  if (quoted.length > 1 && !sentences(sourceText).some((s) => quoted.every((f) => quotesSource(f, s)))) {
+    return undefined;
+  }
+  return quoted.map((f) => `"${f}"`).join('; ');
 }
 
 /** What a rewritten problem says in place of a checker explanation that brings in an unsourced figure or ID. */
@@ -407,10 +497,7 @@ function isClaimSupportedBySourceSentence(claim: string, sourceText: string): bo
   for (const sentence of sourceSentences(sourceText)) {
     if (quotesSummary(claim, sentence)) return true;
     const allowedNums = statedFigures(sentence);
-    if (
-      claimNums.length > 0 &&
-      !claimNums.every((m) => allowedNums.some((src) => matchesSummaryNumber({ value: m.value, text: m.text }, src)))
-    ) {
+    if (claimNums.length > 0 && !claimNums.every((m) => allowedNums.some((src) => matchesSummaryNumber(m, src)))) {
       continue;
     }
     const present = new Set(claimTokens(sentence));

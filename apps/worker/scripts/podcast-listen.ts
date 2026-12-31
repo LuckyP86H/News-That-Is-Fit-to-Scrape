@@ -44,7 +44,7 @@ const words = scriptPath
       .map((line) => `${line.speaker}: ${line.text}`)
       .join('\n')
   : '';
-const model = process.env.NEWSROOM_LISTEN_MODEL ?? 'gemini-3.8-flash';
+const model = process.env.NEWSROOM_LISTEN_MODEL ?? 'gemini-helium';
 const { output } = await generateText({
   model: createGoogleGenerativeAI({ apiKey })(model),
   output: Output.object({ schema: Report }),
