@@ -533,6 +533,13 @@ describe('quotesSource and verdictFromCheck keep verbatim evidence across abbrev
         'The team grew to 230 people; Meridian raised 230 million.',
       ),
     ).toBe(false);
+    // A repeated earlier clause must not mask the dropped scale word.
+    expect(
+      quotesSource(
+        'the team grew; Meridian raised 230',
+        'Meridian raised 230; the team grew; Meridian raised 230 million.',
+      ),
+    ).toBe(false);
     expect(
       quotesSource(
         'Lab released NovaModel-V3.5 scoring 3.5 on coding agents',

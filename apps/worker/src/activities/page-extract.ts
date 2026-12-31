@@ -22,7 +22,7 @@ export const MIN_USABLE_CHARS = 120;
 
 const MAX_WORD_BACKTRACK = 40;
 const TOKEN_CHAR = /^(?!\p{Script=Han})[\p{L}\p{N}%‰°]/u;
-const MID_TOKEN_PUNCT = /^[.,'’\-/$€£¥₹]/;
+const MID_TOKEN_PUNCT = /^[.,:'’\-/$€£¥₹]/;
 const TOKEN_ALNUM = /^(?!\p{Script=Han})[\p{L}\p{N}]/u;
 
 function cutsMidToken(t: string, cut: number): boolean {
@@ -48,8 +48,18 @@ export function capText(text: string, max: number = PAGE_EXCERPT_CHARS): string 
   if (t.length <= max) return t;
   let cut = Math.max(0, max - 1);
   if (cutsMidToken(t, cut)) {
-    const prevBreak = Math.max(t.lastIndexOf(' ', cut - 1), t.lastIndexOf('\n', cut - 1));
-    if (prevBreak > 0 && cut - prevBreak <= MAX_WORD_BACKTRACK) cut = prevBreak;
+    // Backtrack to the start of the token containing the cut, not only to
+    // whitespace: spaceless CJK prose embeds Latin/number tokens with no
+    // space in range ("数字增长了50%而且" must not cap to "…增长了5…").
+    let start = cut;
+    while (
+      start > 0 &&
+      cut - start <= MAX_WORD_BACKTRACK &&
+      (TOKEN_CHAR.test(t[start - 1] ?? '') || MID_TOKEN_PUNCT.test(t[start - 1] ?? ''))
+    ) {
+      start--;
+    }
+    if (start < cut && cut - start <= MAX_WORD_BACKTRACK) cut = start;
   }
   if (cut > 0) {
     const code = t.charCodeAt(cut - 1);
@@ -64,7 +74,35 @@ const COMMENT_NODE = 8;
 
 const SKIP_TAGS = new Set(['script', 'style', 'noscript', 'template', 'svg']);
 /** Inline tags commonly laid out as separate flex/grid items without HTML whitespace between siblings. */
-const INLINE_ITEM_TAGS = new Set(['span', 'a', 'button', 'label', 'time']);
+const INLINE_ITEM_TAGS = new Set([
+  'span',
+  'a',
+  'button',
+  'label',
+  'time',
+  'strong',
+  'em',
+  'b',
+  'i',
+  'code',
+  'kbd',
+  'small',
+  'mark',
+  'abbr',
+  'cite',
+  'q',
+  'data',
+  'output',
+  'sub',
+  'sup',
+  'u',
+  's',
+]);
+
+/** Inline item or custom element (`<model-card>`), laid out without HTML whitespace. */
+function isInlineItem(tag: string): boolean {
+  return INLINE_ITEM_TAGS.has(tag) || tag.includes('-');
+}
 const BLOCK_TAGS = new Set([
   'address',
   'article',
@@ -177,7 +215,7 @@ function nodeToStructuredText(root: Node): string {
 
       // Modern CSS flex/grid rows put sibling `<span>`/`<a>` columns back-to-back with no
       // whitespace node (`<p><span>01 / 03</span><a>Model</a><span>#1 ranked</span></p>`).
-      if (!childInPre && !childInCode && INLINE_ITEM_TAGS.has(prevTag) && INLINE_ITEM_TAGS.has(childTag)) {
+      if (!childInPre && !childInCode && isInlineItem(prevTag) && isInlineItem(childTag)) {
         const prev = last.length >= 2 ? last : beforeLast.slice(-2) + last;
         let next = parts[before] ?? '';
         for (let i = before + 1; i < parts.length && next.length < 4; i++) next += parts[i];

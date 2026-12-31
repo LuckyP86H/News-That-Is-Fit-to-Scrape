@@ -111,7 +111,7 @@ describe('extractExcerpt', () => {
       '<!doctype html><html lang="en"><head><title>Model Router</title></head><body><main><article>' +
       '<h1>Model Router for Open Weights</h1>' +
       '<p>One API routes requests across hosted open-weight models by refusal rate, agent reliability, and speed.</p>' +
-      '<section><h2>Alpha-1</h2><p><span>0<!-- -->1 / 03</span><a href="/m/alpha">Alpha-1</a><span>#1 ranked</span></p><p>Built on Base-4.1, evaluated on public reasoning benchmarks, and tested across multi-turn agent tasks.</p><p><span>Completed</span><span>60%</span></p><p><span>Crashed</span><!-- --><span>0%</span></p></section>' +
+      '<section><h2>Alpha-1</h2><p><span>0<!-- -->1 / 03</span><a href="/m/alpha">Alpha-1</a><span>#1 ranked</span></p><p>Built on Base-4.1, evaluated on public reasoning benchmarks, and tested across multi-turn agent tasks.</p><p><span>Completed</span><span>60%</span></p><p><span>Crashed</span><!-- --><span>0%</span></p><p><span>Price</span><strong>$5</strong></p><p><span>Run</span><code>npm test</code></p></section>' +
       '<div><h2>Base-4.1 Uncensored — $0.33 / $1.32</h2><div>#3 ranked</div><div>$0.33 in · $1.32 out per 1M · 270+ tok/s · 1M context</div>' +
       '<p>Runs on dedicated GPUs with prefix caching and strict tool calling across long coding sessions.</p></div>' +
       '</article></main></body></html>';
@@ -123,6 +123,8 @@ describe('extractExcerpt', () => {
     expect(r.excerpt.split('\n')).toContain('01 / 03 Alpha-1 #1 ranked');
     expect(r.excerpt.split('\n')).toContain('Completed 60%');
     expect(r.excerpt.split('\n')).toContain('Crashed 0%');
+    expect(r.excerpt.split('\n')).toContain('Price $5');
+    expect(r.excerpt.split('\n')).toContain('Run npm test');
     expect(r.excerpt.split('\n')).toContain('Base-4.1 Uncensored — $0.33 / $1.32');
     expect(r.excerpt.split('\n')).toContain('$0.33 in · $1.32 out per 1M · 270+ tok/s · 1M context');
   });
@@ -199,6 +201,10 @@ describe('extractExcerpt', () => {
     expect(capText('Revenue grew by 50% this year', 19)).toBe('Revenue grew by…');
     expect(capText('Lab ships NovaModel-V3.5 today', 23)).toBe('Lab ships…');
     expect(capText('Meridian raised $230M today', 18)).toBe('Meridian raised…');
+    // Spaceless CJK prose: embedded number/Latin tokens are dropped whole, never sliced.
+    expect(capText('数字增长了50%而且还在继续增长', 8)).toBe('数字增长了…');
+    expect(capText('公司AI模型发布了新版本', 4)).toBe('公司…');
+    expect(capText('starts at 12:30 today', 13)).toBe('starts at…');
 
     const withEmoji = capText('Hello world 🚀🚀 launches', 14);
     expect(withEmoji).toBe('Hello world…');

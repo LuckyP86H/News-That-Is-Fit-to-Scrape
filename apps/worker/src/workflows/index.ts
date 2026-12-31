@@ -105,9 +105,9 @@ const exporter = proxyActivities<Pick<Activities, 'exportEdition'>>({
   },
 });
 // Page excerpts: one fetch per thin-excerpt article, each its own activity so
-// a slow or failing site is retried (429/5xx) and recorded on its own. Every
-// expected failure is a returned outcome, never a thrown error; the 15 s
-// fetch timeout sits well inside the 30 s activity timeout.
+// a slow or failing site is retried (429/5xx) and recorded on its own. Expected
+// failures are returned outcomes; transient 429/5xx and unexpected extractor
+// crashes throw. The 15 s fetch timeout sits well inside the 30 s activity timeout.
 const pages = proxyActivities<Pick<Activities, 'enrichArticleExcerpt'>>({
   taskQueue: 'newsroom',
   startToCloseTimeout: '30 seconds',

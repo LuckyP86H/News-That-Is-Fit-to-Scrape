@@ -369,23 +369,40 @@ export function quotesSource(text: string, sourceText: string): boolean {
     .split(/[;；]+/)
     .map((p) => p.trim())
     .filter(Boolean);
-  return sentences(sourceText).some(
-    (s) =>
-      ` ${claimTokens(s).join(' ')} `.includes(exactSpan) &&
-      spanSupportsEvidence(s, figures, ids) &&
-      parts.every((part) => {
-        const partTokens = claimTokens(part);
-        if (partTokens.length === 0) return true;
-        const partSpan = ` ${partTokens.join(' ')} `;
-        const partFigures = numberMentions(normalizeNumberText(part));
-        const partIds = extractVersionedIds(part);
-        return sourceSentences(s).some(
-          (clause) =>
-            ` ${claimTokens(clause).join(' ')} `.includes(partSpan) &&
-            spanSupportsEvidence(clause, partFigures, partIds),
-        );
-      }),
-  );
+  return sentences(sourceText).some((s) => {
+    if (!` ${claimTokens(s).join(' ')} `.includes(exactSpan) || !spanSupportsEvidence(s, figures, ids)) {
+      return false;
+    }
+    // Each part must be supported by the clause it occupies in the matched
+    // span occurrence: a repeated clause elsewhere must not mask a dropped
+    // scale word ("…; Meridian raised 230" against "Meridian raised 230; …;
+    // Meridian raised 230 million").
+    const sentenceTokens = claimTokens(s);
+    let spanAt = -1;
+    for (let i = 0; i + tokens.length <= sentenceTokens.length; i++) {
+      if (tokens.every((token, j) => token === sentenceTokens[i + j])) {
+        spanAt = i;
+        break;
+      }
+    }
+    if (spanAt < 0) return false;
+    const clauses = sourceSentences(s).map((clause) => ({ clause, length: claimTokens(clause).length }));
+    let offset = spanAt;
+    return parts.every((part) => {
+      const partTokens = claimTokens(part);
+      if (partTokens.length === 0) return true;
+      let clauseAt = 0;
+      let clauseStart = 0;
+      while (clauseAt < clauses.length && offset >= clauseStart + (clauses[clauseAt]?.length ?? 0)) {
+        clauseStart += clauses[clauseAt]?.length ?? 0;
+        clauseAt++;
+      }
+      const clause = clauses[clauseAt]?.clause;
+      offset += partTokens.length;
+      if (clause === undefined) return false;
+      return spanSupportsEvidence(clause, numberMentions(normalizeNumberText(part)), extractVersionedIds(part));
+    });
+  });
 }
 
 /** Leading framing around the checker's account of the sources ("The source says", "Source 2 title:", "原文称"). */

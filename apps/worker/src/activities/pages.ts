@@ -371,8 +371,8 @@ export function pageActivities(deps: ActivityDeps) {
      * the stored excerpt, replaces the excerpt with a capped plain-text one.
      * Idempotent: once enriched the excerpt is no longer thin, so a retry or
      * a re-run fetches nothing (`not-thin`). Expected failures (paywall,
-     * non-HTML, timeout, 4xx) are returned as outcomes; 429/5xx throw so
-     * Temporal retries.
+     * non-HTML, timeout, 4xx) are returned as outcomes; 429/5xx and
+     * unexpected extractor crashes throw so Temporal retries or surfaces them.
      */
     async enrichArticleExcerpt({ articleId }: { articleId: number }): Promise<PageExcerptResult> {
       const article = db
