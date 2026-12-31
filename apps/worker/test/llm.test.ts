@@ -549,9 +549,10 @@ test('the rewrite prompt tells the writer not to echo checker speculation as neg
   expect(prompt).toContain('do not add negative claims or speculation from the checker notes');
 });
 
-test('the rewrite is deletion-first and treats checker notes as no source (2026-12-14 stories 306 and 311)', () => {
+test('the rewrite is deletion-first, keeps languages aligned, and treats checker notes as no source (2026-12-14 stories 306 and 311)', () => {
   const prompt = buildPrompt([{ title: 'T', excerpt: 'E', source: 'S' }], 'audience', '- some problem');
   expect(prompt).toContain('delete the claim, or replace it with wording the sources above state');
+  expect(prompt).toContain('apply the same fix to the other language if it repeats that claim');
   expect(prompt).toContain('They are not a source and may themselves be wrong');
   expect(prompt).toContain('never copy a date, number, name, attribution or cause from them');
   // The checker is asked for the sources' own words, so verdictFromCheck can verify them.
@@ -565,6 +566,136 @@ test('the rewrite is deletion-first and treats checker notes as no source (2026-
       whyZh: '',
     }),
   ).toContain('copied exactly in their own language (never a paraphrase or a translation)');
+});
+
+test('summarizeStory repairs a source-material attribution slip in place before checkSummary runs (2026-12-30 story-544)', async () => {
+  const metaSummary = mockModel(
+    JSON.stringify({
+      ...JSON.parse(GOOD_SUMMARY),
+      summaryEn: 'According to the article title, Nvidia reported record quarterly revenue.',
+    }),
+  );
+  const fixed = mockModel(GOOD_SUMMARY);
+  let calls = 0;
+  const prompts: string[] = [];
+  const model = new MockLanguageModelV4({
+    modelId: 'mock-model',
+    doStream: async (options) => {
+      calls++;
+      prompts.push(JSON.stringify(options.prompt));
+      return calls === 1 ? metaSummary.doStream(options) : fixed.doStream(options);
+    },
+  });
+  const deps = testDeps({ model });
+  const acts = createActivities(deps);
+  await acts.listSources();
+  const storyId = seedStory(deps);
+
+  await new MockActivityEnvironment().run(acts.summarizeStory, { storyId });
+
+  expect(calls).toBe(2);
+  expect(prompts[1]).toContain('describes the source material');
+  expect(prompts[1]).toContain('According to the article title');
+  expect(prompts[1]).toContain('Previous draft:');
+  expect(
+    deps.db
+      .select()
+      .from(schema.llmCalls)
+      .all()
+      .map((c) => c.purpose),
+  ).toEqual(['summarize', 'summarize-repair']);
+  expect(deps.db.select().from(schema.summaries).all()[0]?.summaryEn).not.toContain('According to the article title');
+});
+
+test('summarizeStory exits repair early on no progress or already-reported feedback, drops saysNothing prior, and deduplicates repairFeedback', async () => {
+  const emptyMeta = mockModel(
+    JSON.stringify({
+      ...JSON.parse(GOOD_SUMMARY),
+      headlineEn: 'Title-only listing lacks body text',
+      summaryEn: 'The excerpt section contains no text.',
+    }),
+  );
+  const prompts: string[] = [];
+  const model = new MockLanguageModelV4({
+    modelId: 'mock-model',
+    doStream: async (options) => {
+      prompts.push(JSON.stringify(options.prompt));
+      return emptyMeta.doStream(options);
+    },
+  });
+  const deps = testDeps({ model });
+  const acts = createActivities(deps);
+  await acts.listSources();
+  const storyId = seedStory(deps);
+  const env = new MockActivityEnvironment();
+
+  // Initial call: 1 summarize + 1 summarize-repair (breaks on no progress instead of burning a 2nd repair),
+  // and saysNothing omits Previous draft so the repair does not anchor to an empty meta-summary.
+  await env.run(acts.summarizeStory, { storyId });
+  expect(prompts).toHaveLength(2);
+  expect(prompts[1]).toContain('describes the source material');
+  expect(prompts[1]).not.toContain('Previous draft:');
+
+  const verdict = await env.run(acts.checkSummary, { storyId });
+  expect(verdict.ok).toBe(false);
+
+  // Rewrite call with the same deterministic problem in feedback: skips in-activity repair completely (1 call).
+  const feedback = verdict.problems.map((p) => `- ${p}`).join('\n');
+  await env.run(acts.summarizeStory, { storyId, feedback });
+  expect(prompts).toHaveLength(3);
+  expect(prompts[2]).not.toContain('Previous draft:');
+  expect(
+    deps.db
+      .select()
+      .from(schema.llmCalls)
+      .all()
+      .map((c) => c.purpose),
+  ).toEqual(['summarize', 'summarize-repair', 'summarize']);
+
+  // When a rewrite keeps one prior deterministic fault AND adds a new one alongside a model-check note,
+  // repair runs once and filters the already-covered deterministic line out of "Keep these fixes...".
+  const mixedDraft = mockModel(
+    JSON.stringify({
+      ...JSON.parse(GOOD_SUMMARY),
+      headlineZh: ', ',
+      summaryEn: 'Nvidia reported 999 million in quarterly revenue.',
+    }),
+  );
+  const fixedDraft = mockModel(GOOD_SUMMARY);
+  let rewriteCalls = 0;
+  const rewritePrompts: string[] = [];
+  const deps2 = testDeps({
+    model: new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doStream: async (options) => {
+        rewriteCalls++;
+        const text = options.prompt
+          .flatMap((m) =>
+            typeof m.content === 'string' ? [m.content] : m.content.map((p) => ('text' in p ? p.text : '')),
+          )
+          .join('\n');
+        rewritePrompts.push(text);
+        return rewriteCalls === 1 ? mixedDraft.doStream(options) : fixedDraft.doStream(options);
+      },
+    }),
+  });
+  const acts2 = createActivities(deps2);
+  await acts2.listSources();
+  const storyId2 = seedStory(deps2);
+  const repeatedFault =
+    '"999 million" is not a figure any source states. Use the sources\' own figure, or leave the number out.';
+  const modelNote =
+    '"record quarterly revenue": the sources give no revenue figure (sources: not stated in the sources)';
+  await env.run(acts2.summarizeStory, {
+    storyId: storyId2,
+    feedback: `- ${repeatedFault}\n- ${modelNote}`,
+  });
+
+  expect(rewriteCalls).toBe(2);
+  expect(rewritePrompts[1]).toContain('Chinese headline');
+  expect(rewritePrompts[1]).toContain('Keep these fixes from the earlier check too:');
+  expect(rewritePrompts[1]).toContain(modelNote);
+  expect(rewritePrompts[1]?.split(repeatedFault)).toHaveLength(2);
 });
 
 describe('checkVocabulary', () => {

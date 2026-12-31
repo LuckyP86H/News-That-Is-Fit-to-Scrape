@@ -11,6 +11,7 @@ import {
   StorySummary,
   type SummaryCheck,
   SummaryCheckAnswer,
+  saysNothing,
   sourceMaterialProblems,
   summaryEntityProblems,
   summaryFormatProblems,
@@ -132,7 +133,7 @@ export function buildPrompt(
     // rewrite, and the next check killed the story for them.
     parts.push(
       '',
-      'A fact-check of your previous version flagged the claims below. Fix each one by editing only the flagged words: delete the claim, or replace it with wording the sources above state. Keep every unflagged sentence and field unchanged.',
+      'A fact-check of your previous version flagged the claims below. Fix each one by editing only the flagged words: delete the claim, or replace it with wording the sources above state, and apply the same fix to the other language if it repeats that claim. Keep every other sentence and field unchanged.',
       'The notes after each claim say what may be wrong. They are not a source and may themselves be wrong: never copy a date, number, name, attribution or cause from them unless the sources above state it, and do not add negative claims or speculation from the checker notes. When in doubt, delete the detail.',
       feedback,
     );
@@ -302,8 +303,8 @@ export function llmActivities(deps: ActivityDeps) {
      * or a second run, skips stories that already have a summary. Heartbeats while the model streams.
      *
      * Step 8: when `feedback` is given (the self-check rejected the previous summary), the stored
-     * summary is deleted first and regenerated with the checker's problems appended to the prompt —
-     * the one re-summarize attempt the storyWorkflow child allows before giving up on the story.
+     * summary is deleted first and regenerated with the checker's problems appended to the prompt,
+     * for the re-summarize attempts the storyWorkflow child allows before giving up on the story.
      */
     async summarizeStory({
       storyId,
@@ -354,23 +355,51 @@ export function llmActivities(deps: ActivityDeps) {
           modelName,
         };
       };
-      let { summary, modelName } = await draft(feedback, 'summarize', previousDraft);
-      // Repair deterministic format, number, and entity faults inside summarizeStory so
-      // they do not consume storyWorkflow's single rewrite before the model
-      // check runs. Each repair draft is re-checked; at most two attempts, then
-      // the draft is stored as-is and checkSummary surfaces whatever remains.
+      let { summary, modelName } = await draft(
+        feedback,
+        'summarize',
+        previousDraft && !saysNothing(previousDraft) ? previousDraft : undefined,
+      );
+      // Repair deterministic format, source-material, number, and entity faults
+      // inside summarizeStory so they do not consume storyWorkflow's rewrites
+      // before the model check runs. Each repair draft is re-checked; at most
+      // two attempts, breaking early when every fault was already in incoming
+      // `feedback` or the previous repair made no progress.
+      let previousProblems: string[] | undefined;
       for (let attempt = 0; attempt < 2; attempt++) {
         const deterministicProblems = [
           ...summaryFormatProblems(summary),
+          ...sourceMaterialProblems(summary),
           ...summaryNumberProblems(summary, articles),
           ...summaryEntityProblems(summary, articles),
         ];
         if (deterministicProblems.length === 0) break;
+        if (feedback && deterministicProblems.every((p) => feedback.includes(p))) break;
+        if (
+          previousProblems &&
+          deterministicProblems.length === previousProblems.length &&
+          deterministicProblems.every((p, i) => p === previousProblems?.[i])
+        ) {
+          break;
+        }
+        previousProblems = deterministicProblems;
+        const remainingFeedback = feedback
+          ? feedback
+              .split('\n')
+              .filter((line) => !deterministicProblems.some((p) => line.includes(p)))
+              .join('\n')
+              .replace(/\n*Rejected in an earlier draft too; do not bring any of these back:\s*$/, '')
+              .trim()
+          : '';
         const repairFeedback = [
           ...deterministicProblems.map((p) => `- ${p}`),
-          ...(feedback ? ['', 'Keep these fixes from the earlier check too:', feedback] : []),
+          ...(remainingFeedback ? ['', 'Keep these fixes from the earlier check too:', remainingFeedback] : []),
         ].join('\n');
-        ({ summary, modelName } = await draft(repairFeedback, 'summarize-repair', summary));
+        ({ summary, modelName } = await draft(
+          repairFeedback,
+          'summarize-repair',
+          saysNothing(summary) ? undefined : summary,
+        ));
       }
       db.insert(schema.summaries)
         .values({ storyId, promptVersion, model: modelName, ...summary })
@@ -481,7 +510,7 @@ export function llmActivities(deps: ActivityDeps) {
 
     /**
      * Deletes a story's stored summary. The storyWorkflow child calls this when the self-check
-     * fails for the second time: the story is skipped, and a skipped story must have no summary
+     * exhausts its rewrite attempts: the story is skipped, and a skipped story must have no summary
      * row — that is what keeps it out of the rendered edition, exactly like a story whose
      * summarizeStory kept failing before Step 8.
      */
@@ -498,8 +527,8 @@ export function llmActivities(deps: ActivityDeps) {
     /**
      * The Step 8 self-check: asks the same model, with a strict fact-checker prompt, whether the
      * story's stored summary mentions only facts stated in the story's excerpts. Read-only on the
-     * summary itself — the child workflow decides what a failed check means (one re-summarize with
-     * this verdict's problems as feedback, then the story is skipped). Records an `llm_calls` row
+     * summary itself — the child workflow decides what a failed check means (up to two re-summarize
+     * attempts with cumulative feedback before skipping the story). Records an `llm_calls` row
      * with purpose 'check', like `summarizeStory` does for 'summarize'. A story with no stored
      * summary fails the check with that as its only problem (the child never calls this after a
      * failed summarize, so reaching that case means the summary vanished — failing closed is right).
@@ -530,8 +559,8 @@ export function llmActivities(deps: ActivityDeps) {
       // faithful to an empty excerpt. No llm_calls row: nothing was called.
       const articles = articlesForStory(storyId);
       // Run both the free number check and the model check together so any
-      // workflow rewrite receives every finding at once instead of spending its
-      // only retry before the model checker has seen the summary.
+      // workflow rewrite receives every finding at once instead of spending a
+      // rewrite before the model checker has seen the summary.
       const formatProblems = summaryFormatProblems(summary);
       const deterministicContentProblems = [
         ...summaryNumberProblems(summary, articles),
@@ -558,8 +587,8 @@ export function llmActivities(deps: ActivityDeps) {
       } catch (error) {
         // A checker outage must not turn a free deterministic fail into
         // activity retries; with no deterministic faults there is nothing to
-        // return, so the failure still propagates.
-        if (deterministicContentProblems.length === 0) throw error;
+        // return, so the failure still propagates. Cancellation always propagates.
+        if (Context.current().cancellationSignal.aborted || deterministicContentProblems.length === 0) throw error;
         return { ok: false, problems: deterministicContentProblems };
       }
       if (deterministicContentProblems.length === 0) return verdict;
